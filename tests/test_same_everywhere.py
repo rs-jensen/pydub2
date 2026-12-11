@@ -2,7 +2,7 @@ import hashlib
 
 import pytest
 
-from pydub2 import AudioSegment
+from pydub2 import AudioSegment, effects
 from pydub2.silence import detect_silence
 
 # measured on all six wheel platforms, these give the same bytes everywhere. mp3, ogg and opus decoding
@@ -31,8 +31,9 @@ OPS = {
     "set_frame_rate 22050": lambda s: s.set_frame_rate(22050),
     "set_frame_rate 48000": lambda s: s.set_frame_rate(48000),
     "set_frame_rate 8000": lambda s: s.set_frame_rate(8000),
-    "low_pass_filter": lambda s: s.low_pass_filter(1000),
-    "high_pass_filter": lambda s: s.high_pass_filter(1000),
+    # called from effects, importing scipy_effects puts its own filters on AudioSegment
+    "low_pass_filter": lambda s: effects.low_pass_filter(s, 1000),
+    "high_pass_filter": lambda s: effects.high_pass_filter(s, 1000),
     "normalize": lambda s: s.normalize(),
     "fade": lambda s: s.fade_in(200).fade_out(300),
     "overlay": lambda s: s.overlay(s.reverse(), gain_during_overlay=-3),
