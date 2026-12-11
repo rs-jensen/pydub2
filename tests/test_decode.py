@@ -1,4 +1,5 @@
 import array
+import hashlib
 import io
 import math
 import os
@@ -941,3 +942,10 @@ def test_vorbis_setup_bomb():
     from test_untrusted import grows_mb
     # the Windows working set grew 32 MB there (0.5 MB on Linux) for what stb frees again, the real bomb is gigabytes
     assert grows_mb("try:\n    _pydub2.decode(bytes.fromhex(%r))\nexcept RuntimeError:\n    pass" % SETUP_BOMB.hex()) < 60
+
+
+
+def test_ogg_same_samples_on_every_platform():
+    # arm64 compilers fuse multiply and add in stb_vorbis unless told not to, and msvc needs _USE_MATH_DEFINES for a double M_PI
+    seg = pydub2.AudioSegment.from_file(os.path.join(os.path.dirname(__file__), "data", "noise.ogg"))
+    assert hashlib.md5(seg.raw_data).hexdigest() == "a2c849bb853529c2e047469014df0fb9"

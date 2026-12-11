@@ -28,6 +28,11 @@ def _player(seg):
     return PLAYER
 
 
+def _for_device(seg):
+    # simpleaudio and pyaudio take 8 bit as unsigned and 32 bit as float, our samples are signed ints
+    return seg.set_sample_width(2) if seg.sample_width in (1, 4) else seg
+
+
 def _play_with_ffplay(seg):
     PLAYER = _player(seg)
     f = NamedTemporaryFile("w+b", suffix=".wav", delete=False)
@@ -43,6 +48,7 @@ def _play_with_ffplay(seg):
 def _play_with_pyaudio(seg):
     import pyaudio
 
+    seg = _for_device(seg)
     p = pyaudio.PyAudio()
     stream = p.open(format=p.get_format_from_width(seg.sample_width),
                     channels=seg.channels,
@@ -64,6 +70,8 @@ def _play_with_pyaudio(seg):
 
 def _play_with_simpleaudio(seg):
     import simpleaudio
+
+    seg = _for_device(seg)
     return simpleaudio.play_buffer(
         seg.raw_data,
         num_channels=seg.channels,
@@ -165,6 +173,7 @@ def _async_simpleaudio(seg):
 def _async_pyaudio(seg):
     import pyaudio
 
+    seg = _for_device(seg)
     p = pyaudio.PyAudio()
     try:
         stream = p.open(format=p.get_format_from_width(seg.sample_width),

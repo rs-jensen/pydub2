@@ -1,3 +1,4 @@
+import hashlib
 import math
 
 import numpy as np
@@ -290,3 +291,15 @@ def test_too_long_for_pitch_shift(monkeypatch):
     monkeypatch.setattr(effects, "_MAX_FRAMES", 44100 * 2 ** (3 / 12) + 3)
     assert frames(seg.pitch_shift(3)) == frames(seg)
     assert frames(seg.pitch_shift(-3)) == frames(seg)
+
+
+def test_same_samples_on_every_platform():
+    # integer noise, so the input does not depend on the platform's sin; arm64 compilers fuse multiply and add unless told not to
+    x, out = 12345, bytearray()
+    for _ in range(2 * 44100):
+        x = (x * 1103515245 + 12345) % 2 ** 31
+        out += ((x >> 15) % 20000 - 10000).to_bytes(2, "little", signed=True)
+    seg = AudioSegment(bytes(out), frame_rate=44100, channels=2, sample_width=2)
+    assert hashlib.md5(seg.time_stretch(1.3).raw_data).hexdigest() == "594c49786225d440ee85bd28e28d1a6b"
+    assert hashlib.md5(seg.pitch_shift(3).raw_data).hexdigest() == "357ca7f73ddf8fd8333995aa6b6e3327"
+    assert seg.loudness() == -8.759194098481187

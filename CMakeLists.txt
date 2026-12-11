@@ -107,6 +107,8 @@ endif()
 add_library(ebur128 STATIC src/third_party/ebur128.c)
 target_include_directories(ebur128 PUBLIC src/third_party PRIVATE src/third_party/queue)
 target_compile_definitions(ebur128 PRIVATE _USE_MATH_DEFINES) # M_PI on msvc
+# without it stb_vorbis falls back to a float M_PI on msvc and its tables come out a little different
+set_source_files_properties(src/third_party/stb_vorbis.c PROPERTIES COMPILE_DEFINITIONS _USE_MATH_DEFINES)
 if(MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64")
     target_compile_options(ebur128 PRIVATE /std:clatest) # #warning on arm64
 endif()
@@ -135,6 +137,9 @@ if(MSVC)
     set_source_files_properties(src/pcm.cpp PROPERTIES COMPILE_OPTIONS "/O2;/fp:strict")
 else()
     set_source_files_properties(src/pcm.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off")
+    # arm64 compilers fuse multiply and add, without that stretch, loudness and ogg vorbis give the same numbers as on x86_64
+    set_source_files_properties(src/stretch.cpp src/loudness.cpp src/third_party/stb_vorbis.c PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+    target_compile_options(ebur128 PRIVATE -ffp-contract=off)
 endif()
 if(UNIX AND NOT APPLE)
     target_link_options(_pydub2 PRIVATE -Wl,--exclude-libs,ALL)
