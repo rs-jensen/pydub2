@@ -56,7 +56,7 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 
 ### Stream info and tags without ffprobe
 
-- `utils.mediainfo` and `mediainfo_json` work without ffprobe for wav, flac, ogg, opus, mp3 and aiff. They return a subset of what ffprobe gives (15 of about 37 keys).
+- `utils.mediainfo` and `mediainfo_json` work without ffprobe for wav, flac, ogg, opus, mp3, aiff and opus in webm (without its tags). They return a subset of what ffprobe gives (15 of about 37 keys).
 - The stream keys are `index`, `codec_name`, `codec_type`, `codec_tag_string`, `codec_tag`, `sample_fmt`, `sample_rate`, `channels`, `bits_per_sample`, `bits_per_raw_sample` and `duration`. The format keys are `nb_streams`, `format_name` and `size`, and `TAG` when there are tags.
 - Not there: `bit_rate`, `channel_layout`, `start_time`, `duration_ts`, `time_base`, `nb_frames`, `initial_padding`, `probe_score`, `codec_long_name`, `profile`, `disposition` and the rest.
 - All values are strings in `mediainfo`. `duration` is the decoded length. ffprobe's can be a bit longer for mp3 and opus.

@@ -189,6 +189,21 @@ def test_damaged_files_dont_crash(tmp_path):
         assert len(pcm) % (channels * width) == 0 and len(pcm) <= len(whole) * 400
 
 
+def test_mediainfo_without_ffprobe(tmp_path, monkeypatch):
+    head, packets, ogg = opus(tmp_path, 2, 1)
+    path = tmp_path / "a.webm"
+    path.write_bytes(webm(head, packets))
+    want = pydub2.utils.mediainfo(str(path))
+    which = pydub2.utils.which
+    monkeypatch.setattr(pydub2.utils, "which", lambda p: None if "ffprobe" in p else which(p))
+    got = pydub2.utils.mediainfo(str(path))
+    for key in ("codec_name", "codec_type", "codec_tag_string", "codec_tag", "sample_fmt", "sample_rate", "channels",
+                "bits_per_sample", "format_name", "size"):
+        assert got[key] == want[key], key
+    assert got["duration"] == "%.6f" % (len(_pydub2.decode(path.read_bytes())[0]) / 8 / 48000)
+    assert pydub2.utils.mediainfo_json(str(path))["streams"][0]["codec_name"] == "opus"
+
+
 def test_sniffed_as_webm(tmp_path):
     head, packets, ogg = opus(tmp_path, 1, 1)
     data = webm(head, packets)

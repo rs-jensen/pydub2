@@ -1260,6 +1260,9 @@ def _native_info(f, source):
         fmt, format_name = "fltp", "ogg"
         tags = _convert(_ogg_tags(at, 8 if name == "opus" else 7), _vorbis_names)
         in_stream = True
+    elif head[:4] == b"\x1aE\xdf\xa3":
+        # shortcut: the matroska tags are not read, ffprobe gives them
+        name, fmt, format_name = "opus", "fltp", "matroska,webm"
     else:
         name, fmt, format_name = "mp3", "fltp", "mp3"
         tags, enc = _mp3_tags(f, size)
