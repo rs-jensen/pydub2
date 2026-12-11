@@ -120,6 +120,7 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 ## ffmpeg
 
 - `parameters` are placed before the output file, so they take effect.
+- A pcm wav that pydub reads itself (`format="wav"`, `from_wav` or a name ending in `.wav`) does not go to ffmpeg, so `codec` and `parameters` do nothing there, as in pydub. The same file under another name or from a file object without `format` goes to ffmpeg, where the parameters take effect.
 - Files that fall back to ffmpeg get the same sample width as in pydub (from ffprobe, or from the `ffmpeg -i` output when ffprobe is missing).
 - Data on a pipe goes through ffmpeg's `cache:` protocol like in pydub, so mp4 with the moov atom at the end works.
 - No warning at import when ffmpeg is missing.

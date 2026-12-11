@@ -333,3 +333,18 @@ def test_double_wav_near_a_tie_rounds_like_ffmpeg(tmp_path):
     got = AudioSegment.from_file_using_temporary_files(str(path))
     want = pydub.AudioSegment.from_file_using_temporary_files(str(path))
     assert got.sample_width == 2 and got.raw_data == want.raw_data
+
+
+def test_parameters_on_a_wav_pydub_reads_itself(tmp_path):
+    AudioSegment.silent(100, frame_rate=8000).export(str(tmp_path / "a.wav"), format="wav")
+    (tmp_path / "a.bin").write_bytes((tmp_path / "a.wav").read_bytes())
+    p = ["-ac", "2"]
+    for lib in (pydub, __import__("pydub2")):
+        seg = lib.AudioSegment
+        got = [seg.from_file(str(tmp_path / "a.wav"), parameters=p).channels,
+               seg.from_file(str(tmp_path / "a.bin"), format="wav", parameters=p).channels,
+               seg.from_wav(str(tmp_path / "a.wav"), parameters=p).channels]
+        assert got == [1, 1, 1]
+    # pydub puts them after the output file, where ffmpeg ignores them
+    assert AudioSegment.from_file(str(tmp_path / "a.bin"), parameters=p).channels == 2
+    assert pydub.AudioSegment.from_file(str(tmp_path / "a.bin"), parameters=p).channels == 1
