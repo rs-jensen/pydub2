@@ -10,7 +10,7 @@ What changed in each release.
 - `PYDUB2_SYSTEM_LIBS=ON` builds against the codec libraries installed on the system, so the sdist builds without network access.
 - `pydub2-mp3` takes `PYDUB2_SYSTEM_LIBS=ON` too and then uses the system `libmp3lame` instead of downloading LAME. A system LAME lacks the thread patch, so pydub2 encodes with it one mp3 at a time.
 - `time_stretch(rate)` and `pitch_shift(semitones)` change the speed without the pitch and the pitch without the length.
-- Type hints on `AudioSegment`, the effects, silence, generators, playback and pydub's helpers in `utils`, and a `py.typed` marker, so mypy and editors see them. Effects called as methods, like `seg.normalize()`, are still `Any` to a type checker; `effects.normalize(seg)` is fully typed.
+- Type hints on `AudioSegment`, the effects, silence, generators, playback and pydub's helpers in `utils`, and a `py.typed` marker, so mypy and editors see them. The effects are typed as methods too, like `seg.normalize()`.
 
 ### Fixed
 

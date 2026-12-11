@@ -1,4 +1,5 @@
 import ast
+import inspect
 import pathlib
 import sys
 import typing
@@ -75,3 +76,27 @@ def test_effects_keep_their_hints_when_registered():
     # the decorator returns the function, so a type checker sees the effect's own signature
     assert AudioSegment.normalize is effects.normalize
     assert effects.normalize.__annotations__["return"] == "AudioSegment"
+
+
+def _declared_effects():
+    tree = ast.parse((PKG / "audio_segment.py").read_text(encoding="utf-8"))
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AudioSegment")
+    block = next(n for n in cls.body if isinstance(n, ast.If) and ast.unparse(n.test) == "TYPE_CHECKING")
+    return {f.name: f for f in block.body if isinstance(f, ast.FunctionDef)}
+
+
+def test_effects_are_declared_for_type_checkers():
+    declared = _declared_effects()
+    loose = {"high_pass_filter", "low_pass_filter", "band_pass_filter", "eq"}
+    registered = {n for n, f in vars(effects).items() if callable(f) and getattr(AudioSegment, n, None) is f}
+    assert registered - loose == set(declared) - loose
+    for name in registered - loose:
+        a = declared[name].args
+        want = list(inspect.signature(getattr(effects, name)).parameters.values())[1:]
+        assert [p.arg for p in a.args[1:]] == [p.name for p in want], name
+        assert [ast.unparse(p.annotation) for p in a.args[1:]] == [p.annotation for p in want], name
+        defaults = [ast.literal_eval(d) for d in a.defaults]
+        assert defaults == [p.default for p in want if p.default is not p.empty], name
+        assert ast.unparse(declared[name].returns) == effects.normalize.__annotations__["return"]
+    for name in loose:
+        assert ast.unparse(declared[name].returns) == "AudioSegment"
