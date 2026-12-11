@@ -16,6 +16,7 @@ What changed in each release.
 
 ### Fixed
 
+- `fade` with a `duration` of 100 ms or less and no `start` or `end` raises `ZeroDivisionError` like pydub, instead of giving the audio twice.
 - On Python 3.9 `set_frame_rate` takes a `numpy.float32` or `Decimal` rate like pydub does there, cut to a whole number for the resampling, instead of raising `TypeError`.
 - A flac file cut off inside its first frame raises `CouldntDecodeError` like pydub, instead of loading as an empty segment.
 - Reading id3 tags without ffprobe counts the decoded text against the 16 MiB limit, so a big `PRIV` or text frame no longer takes four times its size in memory. Many `id3 ` chunks in a wav or aiff file no longer take longer and longer to read.
