@@ -1415,7 +1415,7 @@ class AudioSegment(object):
             ext = ""
             if isinstance(out_f, (basestring, os.PathLike)):
                 ext = os.path.splitext(fsdecode(out_f))[1][1:].lower()
-            format = ext if ext in ("wav", "flac", "ogg", "opus", "mp3", "m4a", "aac") and not pydub2.strict else "mp3"
+            format = ext if ext in ("wav", "flac", "ogg", "opus", "mp3", "m4a", "aac", "webm") and not pydub2.strict else "mp3"
 
         if format in ("raw", "pcm") and (codec is not None or parameters is not None):
             raise AttributeError(
