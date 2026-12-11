@@ -461,7 +461,15 @@ class _Refused(Exception):
 
 def _ffmpeg_time(v):
     # a position the decoder here cuts at, anything negative, not finite or too large is left to ffmpeg like pydub does
-    return v is None or (isinstance(v, numbers.Real) and 0 <= v < 1e12)
+    if v is None:
+        return True
+    if not isinstance(v, numbers.Real):
+        return False
+    try:
+        # float() first, a numpy float16 would cast 1e12 to its own type and warn about the overflow
+        return 0 <= v and float(v) < 1e12
+    except OverflowError:
+        return False
 
 
 def _span(d, wav, start_second, duration):
@@ -1059,12 +1067,14 @@ class AudioSegment(object):
         head = file.read(65536) if data is None else data[:65536]
         own = wav and _pydub_wav(head)
         # the native decoders give 32 bit for what ffmpeg converts to 16 bit, rounded from float and cut from integers
-        narrow = None if not tmp or own else "round" if sniff(head) in ("ogg", "opus") or _float_wav(head) or _float_aiff(filename, data, head) else "cut"
+        narrow = None if not tmp or own else "round" if sniff(head) in ("ogg", "opus", "webm") or _float_wav(head) or _float_aiff(filename, data, head) else "cut"
         if close_file:
             file.close()
-        # ffmpeg cuts vorbis by packet times that drift from the sample count, only ffmpeg lands on the same sample
-        cut = (start_second is not None or duration is not None) and head[:4] == b"OggS" and len(head) > 27 and \
-            head[27 + head[26]:][:7] == b"\x01vorbis" and _ffmpeg.find(cls.converter)
+        # ffmpeg cuts vorbis by packet times that drift from the sample count, and webm by block times in whole ms,
+        # only ffmpeg lands on the same sample
+        cut = (start_second is not None or duration is not None) and (head[:4] == b"OggS" and len(head) > 27 and
+                                                                     head[27 + head[26]:][:7] == b"\x01vorbis" or
+                                                                     head[:4] == b"\x1aE\xdf\xa3") and _ffmpeg.find(cls.converter)
 
         # pydub hands anything else to ffmpeg
         plain = all(v is None or isinstance(v, numbers.Real) for v in (start_second, duration)) if own else \
@@ -1191,7 +1201,7 @@ class AudioSegment(object):
     @classmethod
     def stream(cls, file: AudioFile, chunk_ms: float = 10000, start_second: Optional[float] = None,
                duration: Optional[float] = None) -> Iterator[AudioSegment]:
-        """Yields the file in chunk_ms pieces. wav, flac, mp3, ogg, opus and aiff only. A path is not loaded whole, a file object or a fifo is."""
+        """Yields the file in chunk_ms pieces. wav, flac, mp3, ogg, opus, aiff and opus in webm only. A path is not loaded whole, a file object or a fifo is."""
         lim = limits()
         filename = None if hasattr(file, "read") else fsdecode(file)
         data = read_file(file, lim) if filename is None else None
@@ -1210,7 +1220,7 @@ class AudioSegment(object):
             if (sniff(data[:4096]) in ("wav", "flac", "mp3", "ogg", "opus", "aiff")  # type: ignore[index]
                     or (named or "").lower().endswith((".wav", ".flac", ".mp3", ".ogg", ".opus", ".aiff", ".aif", ".aifc"))):
                 raise CouldntDecodeError("cant read this file")
-            raise CouldntDecodeError("stream only reads wav, flac, mp3, ogg, opus and aiff")
+            raise CouldntDecodeError("stream only reads wav, flac, mp3, ogg, opus, aiff and opus in webm")
         if filename is not None and lim[2] is not None:
             check_size(os.path.getsize(filename), lim)
 

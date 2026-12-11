@@ -379,12 +379,14 @@ def test_simpleaudio_blocking_play_and_interrupt(monkeypatch):
     playback.play(seg)
     assert not made[0][1].is_playing()
     made = stub_simpleaudio(monkeypatch, 30)
-    interrupt_later(0.3)
+    # on a busy machine 0.3 s can pass before play() starts, then the interrupt would hit the test itself
+    interrupt_later(0.3, lambda: made)
     playback.play(seg)  # play stops the sound and swallows the interrupt, as pydub does
     assert made[0][1].stopped
 
 
-def stub_pyaudio(monkeypatch, delay, broken=()):
+def stub_pyaudio(monkeypatch, delay, broken=(), gate=None):
+    # with a gate, the second write waits for it
     log = {"chunks": 0, "closed": False, "terminated": False, "data": b"", "format": None}
 
     def fail(name):
@@ -396,6 +398,8 @@ def stub_pyaudio(monkeypatch, delay, broken=()):
             log["chunks"] += 1
             log["data"] += data
             time.sleep(delay)
+            if gate is not None and log["chunks"] == 2:
+                gate.wait(60)
 
         def stop_stream(self):
             fail("stop_stream")
@@ -423,14 +427,17 @@ def stub_pyaudio(monkeypatch, delay, broken=()):
 
 
 def test_pyaudio_stop(monkeypatch):
-    log = stub_pyaudio(monkeypatch, 0.05)
+    gate = threading.Event()
+    log = stub_pyaudio(monkeypatch, 0, gate=gate)
     h = playback.play_async(Sine(440).to_audio_segment(duration=10000))
-    assert h.is_playing()
-    time.sleep(0.2)
+    assert h.is_playing() and wait_for(lambda: log["chunks"] == 2)
+    # the write in progress ends once stop has asked to halt, so no clock decides how many chunks get out
+    halt = h._halt
+    h._halt = lambda: (halt(), gate.set())
     h.stop()
     h.stop()
     assert not h.is_playing() and log["closed"] and log["terminated"]
-    assert log["chunks"] < 20
+    assert log["chunks"] == 2
 
 
 def test_pyaudio_ends_by_itself(monkeypatch):

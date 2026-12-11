@@ -1447,6 +1447,294 @@ struct Opus : Dec {
     }
 };
 
+// webm and matroska with opus, what a browser's MediaRecorder writes. ebml numbers, an id keeps its length marker
+// and a size with all bits set is unknown. false at the end of the file or on a number that cant be
+static bool ebml(Input &in, uint64_t &v, bool id) {
+    uint8_t b[8];
+    if (in_read(&in, b, 1) != 1 || !b[0]) {
+        return false;
+    }
+    size_t n = 1;
+    while (!(b[0] & (0x80 >> (n - 1)))) {
+        n++;
+    }
+    if (id && n > 4) {
+        return false;
+    }
+    if (in_read(&in, b + 1, n - 1) != n - 1) {
+        return false;
+    }
+    v = id ? b[0] : b[0] & (0xff >> n);
+    bool ones = v == (uint64_t)(0xff >> n);
+    for (size_t i = 1; i < n; i++) {
+        v = v << 8 | b[i];
+        ones = ones && b[i] == 0xff;
+    }
+    if (!id && ones) {
+        v = UINT64_MAX;
+    }
+    return true;
+}
+
+struct Webm : Dec {
+    struct Packet {
+        uint64_t at, start; // start is the first sample this packet gives out
+        uint32_t size, n, front, keep; // n samples decoded, of them keep from front on are given out
+        int64_t discard; // DiscardPadding in samples, below 0 it cuts the front
+        bool side; // ffmpeg passes on any DiscardPadding but 0 ns, even one that rounds to 0 samples
+    };
+    std::vector<Packet> packets;
+    OpusMSDecoder *od = NULL;
+    int family = 0;
+    uint64_t skip = 0; // samples still to drop
+    size_t next = 0;
+    std::vector<float> buf;
+    std::vector<unsigned char> data;
+    size_t have = 0, used = 0; // frames in buf, frames of them already handed out
+
+    ~Webm() {
+        if (od) {
+            opus_multistream_decoder_destroy(od);
+        }
+    }
+
+    uint64_t uint(uint64_t size) {
+        uint8_t b[8];
+        if (size > 8 || in_read(&in, b, (size_t)size) != size) {
+            fail();
+        }
+        uint64_t v = 0;
+        for (size_t i = 0; i < size; i++) {
+            v = v << 8 | b[i];
+        }
+        return v;
+    }
+
+    void init() {
+        uint64_t id, size;
+        if (!ebml(in, id, true) || id != 0x1a45dfa3 || !ebml(in, size, false) || size == UINT64_MAX ||
+            !seek_to(&in, in.pos + size)) {
+            fail();
+        }
+        struct Track {
+            uint64_t number = 0, type = 0;
+            std::string codec, priv;
+        };
+        std::vector<Track> tracks;
+        Track *mine = NULL;
+        uint64_t group = 0; // where the BlockGroup we are in ends
+        bool pending = false;
+        Packet p = {};
+        uint32_t pre = 0;
+        auto done = [&]() {
+            if (pending) {
+                packets.push_back(p);
+            }
+            pending = false;
+        };
+        // all levels in one loop, the elements we look into are read through and the rest skipped, so a Segment or
+        // Cluster of unknown size works, that is how a browser writes them
+        while (true) {
+            if (group && in.pos >= group) {
+                done();
+                group = 0;
+            }
+            if (!ebml(in, id, true) || !ebml(in, size, false)) {
+                break;
+            }
+            if (id == 0x18538067 || id == 0x1f43b675 || id == 0x1654ae6b || id == 0xe1) {
+                continue; // Segment, Cluster, Tracks, Audio
+            }
+            uint64_t end = in.pos + size;
+            if (size == UINT64_MAX || end > in.len) {
+                break;
+            }
+            if (id == 0xae) { // TrackEntry
+                if (mine) {
+                    fail(); // a track after the blocks
+                }
+                tracks.emplace_back();
+                continue;
+            }
+            if (id == 0xa0) { // BlockGroup
+                done();
+                group = end;
+                continue;
+            }
+            if (!tracks.empty() && !mine && (id == 0xd7 || id == 0x83 || id == 0x86 || id == 0x63a2)) {
+                Track &t = tracks.back();
+                if (id == 0xd7) {
+                    t.number = uint(size);
+                } else if (id == 0x83) {
+                    t.type = uint(size);
+                } else if (size <= 1024) {
+                    std::string &s = id == 0x86 ? t.codec : t.priv;
+                    s.resize((size_t)size);
+                    if (in_read(&in, &s[0], s.size()) != s.size()) {
+                        fail();
+                    }
+                }
+            } else if (id == 0x75a2 && group && pending) { // DiscardPadding, signed ns
+                uint64_t v = uint(size);
+                bool neg = size && v >> (size * 8 - 1);
+                uint64_t m = neg ? ((uint64_t)1 << (size * 8 - 1) << 1) - v : v; // 2**64 - v when size is 8
+                // to samples rounded like ffmpeg, too many for a packet is ignored like ffmpeg does anyway
+                m = m >= (uint64_t)1 << 40 ? (uint64_t)1 << 32 : m / 1000000 * 48 + (m % 1000000 * 48 + 500000) / 1000000;
+                p.discard = neg ? -(int64_t)m : (int64_t)m;
+                p.side = v != 0;
+            } else if (id == 0xa3 || (id == 0xa1 && group)) { // SimpleBlock, Block
+                if (!mine) {
+                    // ffmpeg picks among several audio tracks, leave that to it
+                    for (Track &t : tracks) {
+                        if (t.type == 2) {
+                            if (mine) {
+                                fail();
+                            }
+                            mine = &t;
+                        }
+                    }
+                    if (!mine || mine->codec != "A_OPUS") {
+                        fail();
+                    }
+                    pre = init_opus(mine->priv);
+                }
+                uint64_t track;
+                uint8_t h[3];
+                if (!ebml(in, track, false) || in_read(&in, h, 3) != 3 || in.pos >= end) {
+                    fail();
+                }
+                if (track == mine->number) {
+                    if (h[2] & 6) {
+                        // shortcut: laced blocks go to ffmpeg, no browser or ffmpeg writes them for opus
+                        fail();
+                    }
+                    done();
+                    unsigned char toc[2];
+                    p = Packet();
+                    p.at = in.pos;
+                    if (end - in.pos > 1 << 20) {
+                        fail();
+                    }
+                    p.size = (uint32_t)(end - in.pos);
+                    int n = opus_packet_get_nb_samples(toc, (opus_int32)in_read(&in, toc, std::min<size_t>(2, p.size)), 48000);
+                    if (n < 0) {
+                        fail();
+                    }
+                    p.n = (uint32_t)n;
+                    pending = true;
+                    if (!group) {
+                        done();
+                    }
+                }
+            }
+            if (!seek_to(&in, end)) {
+                break;
+            }
+        }
+        done();
+        if (!mine) {
+            fail();
+        }
+        // ffmpegs skip samples: the pre-skip first, a DiscardPadding replaces what is left of it
+        uint64_t total = 0, left = pre;
+        for (Packet &q : packets) {
+            if (&q == &packets[0]) {
+                // ffmpeg 9 ignores a DiscardPadding on the first packet, 6.1 then also drops the pre-skip
+                q.side = false;
+                q.discard = 0;
+            }
+            if (q.side) {
+                left = q.discard < 0 ? (uint64_t)-q.discard : 0;
+            }
+            q.front = (uint32_t)std::min<uint64_t>(left, q.n);
+            left -= q.front;
+            q.keep = q.front == q.n ? 0 : q.n - q.front;
+            if (q.discard > 0 && (uint64_t)q.discard <= q.keep) {
+                q.keep -= (uint32_t)q.discard;
+            }
+            q.start = total;
+            total += q.keep;
+        }
+        frames = total;
+        if (!frames) {
+            fail();
+        }
+        exact = true;
+        restart(0, 0);
+    }
+
+    uint32_t init_opus(const std::string &priv) {
+        OpusHead h;
+        if (opus_head_parse(&h, (const unsigned char *)priv.data(), priv.size()) < 0) {
+            fail();
+        }
+        int err;
+        od = opus_multistream_decoder_create(48000, h.channel_count, h.stream_count, h.coupled_count, h.mapping, &err);
+        if (!od || opus_multistream_decoder_ctl(od, OPUS_SET_GAIN(h.output_gain)) != OPUS_OK) {
+            fail();
+        }
+        rate = 48000;
+        channels = (size_t)h.channel_count;
+        width = 4;
+        family = h.mapping_family;
+        buf.resize(5760 * channels);
+        return h.pre_skip;
+    }
+
+    // decode from packet i on and drop the first n samples it gives out
+    void restart(size_t i, uint64_t n) {
+        opus_multistream_decoder_ctl(od, OPUS_RESET_STATE);
+        next = i;
+        skip = n;
+        have = used = 0;
+    }
+
+    size_t read(char *out, size_t n) {
+        size_t c = channels, done = 0;
+        while (done < n) {
+            if (used == have) {
+                if (next == packets.size()) {
+                    break;
+                }
+                Packet &q = packets[next++];
+                data.resize(q.size);
+                if (!seek_to(&in, q.at) || in_read(&in, data.data(), q.size) != q.size ||
+                    opus_multistream_decode_float(od, data.data(), (opus_int32)q.size, buf.data(), 5760, 0) != (int)q.n) {
+                    fail();
+                }
+                used = q.front + (size_t)std::min<uint64_t>(skip, q.keep);
+                have = q.front + q.keep;
+                skip -= used - q.front;
+                if (c > 2 && c <= 8 && family == 1) {
+                    float f[8];
+                    for (size_t i = used; i < have; i++) {
+                        for (size_t j = 0; j < c; j++) {
+                            f[j] = buf[i * c + order[c - 1][j]];
+                        }
+                        memcpy(&buf[i * c], f, c * sizeof(float));
+                    }
+                }
+                continue;
+            }
+            size_t m = std::min(n - done, have - used);
+            put(out + done * c * 4, &buf[used * c], m * c, 4);
+            used += m;
+            done += m;
+        }
+        return done * c * 4;
+    }
+
+    void seek(uint64_t to) {
+        // start two seconds early so the decoder settles, like the ogg opus seek
+        uint64_t from = to - std::min<uint64_t>(to, 96000);
+        size_t i = 0;
+        while (i + 1 < packets.size() && packets[i + 1].start <= from) {
+            i++;
+        }
+        restart(i, to - packets[i].start);
+    }
+};
+
 // the first packet sits after the page header and its segment table
 static bool ogg_has(const uint8_t *buf, size_t len, const char *magic, size_t n) {
     return len >= 27 && len >= 27 + buf[26] + n && !memcmp(buf, "OggS", 4) && !memcmp(buf + 27 + buf[26], magic, n);
@@ -1463,6 +1751,8 @@ static std::unique_ptr<Decoder> detect(Input in) {
         d.reset(new Aiff);
     } else if (len >= 4 && !memcmp(h, "fLaC", 4)) {
         d.reset(new Flac);
+    } else if (len >= 4 && !memcmp(h, "\x1a\x45\xdf\xa3", 4)) {
+        d.reset(new Webm);
     } else if (ogg_has(h, len, "OpusHead", 8)) {
         d.reset(new Opus);
     } else if (ogg_has(h, len, "\x01vorbis", 7)) {

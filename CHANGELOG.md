@@ -12,6 +12,7 @@ What changed in each release.
 - `pydub2-mp3` takes `PYDUB2_SYSTEM_LIBS=ON` too and then uses the system `libmp3lame` instead of downloading LAME. A system LAME lacks the thread patch, so pydub2 encodes with it one mp3 at a time.
 - `time_stretch(rate)` and `pitch_shift(semitones)` change the speed without the pitch and the pitch without the length.
 - Type hints on `AudioSegment`, the effects, silence, generators, playback and pydub's helpers in `utils`, and a `py.typed` marker, so mypy and editors see them. The effects are typed as methods too, like `seg.normalize()`. The compiled `_pydub2` module ships a `.pyi` stub as well.
+- opus in webm and matroska, what a browser's MediaRecorder records in Chrome and Firefox, loads without ffmpeg, also with `start_second`, `duration` and `stream`. 30 seconds load in 0.07 s against 0.26 s through ffmpeg. The samples are libopus's, like for an opus file, and the length is ffmpeg's, with the pre-skip and `DiscardPadding` handled the way ffmpeg 9 does. webm with vorbis or with more than one audio track still goes to ffmpeg.
 - `pydub2.read_tags(path)` gives the tags of a file as a dict, the same as the `"TAG"` entry of `mediainfo`. It also takes an open file, gives `{}` for a file without tags and raises `FileNotFoundError` for a missing file, where `mediainfo` gives `{}`.
 
 ### Changed
@@ -21,7 +22,7 @@ What changed in each release.
 ### Fixed
 
 - ogg vorbis with a broken page header in the middle (a few bytes missing or overwritten) goes to ffmpeg like pydub, which finds the next page and decodes on. Before, the built in decoder stopped there and gave only the audio before the damage, 187008 of pydub's 335872 frames in an 8 second file with 300 bytes missing. Without ffmpeg it raises `CouldntDecodeError`.
-
+- `start_second` or `duration` as a `numpy.float16` no longer gives a RuntimeWarning about an overflow in a cast.
 - `fade` with a `duration` of 100 ms or less and no `start` or `end` raises `ZeroDivisionError` like pydub, instead of giving the audio twice.
 - `play` and `play_async` with simpleaudio or pyaudio play 8 and 32 bit audio as 16 bit. Both libraries read 8 bit as unsigned and 32 bit as float, so it came out as noise.
 - ogg vorbis decodes to the same samples on every platform. Before, arm64 and Windows came out a little different from macOS and Linux on x86_64.
