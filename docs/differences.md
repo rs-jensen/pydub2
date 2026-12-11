@@ -49,7 +49,7 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 - A flac frame with a damaged or missing header is kept as silence too. ffmpeg drops it, so the file is one frame longer than with ffmpeg.
 - A flac frame that dr_flac cannot decode is dropped like ffmpeg does, and decoding goes on after it. The first frame, the last frame and more than 8 damaged frames in a row are dropped, where ffmpeg may keep them. A seek into a silent frame lands on the next good one.
 - Damaged ogg vorbis keeps the audio of a page with a bad checksum, where ffmpeg drops the page (about a second).
-- opus with a bad page makes the built in decoder give up, so `from_file` uses ffmpeg.
+- opus with a bad page, and ogg vorbis with a broken page header before the end (bytes missing or overwritten), make the built in decoder give up, so `from_file` uses ffmpeg. Junk after the last page, like an id3v1 tag, is no damage.
 - A file that wav, flac, mp3, ogg or opus reading cannot decode (damaged or chained vorbis) goes to ffmpeg. It raises `CouldntDecodeError` when ffmpeg is missing.
 - mp3 in free format goes to ffmpeg. ffmpeg cannot read free format either, so such a file raises `CouldntDecodeError` with or without ffmpeg, like pydub. An mp3 with a single audio frame raises like pydub too.
 - An mp3 whose sample rate, MPEG version or layer changes inside the file (two files joined, or a frame header damaged into another rate) goes to ffmpeg, which resamples to the rate of the first frame. Without ffmpeg it raises `CouldntDecodeError`. A change between mono and stereo is decoded here, see above.
