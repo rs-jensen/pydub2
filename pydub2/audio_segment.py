@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     import numpy
 
 try:
-    from itertools import izip
+    from itertools import izip  # type: ignore[attr-defined]
 except:
     izip = zip
 
@@ -522,7 +522,7 @@ class AudioSegment(object):
     def ffmpeg(cls):
         return cls.converter
 
-    @ffmpeg.setter
+    @ffmpeg.setter  # type: ignore[no-redef]
     def ffmpeg(cls, val):
         cls.converter = val
 
@@ -653,7 +653,7 @@ class AudioSegment(object):
 
     def __eq__(self, other: object) -> bool:
         try:
-            return self._data == other._data
+            return self._data == other._data  # type: ignore[attr-defined]
         except:
             return False
 
@@ -1196,8 +1196,8 @@ class AudioSegment(object):
                 # a missing file or a folder raises its own OSError here
                 with open(filename, "rb") as f:
                     data = f.read(4096)
-            if sniff(data[:4096]) in ("wav", "flac", "mp3", "ogg", "opus", "aiff") or \
-                    (named or "").lower().endswith((".wav", ".flac", ".mp3", ".ogg", ".opus", ".aiff", ".aif", ".aifc")):
+            if (sniff(data[:4096]) in ("wav", "flac", "mp3", "ogg", "opus", "aiff")  # type: ignore[index]
+                    or (named or "").lower().endswith((".wav", ".flac", ".mp3", ".ogg", ".opus", ".aiff", ".aif", ".aifc"))):
                 raise CouldntDecodeError("cant read this file")
             raise CouldntDecodeError("stream only reads wav, flac, mp3, ogg, opus and aiff")
         if filename is not None and lim[2] is not None:
@@ -1211,7 +1211,7 @@ class AudioSegment(object):
         own = False
         if named is not None and named.lower().endswith(".wav"):
             if filename is None:
-                own = _pydub_wav(data[:65536])
+                own = _pydub_wav(data[:65536])  # type: ignore[index]
             else:
                 with open(filename, "rb") as f:
                     own = _pydub_wav(f.read(65536))
@@ -1537,7 +1537,7 @@ class AudioSegment(object):
         elif channels == 1 and self.channels == 2:
             fn = _pydub2.tomono
             frame_width = self.frame_width // 2
-            fac = 0.5
+            fac = 0.5  # type: ignore[assignment]
             converted = fn(self._data, self.sample_width, fac, fac)
         elif channels == 1:
             converted = _pydub2.downmix(self._data, self.sample_width, self.channels)
@@ -1652,7 +1652,7 @@ class AudioSegment(object):
         offsets = [0, 0]
         for i in (0, 1):
             if not channel or channel == i + 1:
-                offsets[i] = offset or _pydub2.avg(self._data, self.sample_width, 2, i)
+                offsets[i] = offset or _pydub2.avg(self._data, self.sample_width, 2, i)  # type: ignore[assignment]
         try:
             data = _pydub2.bias_pairs(self._data, self.sample_width, -offsets[0], -offsets[1])
         except TypeError:
@@ -1744,7 +1744,7 @@ class AudioSegment(object):
             parts = None if "_data" in d else d.get("_parts")
             if not parts:
                 parts = [seg1._data]
-            out = cls.__new__(cls)
+            out = cls.__new__(cls)  # type: ignore[call-overload]
             out.__dict__.update(sample_width=seg1.sample_width, frame_rate=seg1.frame_rate, channels=seg1.channels,
                                 _parts=parts + [seg2._data], frame_width=seg1.frame_width)
             return out
@@ -1831,7 +1831,7 @@ class AudioSegment(object):
             elif end is not None:
                 start = end - duration
         else:
-            duration = end - start
+            duration = end - start  # type: ignore[operator]
 
         from_power = db_to_float(from_gain)
 
@@ -1859,10 +1859,10 @@ class AudioSegment(object):
             scale_step = gain_delta / duration
 
             # chunks past the end are empty, below 500 hz they raise at the first one
-            last = duration if self.frame_rate < 500 else max(0, int(len(self) - start) + 2)
-            for i in range(duration)[:last]:
+            last = duration if self.frame_rate < 500 else max(0, int(len(self) - start) + 2)  # type: ignore[operator]
+            for i in range(duration)[:last]:  # type: ignore[arg-type, index]
                 volume_change = from_power + (scale_step * i)
-                chunk = self[start + i]
+                chunk = self[start + i]  # type: ignore[operator]
                 chunk = _pydub2.mul(chunk._data,
                                     self.sample_width,
                                     volume_change)

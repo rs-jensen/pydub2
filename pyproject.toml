@@ -60,3 +60,11 @@ test-command = "pytest -rs {project}/tests"
 
 [tool.cibuildwheel.macos]
 environment = { MACOSX_DEPLOYMENT_TARGET = "10.15" }
+
+[tool.mypy]
+files = ["pydub2"]
+
+[[tool.mypy.overrides]]
+# the C++ module has no stubs, the others are optional or Python 2 fallbacks
+module = ["_pydub2", "scipy.*", "StringIO", "simpleaudio", "pyaudio", "imageio_ffmpeg", "pydub2_mp3"]
+ignore_missing_imports = true

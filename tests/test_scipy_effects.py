@@ -56,3 +56,26 @@ def test_eq_like_pydub(mode, channels, gain):
     a = effects.eq(new, 1000, 400, "L+R", mode, gain)
     assert a.raw_data == old_effects.eq(old, 1000, 400, "L+R", mode, gain).raw_data
     assert a.raw_data != new.raw_data
+
+
+
+@pytest.mark.parametrize("channel_mode", ["L", "R", "M", "S", "M+S"])
+def test_eq_channel_modes(channel_mode):
+    # pydub's eq raises NameError in every mode but L+R, so this checks what each mode means
+    from pydub2.utils import ms_to_stereo, stereo_to_ms
+    new, _ = pair(2)
+
+    def eq(seg):
+        return effects.eq(seg, 1000, 400, "L+R", "peak", 6)
+
+    a = effects.eq(new, 1000, 400, channel_mode, "peak", 6)
+    if channel_mode == "M+S":
+        want = ms_to_stereo(eq(stereo_to_ms(new)))
+    else:
+        parts = (new if channel_mode in "LR" else stereo_to_ms(new)).split_to_mono()
+        i = "LRMS".index(channel_mode) % 2
+        parts[i] = eq(parts[i])
+        want = new.from_mono_audiosegments(*parts)
+        want = want if channel_mode in "LR" else ms_to_stereo(want)
+    assert a.raw_data == want.raw_data
+    assert a.channels == 2 and a.raw_data != new.raw_data

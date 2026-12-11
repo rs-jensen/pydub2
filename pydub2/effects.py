@@ -15,7 +15,7 @@ from .utils import (
 import _pydub2
 from .silence import split_on_silence
 from .exceptions import TooManyMissingFrames, InvalidDuration
-from typing import TYPE_CHECKING, Callable, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Optional, Tuple
 
 if TYPE_CHECKING:
     from .audio_segment import AudioSegment
@@ -132,7 +132,7 @@ def speedup(seg: AudioSegment, playback_speed: float = 1.5, chunk_size: int = 15
         ms = round(1000 * (size // width / out.frame_rate))
         start = int((ms - crossfade) * rate) * width
         end = int(ms * rate) * width
-        tail = []
+        tail: Any = []
         while size > start:
             piece = pieces.pop()
             size -= len(piece)

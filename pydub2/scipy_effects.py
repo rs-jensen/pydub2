@@ -155,30 +155,25 @@ def eq(seg: AudioSegment, focus_freq: float, bandwidth: float = 100, channel_mod
         return _eq(seg, focus_freq, bandwidth, filter_mode, gain_dB, order)
         
     if channel_mode == "L":
-        seg = seg.split_to_mono()
-        seg = [_eq(seg[0], focus_freq, bandwidth, filter_mode, gain_dB, order), seg[1]]
-        return seg[0].from_mono_audiosegments(seg[0], seg[1])
-        
+        parts = seg.split_to_mono()
+        left = _eq(parts[0], focus_freq, bandwidth, filter_mode, gain_dB, order)
+        return left.from_mono_audiosegments(left, parts[1])
+
     if channel_mode == "R":
-        seg = seg.split_to_mono()
-        seg = [seg[0], _eq(seg[1], focus_freq, bandwidth, filter_mode, gain_dB, order)]
-        return seg[0].from_mono_audiosegments(seg[0], seg[1])
-        
+        parts = seg.split_to_mono()
+        return parts[0].from_mono_audiosegments(parts[0], _eq(parts[1], focus_freq, bandwidth, filter_mode, gain_dB, order))
+
     if channel_mode == "M+S":
-        seg = stereo_to_ms(seg)
-        seg = _eq(seg, focus_freq, bandwidth, filter_mode, gain_dB, order)
-        return ms_to_stereo(seg)
-        
+        return ms_to_stereo(_eq(stereo_to_ms(seg), focus_freq, bandwidth, filter_mode, gain_dB, order))
+
     if channel_mode == "M":
-        seg = stereo_to_ms(seg).split_to_mono()
-        seg = [_eq(seg[0], focus_freq, bandwidth, filter_mode, gain_dB, order), seg[1]]
-        seg = seg[0].from_mono_audiosegments(seg[0], seg[1])
-        return ms_to_stereo(seg)
-        
-    if channel_mode == "S":
-        seg = stereo_to_ms(seg).split_to_mono()
-        seg = [seg[0], _eq(seg[1], focus_freq, bandwidth, filter_mode, gain_dB, order)]
-        seg = seg[0].from_mono_audiosegments(seg[0], seg[1])
-        return ms_to_stereo(seg)
+        parts = stereo_to_ms(seg).split_to_mono()
+        mid = _eq(parts[0], focus_freq, bandwidth, filter_mode, gain_dB, order)
+        return ms_to_stereo(mid.from_mono_audiosegments(mid, parts[1]))
+
+    # S, the last of channel_modes
+    parts = stereo_to_ms(seg).split_to_mono()
+    side = _eq(parts[1], focus_freq, bandwidth, filter_mode, gain_dB, order)
+    return ms_to_stereo(parts[0].from_mono_audiosegments(parts[0], side))
 
 

@@ -43,15 +43,9 @@ class SignalGenerator(object):
         gain = db_to_float(volume)
         sample_count = int(self.sample_rate * (duration / 1000.0))
 
-        sample_data = (int(val * maxval * gain) for val in self.generate())
-        sample_data = itertools.islice(sample_data, 0, sample_count)
+        sample_data = itertools.islice((int(val * maxval * gain) for val in self.generate()), 0, sample_count)
 
-        data = array.array(array_type, sample_data)
-        
-        try:
-            data = data.tobytes()
-        except:
-            data = data.tostring()
+        data = array.array(array_type, sample_data).tobytes()
 
         return AudioSegment(data=data, metadata={
             "channels": 1,
