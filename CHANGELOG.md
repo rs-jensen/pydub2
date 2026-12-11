@@ -14,6 +14,10 @@ What changed in each release.
 - Type hints on `AudioSegment`, the effects, silence, generators, playback and pydub's helpers in `utils`, and a `py.typed` marker, so mypy and editors see them. The effects are typed as methods too, like `seg.normalize()`. The compiled `_pydub2` module ships a `.pyi` stub as well.
 - `pydub2.read_tags(path)` gives the tags of a file as a dict, the same as the `"TAG"` entry of `mediainfo`. It also takes an open file, gives `{}` for a file without tags and raises `FileNotFoundError` for a missing file, where `mediainfo` gives `{}`.
 
+### Changed
+
+- `apply_mono_filter_to_each_channel` puts the channels back together with one slice per channel where it went sample by sample. A minute of stereo went from 0.5 s to 0.04 s, with the same bytes. pydub needs 0.5 s.
+
 ### Fixed
 
 - `fade` with a `duration` of 100 ms or less and no `start` or `end` raises `ZeroDivisionError` like pydub, instead of giving the audio twice.
