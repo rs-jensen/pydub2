@@ -427,7 +427,7 @@ static bool plausible(uint64_t frames, size_t fw, uint64_t len, uint64_t ratio) 
 
 struct Flac : Dec {
     drflac *f = NULL;
-    bool end = false, lost = false, held = false;
+    bool end = false, lost = false, held = false, got = false, moved = false;
     uint64_t pos = UINT64_MAX, owed = 0;
     char one[32];
 
@@ -494,10 +494,17 @@ struct Flac : Dec {
                 break;
             }
         }
+        got = got || done;
+        // not one frame decodes but there is one: ffmpeg fails on such a file (its error rate is 1), so it goes there.
+        // ffmpeg skips less than 10 bytes, the smallest flac frame
+        if (n && !got && !moved && in.len - std::min<uint64_t>(in.len, f->firstFLACFramePosInBytes) >= 10) {
+            fail();
+        }
         return done * w;
     }
 
     void seek(uint64_t to) {
+        moved = true;
         end = !drflac_seek_to_pcm_frame(f, to);
         pos = UINT64_MAX;
         owed = 0;

@@ -529,6 +529,30 @@ def test_flac_damaged_keeps_the_length(tmp_path):
         assert abs(len(_pydub2.decode(bytes(d))[0]) - len(AudioSegment.from_file(p).raw_data)) <= ff_lost + one
 
 
+
+# a flac cut inside its first frame: ffmpeg fails as no frame decodes, and it skips a piece under 10 bytes
+def test_flac_cut_in_the_first_frame(tmp_path):
+    m = open(make(tmp_path, "a.flac", 2, "-c:a", "flac", "-frame_size", "4608"), "rb").read()
+    s0, s1 = flac_frames(m)[:2]
+    bad = bytearray(m[s0:s0 + 40])
+    bad[5] ^= 1
+    cases = {"header only": m[:s0], "9 bytes": m[:s0 + 9], "10 bytes": m[:s0 + 10], "half": m[:(s0 + s1) // 2],
+             "one short": m[:s1 - 1], "one frame and a bit": m[:s1 + 40], "junk": m[:s0] + bytes(range(1, 41)),
+             "zeros": m[:s0] + bytes(40), "bad header crc": m[:s0] + bytes(bad)}
+    for name, data in cases.items():
+        path = save(tmp_path, "cut.flac", data)
+        try:
+            want = len(AudioSegment.from_file(path).raw_data)
+        except Exception:
+            with pytest.raises(pydub2.exceptions.CouldntDecodeError):
+                pydub2.AudioSegment.from_file(path)
+            with pytest.raises(RuntimeError):
+                _pydub2.decode(data)
+            assert name in ("10 bytes", "half", "one short"), name
+        else:
+            assert len(pydub2.AudioSegment.from_file(path).raw_data) == want, name
+
+
 # a max block size of 0 puts every frame at sample 0, so the seek guessed an infinite byte offset (undefined in C)
 def test_flac_seek_with_zero_max_block_size():
     rng = random.Random(5)
