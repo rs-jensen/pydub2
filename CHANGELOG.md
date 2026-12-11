@@ -10,6 +10,7 @@ What changed in each release.
 - `PYDUB2_SYSTEM_LIBS=ON` builds against the codec libraries installed on the system, so the sdist builds without network access.
 - `time_stretch(rate)` and `pitch_shift(semitones)` change the speed without the pitch and the pitch without the length.
 - Type hints on `AudioSegment`, the effects, silence, generators, playback and pydub's helpers in `utils`, and a `py.typed` marker, so mypy and editors see them. Effects called as methods, like `seg.normalize()`, are still `Any` to a type checker; `effects.normalize(seg)` is fully typed.
+- `pydub2.read_tags(path)` gives the tags of a file as a dict, the same as the `"TAG"` entry of `mediainfo`. It also takes an open file, gives `{}` for a file without tags and raises `FileNotFoundError` for a missing file, where `mediainfo` gives `{}`.
 
 ### Fixed
 

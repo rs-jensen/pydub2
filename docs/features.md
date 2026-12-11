@@ -67,6 +67,14 @@ from pydub2 import utils
 utils.mediainfo("song.wav")["sample_rate"]
 ```
 
+Read the tags of a file with `read_tags`. It gives the same dict as the `"TAG"` entry of
+`mediainfo`, and `{}` when the file has no tags.
+
+```python
+import pydub2
+pydub2.read_tags("song.wav").get("title")
+```
+
 Play in the background and stop it. `playback.play` still blocks, as in pydub. `play_async`
 returns a handle with `stop()`, `wait(timeout=None)` (True when the sound has ended) and
 `is_playing()`, and leaving a `with` block stops the sound. A dropped handle lets the sound play
