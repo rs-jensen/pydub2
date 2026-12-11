@@ -813,3 +813,9 @@ def test_mp3_at_a_rate_far_above_48000_goes_like_pydub(rate):
             new.export(io.BytesIO(), format="mp3")
     else:
         assert new.export(io.BytesIO(), format="mp3").getvalue() == want
+
+
+def test_the_tests_compare_with_pydub_0_25_1():
+    # pydub 0.26 changes fades, slicing, 24 bit widening and more, which the tests here take from 0.25.1
+    from importlib.metadata import version
+    assert version("pydub") == "0.25.1"

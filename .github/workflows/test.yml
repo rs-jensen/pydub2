@@ -62,7 +62,7 @@ jobs:
         with:
           path: ~/apt-debs
           key: ffmpeg-debs-${{ env.IMAGE }}-${{ github.run_id }}
-      - run: pip install . ./mp3 pytest pydub "audioop-lts; python_version >= '3.13'" numpy scipy
+      - run: pip install . ./mp3 pytest "pydub==0.25.1" "audioop-lts; python_version >= '3.13'" numpy scipy
       - if: matrix.python == '3.13'
         run: pip install mypy && mypy
       - if: matrix.python == '3.13'
@@ -94,7 +94,7 @@ jobs:
             sleep 10
           done
           $apt install -y --no-install-recommends $pkgs
-      - run: pip install build scikit-build-core "nanobind==3.1.0" pytest pydub audioop-lts numpy scipy
+      - run: pip install build scikit-build-core "nanobind==3.1.0" pytest "pydub==0.25.1" audioop-lts numpy scipy
       - run: python -m build --sdist --no-isolation
       # no network at all while pip and cmake build it
       - run: sudo -E env "PATH=$PATH" unshare -n python -m pip install --no-index --no-build-isolation -C cmake.define.PYDUB2_SYSTEM_LIBS=ON dist/pydub2-*.tar.gz ./mp3
@@ -129,5 +129,5 @@ jobs:
       - if: runner.os == 'macOS'
         run: |
           for i in 1 2 3; do brew install ffmpeg && break; [ "$i" = 3 ] && exit 1; sleep 10; done
-      - run: pip install . ./mp3 pytest pydub audioop-lts numpy scipy
+      - run: pip install . ./mp3 pytest "pydub==0.25.1" audioop-lts numpy scipy
       - run: pytest -rs tests
