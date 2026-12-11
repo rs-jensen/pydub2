@@ -296,3 +296,48 @@ def test_a_system_lame_encodes_one_at_a_time(monkeypatch):
         assert done[0] == ours(seg)
     finally:
         _mp3.serial.cache_clear()
+
+
+def cover_streams(mp3):
+    p = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", "-"], input=mp3,
+                       capture_output=True, check=True)
+    info = json.loads(p.stdout)
+    return info["streams"], info["format"].get("tags", {})
+
+
+@has_mp3
+@has_ff
+@pytest.mark.parametrize("ext,codec", [("png", "png"), ("jpg", "mjpeg")])
+def test_cover_without_ffmpeg(tmp_path, monkeypatch, ext, codec):
+    img = str(tmp_path / ("c." + ext))
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=32x24", "-frames:v", "1", img], check=True)
+    seg = chirp(secs=0.5)
+    plain = seg.export(format="mp3", tags={"title": "T"}, id3v2_version="3").read()
+    monkeypatch.setattr(_ffmpeg, "find", lambda converter: None)
+    out = seg.export(format="mp3", cover=img, tags={"title": "T"}).read()
+    monkeypatch.undo()
+    # lame keeps the image as it is, ffmpeg would make it mjpeg
+    assert open(img, "rb").read() in out
+    streams, tags = cover_streams(out)
+    assert [s["codec_name"] for s in streams] == ["mp3", codec]
+    assert streams[1]["disposition"]["attached_pic"] == 1 and (streams[1]["width"], streams[1]["height"]) == (32, 24)
+    assert tags["title"] == "T"
+    assert AudioSegment.from_file(io.BytesIO(out)).raw_data == AudioSegment.from_file(io.BytesIO(plain)).raw_data
+
+
+@has_mp3
+@has_ff
+def test_cover_with_ffmpeg_goes_through_it(tmp_path):
+    img = str(tmp_path / "c.png")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=32x24", "-frames:v", "1", img], check=True)
+    streams, _ = cover_streams(chirp(secs=0.5).export(format="mp3", cover=img).read())
+    assert [s["codec_name"] for s in streams] == ["mp3", "mjpeg"]
+
+
+@has_mp3
+@pytest.mark.parametrize("name,data", [("c.bmp", b"BM" + bytes(60)), ("c.png", b"not an image")])
+def test_cover_lame_cant_take_needs_ffmpeg(tmp_path, monkeypatch, name, data):
+    (tmp_path / name).write_bytes(data)
+    monkeypatch.setattr(_ffmpeg, "find", lambda converter: None)
+    with pytest.raises(FileNotFoundError, match="for the cover"):
+        chirp(secs=0.2).export(format="mp3", cover=str(tmp_path / name))
