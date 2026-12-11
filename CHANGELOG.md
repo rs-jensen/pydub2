@@ -16,8 +16,14 @@ What changed in each release.
 - `export(format="webm")` writes opus in webm without ffmpeg when there are no tags, cover or parameters. 30 seconds take 0.45 s against 0.62 s through ffmpeg, and the file decodes to the same samples as the opus export.
 - `pydub2.read_tags(path)` gives the tags of a file as a dict, the same as the `"TAG"` entry of `mediainfo`. It also takes an open file, gives `{}` for a file without tags and raises `FileNotFoundError` for a missing file, where `mediainfo` gives `{}`.
 
+### Changed
+
+- `apply_mono_filter_to_each_channel` puts the channels back together with one slice per channel where it went sample by sample. A minute of stereo went from 0.5 s to 0.04 s, with the same bytes. pydub needs 0.5 s.
+
 ### Fixed
 
+- `start_second` or `duration` as a `numpy.float16` no longer gives a RuntimeWarning about an overflow in a cast.
+- `fade` with a `duration` of 100 ms or less and no `start` or `end` raises `ZeroDivisionError` like pydub, instead of giving the audio twice.
 - `play` and `play_async` with simpleaudio or pyaudio play 8 and 32 bit audio as 16 bit. Both libraries read 8 bit as unsigned and 32 bit as float, so it came out as noise.
 - ogg vorbis decodes to the same samples on every platform. Before, arm64 and Windows came out a little different from macOS and Linux on x86_64.
 - `time_stretch`, `pitch_shift`, `loudness` and `normalize(target_lufs=...)` give the same result on arm64 as on x86_64. Before, the arm64 builds fused multiply and add and came out a little different.

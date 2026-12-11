@@ -33,7 +33,14 @@ def apply_mono_filter_to_each_channel(seg: AudioSegment, filter_fn: Callable[[Au
 
     out_data = seg.get_array_of_samples()
     for channel_i, channel_seg in enumerate(channel_segs):
-        for sample_i, sample in enumerate(channel_seg.get_array_of_samples()):
+        samples = channel_seg.get_array_of_samples()
+        # one slice assignment does what the loop below does when the lengths and types match
+        if type(samples) is type(out_data) is array.array and samples.typecode == out_data.typecode and \
+                type(n_channels) is int and n_channels > 0 and \
+                len(samples) == len(range(channel_i, len(out_data), n_channels)):
+            out_data[channel_i::n_channels] = samples
+            continue
+        for sample_i, sample in enumerate(samples):
             index = (sample_i * n_channels) + channel_i
             out_data[index] = sample
 
