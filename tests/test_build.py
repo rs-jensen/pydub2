@@ -83,7 +83,8 @@ def test_license_files_named_in_the_docs_exist():
         assert "licenses/" + path.name in third_party, path.name
 
 
-@pytest.mark.parametrize("name, files", [("vorbis", ["lib/psy.c", "lib/floor1.c"]), ("opusfile", ["src/opusfile.c"])])
+@pytest.mark.parametrize("name, files", [("vorbis", ["lib/psy.c", "lib/floor1.c"]), ("opusfile", ["src/opusfile.c"]),
+                                         ("opusenc", ["src/resample.c"])])
 def test_patch_scripts_run_again_and_refuse_other_sources(tmp_path, name, files):
     # cmake runs a patch step again on the patched sources when the command line changes, a new cmake path is enough
     cmake = shutil.which("cmake")
