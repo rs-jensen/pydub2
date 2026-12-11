@@ -182,6 +182,29 @@ def test_vorbis_cut_off(tmp_path):
         same_as_ffmpeg(tmp_path, "cut.ogg", whole[:cut], 1024)
 
 
+# a broken page header in the middle: ffmpeg finds the next page and decodes on, the built in decoder would stop
+# there and drop the rest, so the file goes to ffmpeg
+@pytest.mark.parametrize("how", ["missing", "zeros"])
+def test_vorbis_broken_page_in_the_middle(tmp_path, monkeypatch, how):
+    path = str(tmp_path / "a.ogg")
+    subprocess.run([ff, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anoisesrc=a=0.3:d=8", "-ac", "2", "-c:a", "libvorbis",
+                    path], check=True)
+    with open(path, "rb") as f:
+        whole = f.read()
+    pages = [i for i in range(len(whole)) if whole.startswith(b"OggS", i)]
+    at = pages[len(pages) // 2] - 100
+    path = save(tmp_path, "b.ogg", whole[:at] + (b"" if how == "missing" else bytes(300)) + whole[at + 300:])
+    with pytest.raises(RuntimeError):
+        _pydub2.decode(open(path, "rb").read())
+    mine, theirs = pydub2.AudioSegment.from_file(path), AudioSegment.from_file(path)
+    assert mine.raw_data == theirs.raw_data and mine.frame_count() > 8 * 48000 * 0.6
+    monkeypatch.setattr(pydub2.AudioSegment, "converter", "no-such-ffmpeg")
+    with pytest.raises(pydub2.exceptions.CouldntDecodeError):
+        pydub2.AudioSegment.from_file(path)
+    # junk after the last page, like an id3v1 tag, is no damage
+    assert _pydub2.decode(whole + b"TAG" + bytes(125)) == _pydub2.decode(whole)
+
+
 # ffmpeg cannot open a vorbis file cut before the first audio page ends, so pydub raises
 def test_vorbis_cut_in_first_page(tmp_path):
     path = str(tmp_path / "a.ogg")
