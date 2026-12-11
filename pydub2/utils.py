@@ -1426,6 +1426,13 @@ def mediainfo(filepath: Any) -> Dict[str, Any]:
     return info
 
 
+def read_tags(filepath: Any) -> Dict[str, str]:
+    """Return the tags of a file as a dict, like the "TAG" entry of mediainfo. A file without tags gives {}."""
+    if not hasattr(filepath, "read"):
+        os.stat(filepath)  # a missing file raises here, mediainfo would give {}
+    return mediainfo(filepath).get("TAG", {})
+
+
 def cache_codecs(function: Callable[[], Any]) -> Callable[[], Any]:
     cache = {}
 

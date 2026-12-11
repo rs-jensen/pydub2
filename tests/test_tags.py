@@ -820,3 +820,32 @@ def test_id3_chunk_tag_order(tmp_path, monkeypatch):
         p = tmp_path / "a.wav"
         p.write_bytes(with_chunks("wav", chunks))
         assert list(utils2.mediainfo_json(str(p))["format"]["tags"]) == want
+
+
+@need_ffmpeg
+@pytest.mark.parametrize("probe", [True, False])
+@pytest.mark.parametrize("format", formats + ["mp3"])
+def test_read_tags(tmp_path, monkeypatch, format, probe):
+    import pydub2
+    p = str(tmp_path / ("a." + format))
+    ours().export(p, format=format, tags={"title": "T", "artist": "A"}).close()
+    want = pydub.utils.mediainfo(p)["TAG"]
+    if not probe:
+        no_ffprobe(monkeypatch)
+    assert pydub2.read_tags(p) == want
+    with open(p, "rb") as f:
+        assert pydub2.read_tags(f) == want
+    assert want["title"] == "T" and want["artist"] == "A"
+
+
+@pytest.mark.parametrize("probe", [True, False])
+def test_read_tags_of_a_file_without_tags_or_no_file(tmp_path, monkeypatch, probe):
+    import pydub2
+    if not probe:
+        no_ffprobe(monkeypatch)
+    p = tmp_path / "a.wav"
+    ours().export(str(p), format="wav").close()
+    assert pydub2.read_tags(str(p)) == {}
+    assert pydub2.read_tags(p) == {}
+    with pytest.raises(FileNotFoundError):
+        pydub2.read_tags(str(tmp_path / "missing.flac"))

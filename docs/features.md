@@ -17,7 +17,8 @@ The API is pydub's. This page is about the rest: which formats need ffmpeg, the 
 The ffmpeg rows need ffmpeg 3.3 or newer installed. Everything marked built in works without it. That includes
 writing tags to flac, ogg and opus files and reading tags with `mediainfo`, also the id3 tags inside wav and aiff files.
 It also includes naming the codec ffmpeg would use anyway: `codec="libvorbis"` for ogg, `"libopus"` for opus,
-`"libmp3lame"` for mp3 and `"flac"` for flac. Another codec or a `cover` image needs ffmpeg.
+`"libmp3lame"` for mp3 and `"flac"` for flac. Another codec or a `cover` image needs ffmpeg, except a jpeg or png
+cover on mp3, which `pydub2-mp3` writes when ffmpeg is missing.
 
 To write mp3 without ffmpeg, install the small `pydub2-mp3` package, which carries the LAME encoder:
 
@@ -65,6 +66,14 @@ without ffprobe.
 ```python
 from pydub2 import utils
 utils.mediainfo("song.wav")["sample_rate"]
+```
+
+Read the tags of a file with `read_tags`. It gives the same dict as the `"TAG"` entry of
+`mediainfo`, and `{}` when the file has no tags.
+
+```python
+import pydub2
+pydub2.read_tags("song.wav").get("title")
 ```
 
 Play in the background and stop it. `playback.play` still blocks, as in pydub. `play_async`

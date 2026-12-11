@@ -8,9 +8,11 @@ What changed in each release.
 
 - aiff and aiff-c files with pcm or float samples load without ffmpeg, also with `start_second`, `duration`, `stream` and `mediainfo`. 16 bit mono or stereo aiff exports without ffmpeg too, as long as there are no tags, cover, codec, bitrate or parameters. Of the aiff-c types only `NONE`, `twos`, `sowt`, `fl32` and `fl64` load built in, every other type goes to ffmpeg.
 - `PYDUB2_SYSTEM_LIBS=ON` builds against the codec libraries installed on the system, so the sdist builds without network access.
+- mp3 export with a jpeg or png `cover` works without ffmpeg when `pydub2-mp3` is installed. The image goes into the tag as it is.
 - `pydub2-mp3` takes `PYDUB2_SYSTEM_LIBS=ON` too and then uses the system `libmp3lame` instead of downloading LAME. A system LAME lacks the thread patch, so pydub2 encodes with it one mp3 at a time.
 - `time_stretch(rate)` and `pitch_shift(semitones)` change the speed without the pitch and the pitch without the length.
 - Type hints on `AudioSegment`, the effects, silence, generators, playback and pydub's helpers in `utils`, and a `py.typed` marker, so mypy and editors see them. The effects are typed as methods too, like `seg.normalize()`.
+- `pydub2.read_tags(path)` gives the tags of a file as a dict, the same as the `"TAG"` entry of `mediainfo`. It also takes an open file, gives `{}` for a file without tags and raises `FileNotFoundError` for a missing file, where `mediainfo` gives `{}`.
 
 ### Fixed
 

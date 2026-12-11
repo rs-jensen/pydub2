@@ -1420,12 +1420,13 @@ class AudioSegment(object):
             if out is not None:
                 return _write_out(out_f, out)
 
-        if format == "mp3" and own and cover is None and not pydub2.strict:
+        # with ffmpeg the cover goes through it as mjpeg like in pydub, without it lame writes the image as it is
+        if format == "mp3" and own and (cover is None or _ffmpeg.find(self.converter) is None) and not pydub2.strict:
             if bitrate is not None:
                 _bits_per_second(bitrate, format, self.channels, self.converter)
             if _mp3.available():
                 mp3 = _mp3.encode(pcm, self.frame_rate, self.channels, self.sample_width,
-                                  bitrate, tags, id3v2_version, parameters, self.converter)
+                                  bitrate, tags, id3v2_version, parameters, self.converter, cover)
                 if mp3 is not None:
                     return _write_out(out_f, mp3)
             elif _ffmpeg.find(self.converter) is None:
