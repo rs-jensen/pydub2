@@ -14,8 +14,16 @@ What changed in each release.
 - Type hints on `AudioSegment`, the effects, silence, generators, playback and pydub's helpers in `utils`, and a `py.typed` marker, so mypy and editors see them. The effects are typed as methods too, like `seg.normalize()`. The compiled `_pydub2` module ships a `.pyi` stub as well.
 - `pydub2.read_tags(path)` gives the tags of a file as a dict, the same as the `"TAG"` entry of `mediainfo`. It also takes an open file, gives `{}` for a file without tags and raises `FileNotFoundError` for a missing file, where `mediainfo` gives `{}`.
 
+### Changed
+
+- `apply_mono_filter_to_each_channel` puts the channels back together with one slice per channel where it went sample by sample. A minute of stereo went from 0.5 s to 0.04 s, with the same bytes. pydub needs 0.5 s.
+
 ### Fixed
 
+- `fade` with a `duration` of 100 ms or less and no `start` or `end` raises `ZeroDivisionError` like pydub, instead of giving the audio twice.
+- `play` and `play_async` with simpleaudio or pyaudio play 8 and 32 bit audio as 16 bit. Both libraries read 8 bit as unsigned and 32 bit as float, so it came out as noise.
+- ogg vorbis decodes to the same samples on every platform. Before, arm64 and Windows came out a little different from macOS and Linux on x86_64.
+- `time_stretch`, `pitch_shift`, `loudness` and `normalize(target_lufs=...)` give the same result on arm64 as on x86_64. Before, the arm64 builds fused multiply and add and came out a little different.
 - On Python 3.9 `set_frame_rate` takes a `numpy.float32` or `Decimal` rate like pydub does there, cut to a whole number for the resampling, instead of raising `TypeError`.
 - A flac file cut off inside its first frame raises `CouldntDecodeError` like pydub, instead of loading as an empty segment.
 - Reading id3 tags without ffprobe counts the decoded text against the 16 MiB limit, so a big `PRIV` or text frame no longer takes four times its size in memory. Many `id3 ` chunks in a wav or aiff file no longer take longer and longer to read.

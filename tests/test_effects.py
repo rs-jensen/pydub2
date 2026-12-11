@@ -1,5 +1,7 @@
 import array
 import math
+import random
+import time
 
 import pytest
 
@@ -151,6 +153,36 @@ def test_apply_mono_filter_to_each_channel():
     new, old = pair(channels=2)
     same(effects.apply_mono_filter_to_each_channel(new, lambda s: s.apply_gain(-3)),
          old_effects.apply_mono_filter_to_each_channel(old, lambda s: s.apply_gain(-3)))
+
+
+@pytest.mark.parametrize("filt", [
+    lambda s: s.apply_gain(-3), lambda s: s, lambda s: s[:50], lambda s: s + s[:1], lambda s: s.set_sample_width(1),
+    lambda s: s.set_sample_width(4), lambda s: s.reverse(), lambda s: s._spawn(s.raw_data[:-1]),
+    lambda s: s.set_frame_rate(4000), lambda s: s.set_channels(2)])
+@pytest.mark.parametrize("width, channels, extra", [(2, 1, 0), (2, 2, 0), (1, 3, 0), (4, 2, 0), (2, 2, 3)])
+def test_apply_mono_filter_to_each_channel_like_pydub(filt, width, channels, extra):
+    # odd lengths, widths and channel counts take pydub's loop, the rest one slice per channel
+    data = random.Random(width * channels).randbytes(2000 * width * channels) + bytes(extra)
+    out = []
+    for cls in (AudioSegment, OldSegment):
+        seg = cls(data=data[:len(data) - extra], sample_width=width, frame_rate=8000, channels=channels)
+        if extra:
+            seg = seg._spawn(data)
+        try:
+            r = effects.apply_mono_filter_to_each_channel(seg, filt) if cls is AudioSegment else \
+                old_effects.apply_mono_filter_to_each_channel(seg, filt)
+            out.append((r.raw_data, r.channels, r.frame_rate, r.sample_width))
+        except Exception as e:
+            out.append((type(e), str(e)))
+    assert out[0] == out[1]
+
+
+def test_apply_mono_filter_to_each_channel_is_not_a_loop_per_sample():
+    seg = AudioSegment(data=bytes(44100 * 60 * 4), sample_width=2, frame_rate=44100, channels=2)
+    t = time.perf_counter()
+    effects.apply_mono_filter_to_each_channel(seg, lambda s: s)
+    # the loop took 0.5 s for this minute of stereo, a slice per channel takes a few ms
+    assert time.perf_counter() - t < 0.15
 
 
 @pytest.mark.parametrize("name", ["Sine", "Square", "Sawtooth", "Triangle", "Pulse"])
