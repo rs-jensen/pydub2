@@ -21,7 +21,7 @@ except:
     from io import StringIO
 
 from io import BytesIO
-from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional, Tuple, Union, overload
+from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional, Tuple, Union, cast, overload
 
 if TYPE_CHECKING:
     import numpy
@@ -887,9 +887,10 @@ class AudioSegment(object):
         parts = [seg._data for seg in segs]
         if channels > 1 and not fill_up and any(len(part) // sample_width != frame_count for part in parts):
             # pydub's slice assignment, it fails or, for an empty channel, takes samples out
-            data = array.array(segs[0].array_type, b'\0' * (frame_count * sample_width * channels))
+            samples = array.array(segs[0].array_type, b'\0' * (frame_count * sample_width * channels))
             for i, seg in enumerate(segs):
-                data[i::channels] = seg.get_array_of_samples()
+                samples[i::channels] = seg.get_array_of_samples()
+            data: Union[array.array, bytes] = samples
         else:
             data = _pydub2.interleave(parts, sample_width, frame_count)
 
@@ -1190,7 +1191,7 @@ class AudioSegment(object):
             with open(filename, "rb") as f:
                 data, filename = read_file(f, lim), None
         try:
-            d = _pydub2.Decoder(data if filename is None else filename)
+            d = _pydub2.Decoder(cast(bytes, data) if filename is None else filename)
         except RuntimeError:
             if filename is not None:
                 # a missing file or a folder raises its own OSError here
@@ -1863,11 +1864,9 @@ class AudioSegment(object):
             for i in range(duration)[:last]:  # type: ignore[arg-type, index]
                 volume_change = from_power + (scale_step * i)
                 chunk = self[start + i]  # type: ignore[operator]
-                chunk = _pydub2.mul(chunk._data,
-                                    self.sample_width,
-                                    volume_change)
-
-                output.append(chunk)
+                output.append(_pydub2.mul(chunk._data,
+                                          self.sample_width,
+                                          volume_change))
         else:
             start_frame = self.frame_count(ms=start)
             end_frame = self.frame_count(ms=end)

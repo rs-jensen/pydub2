@@ -100,3 +100,11 @@ def test_effects_are_declared_for_type_checkers():
         assert ast.unparse(declared[name].returns) == effects.normalize.__annotations__["return"]
     for name in loose:
         assert ast.unparse(declared[name].returns) == "AudioSegment"
+
+
+def test_core_module_ships_a_stub_with_every_name():
+    import _pydub2
+    stub = pathlib.Path(_pydub2.__file__).with_name("_pydub2.pyi")
+    tree = ast.parse(stub.read_text(encoding="utf-8"))
+    names = {node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+    assert names == {name for name in dir(_pydub2) if not name.startswith("_")}

@@ -260,7 +260,7 @@ NB_MODULE(_pydub2, m) {
         }
         Stream s{data, std::move(d)};
         return nb::make_tuple(take(s, -1), s.d->rate, s.d->channels, s.d->width);
-    });
+    }, nb::sig("def decode(arg: bytes, /) -> tuple[bytes, int, int, int]"));
 
     m.def("encode", [](nb::bytes data, int rate, int channels, int width, std::string format, int bitrate,
                        std::vector<std::pair<nb::bytes, nb::bytes>> tags, bool parts) {
@@ -284,7 +284,9 @@ NB_MODULE(_pydub2, m) {
         }
         return nb::object(list);
     }, nb::arg("data"), nb::arg("rate"), nb::arg("channels"), nb::arg("width"), nb::arg("format"), nb::arg("bitrate") = 0,
-       nb::arg("tags") = nb::list(), nb::arg("parts") = false);
+       nb::arg("tags") = nb::list(), nb::arg("parts") = false,
+       nb::sig("def encode(data: bytes, rate: int, channels: int, width: int, format: str, bitrate: int = 0, "
+               "tags: collections.abc.Sequence[tuple[bytes, bytes]] = [], parts: bool = False) -> bytes | list[bytes]"));
 
     m.def("wav_head", [](nb::bytes data, int rate, int channels, int width) {
         std::string s = wav_head(audio(data, rate, channels, width));
@@ -312,7 +314,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             mul(s, width, factor, into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("lowpass", [](nb::bytes data, long long width, long long channels, double alpha) {
@@ -322,7 +324,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             lowpass(s, width, channels, alpha, into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("highpass", [](nb::bytes data, long long width, long long channels, double alpha) {
@@ -332,7 +334,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             highpass(s, width, channels, alpha, into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("compress", [](nb::bytes data, long long width, long long channels, double thresh, double ratio, double attack_frames,
@@ -349,7 +351,7 @@ NB_MODULE(_pydub2, m) {
             PyErr_SetString(PyExc_ZeroDivisionError, e.what());
             throw nb::python_error();
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("add", [](nb::bytes a, nb::bytes b, long long width) {
@@ -359,7 +361,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             add(x, y, width, into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("mix", [](nb::object head, nb::object tail, nb::object over, long long width, size_t n, std::optional<double> gain) {
@@ -370,7 +372,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             mix(hs, ts, os, width, n, gain.has_value(), gain.value_or(0), into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("fade", [](nb::object before, std::optional<double> before_gain, nb::object data, long long width, long long channels,
@@ -385,7 +387,8 @@ NB_MODULE(_pydub2, m) {
             done = fade(bs, before_gain, ds, width, channels, per_ms, start, count, from_power, step, as, after_gain, into(out));
         }
         return done ? out : nb::object(nb::none());
-    });
+    }, nb::sig("def fade(arg0: object, arg1: float | None, arg2: object, arg3: int, arg4: int, arg5: float, arg6: int, "
+               "arg7: int, arg8: float, arg9: float, arg10: object, arg11: float | None, /) -> bytes | None"));
 
     m.def("widen24", [](nb::bytes data, long long width) {
         std::string_view s = str(data);
@@ -394,7 +397,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             widen24(s, width, into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("channel", [](nb::bytes data, long long width, long long channels, long long index) {
@@ -404,7 +407,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             channel(s, width, channels, index, into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("interleave", [](nb::list parts, long long width, size_t frames) {
@@ -420,7 +423,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             interleave(views, width, frames, into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("lin2lin", [](nb::bytes data, long long width, long long new_width, bool nearest) {
@@ -430,7 +433,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             lin2lin(s, width, new_width, into(out), nearest);
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     }, nb::arg("data"), nb::arg("width"), nb::arg("new_width"), nb::arg("nearest") = false);
 
     m.def("tomono", [](nb::bytes data, long long width, double lfac, double rfac) {
@@ -440,7 +443,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             tomono(s, width, lfac, rfac, into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("tostereo", [](nb::bytes data, long long width, double lfac, double rfac) {
@@ -450,7 +453,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             tostereo(s, width, lfac, rfac, into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("downmix", [](nb::bytes data, long long width, long long channels) {
@@ -460,7 +463,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             downmix(s, width, channels, into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("reverse", [](nb::bytes data, long long width) {
@@ -470,7 +473,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             reverse(s, width, into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("avg", [](nb::bytes data, long long width, long long step, long long first) {
@@ -489,7 +492,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             bias(s, width, bias_, into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("bias_pairs", [](nb::bytes data, long long width, int even, int odd) {
@@ -499,7 +502,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             bias_pairs(s, width, even, odd, into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("ratecv", [](nb::bytes data, long long width, long long channels, int inrate, int outrate) {
@@ -509,7 +512,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             ratecv(s, width, channels, inrate, outrate, into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("detect_silence", [](nb::bytes data, int rate, int channels, int width, int min_silence_len,
@@ -534,7 +537,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             resample(a, new_rate, interrupt(), into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("stretch", [](nb::bytes data, int rate, int channels, int width, double speed) {
@@ -544,7 +547,7 @@ NB_MODULE(_pydub2, m) {
             nb::gil_scoped_release g;
             stretch(a, speed, interrupt(), into(out));
         }
-        return out;
+        return nb::borrow<nb::bytes>(out);
     });
 
     m.def("loudness", [](nb::bytes data, int rate, int channels, int width) {

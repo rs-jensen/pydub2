@@ -58,6 +58,11 @@ jobs:
           key: ffmpeg-debs-${{ env.IMAGE }}-${{ github.run_id }}
       - run: pip install . ./mp3 pytest pydub audioop-lts numpy scipy mypy
       - run: mypy
+      - name: _pydub2.pyi matches the built module
+        run: |
+          pip install nanobind==3.1.0
+          python -m nanobind.stubgen -q -m _pydub2 -o _pydub2.pyi
+          git diff --exit-code _pydub2.pyi
       - run: pytest tests
 
   test-system-libs:

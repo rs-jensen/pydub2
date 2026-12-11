@@ -141,3 +141,5 @@ if(UNIX AND NOT APPLE)
 endif()
 
 install(TARGETS _pydub2 LIBRARY DESTINATION . COMPONENT python)
+# made with python -m nanobind.stubgen -m _pydub2, CI checks that it is current
+install(FILES _pydub2.pyi DESTINATION . COMPONENT python)
