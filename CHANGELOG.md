@@ -20,6 +20,7 @@ What changed in each release.
 
 ### Fixed
 
+- `start_second` or `duration` as a `numpy.float16` no longer gives a RuntimeWarning about an overflow in a cast.
 - `fade` with a `duration` of 100 ms or less and no `start` or `end` raises `ZeroDivisionError` like pydub, instead of giving the audio twice.
 - `play` and `play_async` with simpleaudio or pyaudio play 8 and 32 bit audio as 16 bit. Both libraries read 8 bit as unsigned and 32 bit as float, so it came out as noise.
 - ogg vorbis decodes to the same samples on every platform. Before, arm64 and Windows came out a little different from macOS and Linux on x86_64.

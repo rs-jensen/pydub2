@@ -461,7 +461,15 @@ class _Refused(Exception):
 
 def _ffmpeg_time(v):
     # a position the decoder here cuts at, anything negative, not finite or too large is left to ffmpeg like pydub does
-    return v is None or (isinstance(v, numbers.Real) and 0 <= v < 1e12)
+    if v is None:
+        return True
+    if not isinstance(v, numbers.Real):
+        return False
+    try:
+        # float() first, a numpy float16 would cast 1e12 to its own type and warn about the overflow
+        return 0 <= v and float(v) < 1e12
+    except OverflowError:
+        return False
 
 
 def _span(d, wav, start_second, duration):
