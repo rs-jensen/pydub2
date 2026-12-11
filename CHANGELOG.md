@@ -16,6 +16,7 @@ What changed in each release.
 
 ### Fixed
 
+- ogg vorbis decodes to the same samples on arm64 and x86_64 on macOS and Linux. Windows still gives slightly different samples than the others.
 - `time_stretch`, `pitch_shift`, `loudness` and `normalize(target_lufs=...)` give the same result on arm64 as on x86_64. Before, the arm64 builds fused multiply and add and came out a little different.
 - On Python 3.9 `set_frame_rate` takes a `numpy.float32` or `Decimal` rate like pydub does there, cut to a whole number for the resampling, instead of raising `TypeError`.
 - A flac file cut off inside its first frame raises `CouldntDecodeError` like pydub, instead of loading as an empty segment.
