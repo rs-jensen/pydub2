@@ -1176,7 +1176,7 @@ def _aiff_info(at):
             dict_set(out, idx, AIFF_TAGS[cid].encode(), at(i, min(size, 65536)).split(b"\0")[0], keep=True)
         elif cid == b"ID3 " and _id3_fits(at, i, size):
             _id3_chunk(at, i, size, out, idx, budget, False)
-    tags = {k.decode(): v.decode(errors="replace") for k, v in out}
+    tags = {k.decode(errors="replace"): v.decode(errors="replace") for k, v in out}
     _, frames, bits, sub = comm
     tag = sub.decode("latin-1") if sub in AIFF_NATIVE else None
     if sub == b"sowt":
