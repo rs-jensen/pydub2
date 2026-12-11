@@ -79,7 +79,7 @@ Where pydub2 is slower or heavier than something else in these runs:
 
 - `overlay` takes as long as pydub, which uses the C `audioop`, or a little less. It is under 0.1 seconds for 10 minutes.
 - Importing it takes 7.5 ms against 4.9 for pydub. soundfile, PyAV and miniaudio take longer than pydub2.
-- Taking 10 seconds out of an ogg file takes 0.50 seconds for a 10 minute file and 0.26 for a 1 minute file, because pydub2 decodes from the start. soundfile needs 0.05, miniaudio 0.06 and PyAV 0.12. pydub needs 0.39 and pydub-lts 0.15, so this is the one row where pydub2 reads slower than pydub. For mp3 and flac the 10 second read takes 0.04 to 0.05 seconds.
+- Taking 10 seconds out of an ogg file took 0.50 seconds for a 10 minute file and 0.26 for a 1 minute file in this run. soundfile needs 0.05, miniaudio 0.06 and PyAV 0.12. pydub needs 0.39 and pydub-lts 0.15. pydub2 now hands the part to ffmpeg like pydub, so it starts on the same sample, and since it stopped running ffprobe first it takes as long as pydub (0.85 against 0.85 seconds on the 4 core Xeon). For mp3 and flac the 10 second read takes 0.04 to 0.05 seconds.
 - Opus export takes 6.2 seconds for 10 minutes, a little more than ffmpeg through pydub (4.9). It is faster than PyAV (20). This is measured on Apple silicon, where the resampler inside the opus encoder has a neon version.
 - mp3 export with `pydub2-mp3` is about 10 percent behind soundfile (5.8 against 5.2) and 3 percent behind PyAV.
 - Reading mp3 and ogg is a little slower than miniaudio (0.40 against 0.31 for mp3, 0.54 against 0.52 for ogg).
