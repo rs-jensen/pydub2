@@ -1062,9 +1062,11 @@ class AudioSegment(object):
         narrow = None if not tmp or own else "round" if sniff(head) in ("ogg", "opus", "webm") or _float_wav(head) or _float_aiff(filename, data, head) else "cut"
         if close_file:
             file.close()
-        # ffmpeg cuts vorbis by packet times that drift from the sample count, only ffmpeg lands on the same sample
-        cut = (start_second is not None or duration is not None) and head[:4] == b"OggS" and len(head) > 27 and \
-            head[27 + head[26]:][:7] == b"\x01vorbis" and _ffmpeg.find(cls.converter)
+        # ffmpeg cuts vorbis by packet times that drift from the sample count, and webm by block times in whole ms,
+        # only ffmpeg lands on the same sample
+        cut = (start_second is not None or duration is not None) and (head[:4] == b"OggS" and len(head) > 27 and
+                                                                     head[27 + head[26]:][:7] == b"\x01vorbis" or
+                                                                     head[:4] == b"\x1aE\xdf\xa3") and _ffmpeg.find(cls.converter)
 
         # pydub hands anything else to ffmpeg
         plain = all(v is None or isinstance(v, numbers.Real) for v in (start_second, duration)) if own else \

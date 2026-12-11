@@ -139,6 +139,18 @@ def test_like_pydub(tmp_path, channels):
     same_as_libopus(tmp_path, path.read_bytes(), mine.raw_data)
 
 
+# ffmpeg cuts webm by the block times in whole ms, so a part goes to ffmpeg when it is there
+def test_part_like_pydub(tmp_path):
+    pydub = pytest.importorskip("pydub")
+    head, packets, ogg = opus(tmp_path, 2, 3)
+    path = str(tmp_path / "a.webm")
+    with open(path, "wb") as f:
+        f.write(webm(head, packets, discard={len(packets) - 1: 5000000}))
+    for start, duration in [(1, None), (None, 1.3), (1.234, 0.777)]:
+        mine = AudioSegment.from_file(path, start_second=start, duration=duration)
+        assert mine.raw_data == pydub.AudioSegment.from_file(path, start_second=start, duration=duration).raw_data
+
+
 # a gap between the timestamps is not filled in pydub either
 def test_gap_in_timestamps(tmp_path):
     pydub = pytest.importorskip("pydub")
