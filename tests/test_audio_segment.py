@@ -9,6 +9,8 @@ import wave
 
 import pytest
 
+from conftest import ffmpeg_lsf_extra
+
 pydub = pytest.importorskip("pydub")
 import pydub2
 
@@ -154,7 +156,8 @@ def test_from_file_ffmpeg_args(tmp_path):
 
 def same_mp3(a, b):
     import numpy as np
-    x = pydub.AudioSegment.from_file(io.BytesIO(a), format="mp3").get_array_of_samples()
+    x = pydub.AudioSegment.from_file(io.BytesIO(a), format="mp3")
+    x = x.get_array_of_samples()[ffmpeg_lsf_extra(a) * x.channels:]
     y = pydub2.AudioSegment.from_file(io.BytesIO(b), format="mp3").get_array_of_samples()
     assert abs(len(x) - len(y)) <= 2 * 1152
     n = min(len(x), len(y))

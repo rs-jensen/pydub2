@@ -2,7 +2,6 @@ import importlib.metadata
 import io
 import json
 import math
-import os
 import shutil
 import subprocess
 import wave
@@ -10,6 +9,7 @@ import wave
 import numpy as np
 import pytest
 
+from conftest import ffmpeg_lsf_extra, fix_ffmpeg_lsf_delay
 from pydub2 import AudioSegment, _ffmpeg, _mp3
 
 pydub = pytest.importorskip("pydub")
@@ -42,7 +42,7 @@ def oracle(seg):
 
 def decode(mp3):
     s = pydub.AudioSegment.from_file(io.BytesIO(mp3), format="mp3")
-    return s, np.frombuffer(s.set_sample_width(2).raw_data, np.int16).astype(float)
+    return s, np.frombuffer(s.set_sample_width(2).raw_data, np.int16)[ffmpeg_lsf_extra(mp3) * s.channels:].astype(float)
 
 
 def snr(a, b):
@@ -68,17 +68,12 @@ cases = [
     ("24 bit", {"width": 3}, {}),
     ("32 bit", {"width": 4}, {}),
 ]
-# measured on windows-latest against the gyan.dev ffmpeg, which has lame 3.100 too
-windows_vbr = {"q:a 2": 50.1, "qscale:a 0": 39.7}
 
 
 @has_mp3
 @has_ff
 @pytest.mark.parametrize("name,make,kw", cases, ids=[c[0] for c in cases])
-def test_same_as_ffmpeg(name, make, kw, request):
-    if os.name == "nt" and name in windows_vbr:
-        request.applymarker(pytest.mark.xfail(strict=True, reason="vbr from the MSVC build is %s dB from ffmpeg's gcc build"
-                                              % windows_vbr[name]))
+def test_same_as_ffmpeg(name, make, kw):
     seg = chirp(**make)
     ref, a = decode(oracle(seg).export(format="mp3", **kw).read())
     got, b = decode(ours(seg, **kw))
@@ -261,3 +256,22 @@ def test_numpy_ints_and_float_rate(change):
     kw.update(change)
     # pydub writes the wav for ffmpeg with the wave module, which rounds the rate
     assert AudioSegment(seg.raw_data, **kw).export(format="mp3").read() == plain
+
+
+@has_ff
+def test_ffmpeg_lsf_delay_is_found_and_fixed(tmp_path):
+    # ffmpeg 9.1 writes 47 for the delay below 32 kHz, older ones 576. Make the 9.1 kind and check both helpers on it
+    p = str(tmp_path / "a.mp3")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=r=22050:d=1", "-ac", "1", p], check=True)
+    fix_ffmpeg_lsf_delay(p)
+    good = open(p, "rb").read()
+    at = good.find(b"Lavc", good.find(b"Info")) + 21
+    assert ffmpeg_lsf_extra(good) == 0 and good[at] << 4 | good[at + 1] >> 4 == 576
+    bad = bytearray(good)
+    bad[at], bad[at + 1] = 47 >> 4, (47 & 15) << 4 | good[at + 1] & 15
+    assert ffmpeg_lsf_extra(bytes(bad)) == 529
+    assert len(AudioSegment.from_file(io.BytesIO(bytes(bad))).get_array_of_samples()) == 22050 + 529
+    open(p, "wb").write(bad)
+    fix_ffmpeg_lsf_delay(p)
+    assert open(p, "rb").read() == good
+    assert len(AudioSegment.from_file(p).get_array_of_samples()) == 22050

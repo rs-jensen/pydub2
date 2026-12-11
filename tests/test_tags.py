@@ -355,8 +355,33 @@ def ffprobe_version():
     return (int(m.group(1)), int(m.group(2))) if m else (99, 0)
 
 
+def comments_before_9_1(tags):
+    # ffprobe 9.1 names an id3 comment comment-<description>-<language>, where it was the description, or comment
+    # without one. The first of each name stays either way. The built in reader gives the older names
+    out = []
+    for part in tags:
+        seen, kept = set(), []
+        for k, v in part:
+            if k.startswith("comment-"):
+                k = k[8:].rpartition("-")[0] or "comment"
+            if k.lower() not in seen:
+                seen.add(k.lower())
+                kept.append((k, v))
+        out.append(kept)
+    return out
+
+
+def test_comments_before_9_1():
+    new = [[("comment-desc-eng", "text"), ("comment-eng", "plain"), ("comment-deu", "second"), ("encoder", "x")],
+           [("comment-a-b-eng", "c"), ("comment", "tx")]]
+    assert comments_before_9_1(new) == [[("desc", "text"), ("comment", "plain"), ("encoder", "x")], [("a-b", "c"),
+                                                                                                      ("comment", "tx")]]
+
+
 def same_as_ffprobe(path, monkeypatch, ordered=True):
     want = probe(path)
+    if ffprobe_version() >= (9, 1):
+        want = comments_before_9_1(want)
     no_ffprobe(monkeypatch)
     got = where(utils2.mediainfo_json(path))
     if not ordered:
