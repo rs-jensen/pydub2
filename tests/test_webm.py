@@ -222,3 +222,35 @@ def test_sniffed_as_webm(tmp_path):
     assert pydub2.utils.native_format(data[:64]) == "webm"
     with pytest.raises(CouldntDecodeError):
         AudioSegment.from_file(io.BytesIO(data[:20]))
+
+
+@pytest.mark.parametrize("rate, channels, ms", [(48000, 2, 12000), (44100, 1, 3000), (8000, 2, 700), (16000, 6, 1500)])
+def test_export_without_ffmpeg(tmp_path, monkeypatch, rate, channels, ms):
+    opus(tmp_path, 2, 13)
+    seg = AudioSegment.from_file(str(tmp_path / "a.opus"))[:ms]
+    seg = seg.set_frame_rate(rate).set_channels(1).set_channels(channels) if channels != 2 else seg.set_frame_rate(rate)
+    monkeypatch.setattr(AudioSegment, "converter", "no-such-ffmpeg")
+    path = tmp_path / "out.webm"
+    seg.export(str(path), format="webm")
+    data = path.read_bytes()
+    # the packets of the opus export, the length of the source
+    assert _pydub2.decode(data)[0] == _pydub2.decode(seg.export(format="opus").read())[0]
+    back = AudioSegment.from_file(str(path))
+    assert back.channels == channels and abs(len(back.raw_data) // (4 * channels) - ms * 48) <= 1
+    # what ffmpeg and pydub read from it
+    same_as_libopus(tmp_path, data, back.raw_data)
+    info = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=format_name:stream=codec_name,channels",
+                           str(path)], capture_output=True, text=True, check=True).stdout.split()
+    assert {"codec_name=opus", "channels=%d" % channels, "format_name=matroska,webm"} <= set(info)
+
+
+def test_export_bitrate_and_what_goes_to_ffmpeg(tmp_path, monkeypatch):
+    opus(tmp_path, 2, 3)
+    seg = AudioSegment.from_file(str(tmp_path / "a.opus"))
+    small, big = (len(seg.export(format="webm", bitrate=b).read()) for b in ("24k", "128k"))
+    assert small * 3 < big
+    monkeypatch.setattr(AudioSegment, "converter", "no-such-ffmpeg")
+    seg.export(format="webm", codec="libopus")
+    for kw in ({"tags": {"title": "a"}}, {"codec": "libvorbis"}, {"parameters": ["-ac", "1"]}):
+        with pytest.raises(FileNotFoundError):
+            seg.export(format="webm", **kw)

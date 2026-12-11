@@ -75,7 +75,7 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 
 ## Writing files
 
-- wav, flac, ogg and opus are written without ffmpeg.
+- wav, flac, ogg and opus are written without ffmpeg, and so is webm with opus when there are no tags, cover, parameters or other codec. It holds the packets the opus export makes, the pre-skip as `CodecDelay` and the end as `DiscardPadding` like ffmpeg, and has no Cues. With tags it goes to ffmpeg.
 - `export` takes the format from the extension of the path when `format` is left out (mp3 when the extension is unknown or the target is a file object).
 - `format="pcm"` is the same as `"raw"`, and `"m4a"` and `"aac"` work. `bitrate` can be an int and `cover` can be a `pathlib.Path`, which on a format other than mp3 gets the text about mp3, where pydub says the path has no `lower`. An int that ffmpeg would refuse as text, like `-64`, raises `CouldntEncodeError`, where pydub raises `TypeError` for any int.
 - `export` of wav and flac is done without ffmpeg when `codec` is pcm_s16le, pcm_s24le or pcm_s32le (flac: none or flac), and `parameters` is only `-sample_fmt s16` or `s32`, `-ar` and `-ac` with the current rate and channels. The samples are the same as ffmpeg's.

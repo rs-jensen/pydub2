@@ -13,6 +13,7 @@ What changed in each release.
 - `time_stretch(rate)` and `pitch_shift(semitones)` change the speed without the pitch and the pitch without the length.
 - Type hints on `AudioSegment`, the effects, silence, generators, playback and pydub's helpers in `utils`, and a `py.typed` marker, so mypy and editors see them. The effects are typed as methods too, like `seg.normalize()`. The compiled `_pydub2` module ships a `.pyi` stub as well.
 - opus in webm and matroska, what a browser's MediaRecorder records in Chrome and Firefox, loads without ffmpeg, also with `start_second`, `duration` and `stream`. 30 seconds load in 0.07 s against 0.26 s through ffmpeg. The samples are libopus's, like for an opus file, and the length is ffmpeg's, with the pre-skip and `DiscardPadding` handled the way ffmpeg 6.1 does. webm with vorbis or with more than one audio track still goes to ffmpeg.
+- `export(format="webm")` writes opus in webm without ffmpeg when there are no tags, cover or parameters. 30 seconds take 0.45 s against 0.62 s through ffmpeg, and the file decodes to the same samples as the opus export.
 - `pydub2.read_tags(path)` gives the tags of a file as a dict, the same as the `"TAG"` entry of `mediainfo`. It also takes an open file, gives `{}` for a file without tags and raises `FileNotFoundError` for a missing file, where `mediainfo` gives `{}`.
 
 ### Fixed

@@ -399,6 +399,8 @@ def call(node, name, add):
         add(node, "change", "pydub2 does not fetch a URL, it looks for a file with that name")
     if fmt == "webm" and not out:
         add(node, "ffmpeg", "webm with opus is read without ffmpeg, other webm needs ffmpeg (pydub does too)")
+    elif fmt == "webm":
+        add(node, "ffmpeg", "webm export with opus is built in, with tags, a cover or parameters it needs ffmpeg")
     elif fmt in NEEDS_FFMPEG:
         add(node, "ffmpeg", "%s needs ffmpeg (pydub does too), pip install \"pydub2[ffmpeg]\" if none is installed" % fmt)
         if out and fmt in ("m4a", "aac"):
