@@ -1,5 +1,6 @@
 """Ways the ffmpeg on a test machine differs from the one the tests were written against."""
 
+
 def _lavc_delay(mp3):
     # where the delay of the Lavc tag in ffmpeg's Info frame is, and its value
     i = max(mp3.find(b"Info", 0, 8192), mp3.find(b"Xing", 0, 8192))
