@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:
+  pull_request:
+    paths: [THIRD_PARTY.md, tools/check_upstream.py, .github/workflows/upstream.yml]
 
 permissions:
   contents: read
