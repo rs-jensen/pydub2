@@ -9,7 +9,7 @@ import wave
 
 import pytest
 
-from conftest import ffmpeg_lsf_extra
+from ffmpeg_quirks import ffmpeg_lsf_extra
 
 pydub = pytest.importorskip("pydub")
 import pydub2

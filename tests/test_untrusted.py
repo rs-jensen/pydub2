@@ -14,7 +14,7 @@ import pytest
 
 import _pydub2
 import pydub2
-from conftest import fix_ffmpeg_lsf_delay
+from ffmpeg_quirks import fix_ffmpeg_lsf_delay
 from pydub2 import AudioSegment, _ffmpeg, _mp3, playback, utils
 from pydub2.exceptions import CouldntDecodeError
 

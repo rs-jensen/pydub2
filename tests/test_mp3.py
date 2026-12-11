@@ -9,7 +9,7 @@ import wave
 import numpy as np
 import pytest
 
-from conftest import ffmpeg_lsf_extra, fix_ffmpeg_lsf_delay
+from ffmpeg_quirks import ffmpeg_lsf_extra, fix_ffmpeg_lsf_delay
 from pydub2 import AudioSegment, _ffmpeg, _mp3
 
 pydub = pytest.importorskip("pydub")
