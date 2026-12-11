@@ -74,11 +74,11 @@ def seconds(v):
 
 
 def to_wav(converter, path=None, data=None, format=None, codec=None, parameters=None,
-           start_second=None, duration=None, lim=None, probe=True):
+           start_second=None, duration=None, lim=None, probe=True, bits=None):
     lim = lim or limits()
     timeout()
     try:
-        return _to_wav(converter, path, data, format, codec, parameters, start_second, duration, lim, probe)
+        return _to_wav(converter, path, data, format, codec, parameters, start_second, duration, lim, probe, bits)
     except json.JSONDecodeError:
         raise tagged(CouldntDecodeError("cant decode this file: ffprobe gave no usable answer"), format, "cant_decode")
     except (KeyError, TypeError, ValueError, TimeoutError, struct.error) as e:
@@ -86,12 +86,15 @@ def to_wav(converter, path=None, data=None, format=None, codec=None, parameters=
                      "timeout" if isinstance(e, TimeoutError) else "cant_decode")
 
 
-def _to_wav(converter, path, data, format, codec, parameters, start_second, duration, lim, probe):
+def _to_wav(converter, path, data, format, codec, parameters, start_second, duration, lim, probe, bits):
     format = {"m4a": "mp4", "wave": "wav", "wma": "asf"}.get(format, format)
     opts = (["-f", format] if format else []) + (["-acodec", codec] if codec else [])
     inp = source(path if path is not None else BytesIO(data), exe=find(converter))[0]
     out = ["-vn", "-f", "wav"]
-    if not codec and probe:
+    # the caller knows what ffprobe would say
+    if not codec and probe and bits:
+        out = ["-acodec", "pcm_s%dle" % bits] + out
+    elif not codec and probe:
         with _using(converter):
             info = mediainfo_json(path if path is not None else BytesIO(data))
         streams = [x for x in info.get("streams", []) if x.get("codec_type") == "audio"]

@@ -64,6 +64,7 @@ else()
         URL ${xiph}/opus/opusfile-0.12.tar.gz
         URL_HASH SHA256=118d8601c12dd6a44f52423e68ca9083cc9f2bfe72da7a8c1acb22a80ae3550b)
     FetchContent_Declare(opusenc
+        PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_LIST_DIR}/cmake/opusenc_patch.cmake
         URL ${xiph}/opus/libopusenc-0.3.tar.gz
         URL_HASH SHA256=f616d3aff9b2034547894ccb8ab56c36cf1a4acb0d922c5d7119f97bbe58642c)
     FetchContent_Declare(samplerate EXCLUDE_FROM_ALL

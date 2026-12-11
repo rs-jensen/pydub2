@@ -45,6 +45,9 @@ def test_format_from_extension(tmp_path):
     p = tmp_path / "x.wav"
     tone().export(str(p))
     assert p.read_bytes()[:4] == b"RIFF"
+    p = tmp_path / "x.webm"
+    tone().export(str(p))
+    assert p.read_bytes()[:4] == b"\x1a\x45\xdf\xa3"
 
 
 @needs_ff

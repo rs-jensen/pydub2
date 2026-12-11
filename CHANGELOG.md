@@ -13,14 +13,18 @@ What changed in each release.
 - `time_stretch(rate)` and `pitch_shift(semitones)` change the speed without the pitch and the pitch without the length.
 - Type hints on `AudioSegment`, the effects, silence, generators, playback and pydub's helpers in `utils`, and a `py.typed` marker, so mypy and editors see them. The effects are typed as methods too, like `seg.normalize()`. The compiled `_pydub2` module ships a `.pyi` stub as well.
 - opus in webm and matroska, what a browser's MediaRecorder records in Chrome and Firefox, loads without ffmpeg, also with `start_second`, `duration` and `stream`. 30 seconds load in 0.07 s against 0.26 s through ffmpeg. The samples are libopus's, like for an opus file, and the length is ffmpeg's, with the pre-skip and `DiscardPadding` handled the way ffmpeg 9 does. webm with vorbis or with more than one audio track still goes to ffmpeg.
+- `export(format="webm")` writes opus in webm without ffmpeg when there are no tags, cover or parameters. 30 seconds take 0.45 s against 0.62 s through ffmpeg, and the file decodes to the same samples as the opus export.
 - `pydub2.read_tags(path)` gives the tags of a file as a dict, the same as the `"TAG"` entry of `mediainfo`. It also takes an open file, gives `{}` for a file without tags and raises `FileNotFoundError` for a missing file, where `mediainfo` gives `{}`.
 
 ### Changed
 
+- `start_second` or `duration` on ogg vorbis or opus in webm, which go to ffmpeg, no longer run ffprobe first. ffprobe could only say fltp there, which pydub turns into 32 bit. 10 seconds out of a 10 minute ogg went from 0.94 s to 0.85 s here, the same as pydub.
+- Opus export from 44.1 kHz takes a third less time: 60 seconds of stereo went from 0.92 s to 0.61 s. The resampler inside libopusenc now uses a full sinc table for 44.1 to 48 kHz where it interpolated between table entries, which took half the time. The decoded audio differs from before by less than -75 dB.
 - `apply_mono_filter_to_each_channel` puts the channels back together with one slice per channel where it went sample by sample. A minute of stereo went from 0.5 s to 0.04 s, with the same bytes. pydub needs 0.5 s.
 
 ### Fixed
 
+- ogg vorbis with a broken page header in the middle (a few bytes missing or overwritten) goes to ffmpeg like pydub, which finds the next page and decodes on. Before, the built in decoder stopped there and gave only the audio before the damage, 187008 of pydub's 335872 frames in an 8 second file with 300 bytes missing. Without ffmpeg it raises `CouldntDecodeError`.
 - `start_second` or `duration` as a `numpy.float16` no longer gives a RuntimeWarning about an overflow in a cast.
 - `fade` with a `duration` of 100 ms or less and no `start` or `end` raises `ZeroDivisionError` like pydub, instead of giving the audio twice.
 - `play` and `play_async` with simpleaudio or pyaudio play 8 and 32 bit audio as 16 bit. Both libraries read 8 bit as unsigned and 32 bit as float, so it came out as noise.
