@@ -3,6 +3,7 @@ import os
 import pathlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -17,6 +18,13 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 def test_decode_garbage_raises():
     with pytest.raises(RuntimeError):
         _pydub2.decode(b"not audio")
+
+
+def test_leaves_out_the_resamplers_it_does_not_use():
+    # the first coefficients of libsamplerate's best sinc filter, 1.4 MB of the module when it was linked in
+    best = struct.pack("<4f", 0.9657284235393746, 0.9657281621412727, 0.9657273779472256, 0.965726070957994)
+    with open(_pydub2.__file__, "rb") as f:
+        assert best not in f.read()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the console check uses ctypes there")

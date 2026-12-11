@@ -17,6 +17,7 @@ What changed in each release.
 
 ### Changed
 
+- The wheel is 1.2 MB smaller, 1.9 MB instead of 3.1 MB on Linux x86_64. It no longer carries libsamplerate's best and fastest resamplers, which pydub2 never used.
 - `apply_mono_filter_to_each_channel` puts the channels back together with one slice per channel where it went sample by sample. A minute of stereo went from 0.5 s to 0.04 s, with the same bytes. pydub needs 0.5 s.
 
 ### Fixed
