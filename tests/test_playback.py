@@ -350,7 +350,7 @@ def stub_simpleaudio(monkeypatch, length):
                 time.sleep(0.01)
 
     def play_buffer(*a, **k):
-        made.append((k, Play()))
+        made.append((k, Play(), a))
         return made[-1][1]
 
     mod = types.ModuleType("simpleaudio")
@@ -385,7 +385,7 @@ def test_simpleaudio_blocking_play_and_interrupt(monkeypatch):
 
 
 def stub_pyaudio(monkeypatch, delay, broken=()):
-    log = {"chunks": 0, "closed": False, "terminated": False}
+    log = {"chunks": 0, "closed": False, "terminated": False, "data": b"", "format": None}
 
     def fail(name):
         if name in broken:
@@ -394,6 +394,7 @@ def stub_pyaudio(monkeypatch, delay, broken=()):
     class Stream:
         def write(self, data):
             log["chunks"] += 1
+            log["data"] += data
             time.sleep(delay)
 
         def stop_stream(self):
@@ -408,6 +409,7 @@ def stub_pyaudio(monkeypatch, delay, broken=()):
 
         def open(self, **kw):
             fail("open")
+            log["format"] = kw["format"]
             return Stream()
 
         def terminate(self):
@@ -443,6 +445,21 @@ def test_pyaudio_is_released_when_the_stream_does_not_open(monkeypatch):
     with pytest.raises(OSError):
         playback.play_async(seg)
     assert log["terminated"]
+
+
+@pytest.mark.parametrize("width", [1, 2, 4])
+def test_devices_get_signed_ints_they_can_read(monkeypatch, width):
+    # both libraries read 8 bit as unsigned and 32 bit as float
+    s = Sine(440).to_audio_segment(duration=300).set_sample_width(width)
+    want = s.set_sample_width(2).raw_data if width != 2 else s.raw_data
+    made = stub_simpleaudio(monkeypatch, 0)
+    playback.play(s)
+    assert made[0][0]["bytes_per_sample"] == 2 and made[0][2][0] == want
+    log = stub_pyaudio(monkeypatch, 0)
+    playback.play(s)
+    assert log["format"] == 2 and log["data"] == want
+    log = stub_pyaudio(monkeypatch, 0)
+    assert playback.play_async(s).wait(5) and log["format"] == 2 and log["data"] == want
 
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
