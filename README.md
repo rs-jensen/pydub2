@@ -109,7 +109,7 @@ There are wheels for CPython 3.9 to 3.14 and for the free threaded 3.14t, on:
 
 `pydub2-mp3` has a wheel for the same platforms that works with every Python version, and `pydub2-compat` is pure Python. There are no 32 bit wheels. Anywhere else pip builds from source, which needs CMake 3.28 or newer, a C++17 compiler and network access to download the codec libraries.
 
-wav, flac and aiff, the effects, resampling, `time_stretch`, `pitch_shift` and `loudness` give the same bytes on every platform, and a test checks that. ogg vorbis is the same everywhere except Windows. mp3 and opus decoding and lossy encoding differ a little between platforms, as they do with ffmpeg.
+wav, flac, aiff and ogg vorbis, the effects, resampling, `time_stretch`, `pitch_shift` and `loudness` give the same bytes on every platform, and a test checks that. mp3 and opus decoding and lossy encoding differ a little between platforms, as they do with ffmpeg.
 
 ### Building from source with the system libraries
 
