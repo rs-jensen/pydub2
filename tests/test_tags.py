@@ -355,15 +355,19 @@ def ffprobe_version():
     return (int(m.group(1)), int(m.group(2))) if m else (99, 0)
 
 
-def comments_before_9_1(tags):
+def comments_before_9_1(tags, text_chunks_win=False):
     # ffprobe 9.1 names an id3 comment comment-<description>-<language>, where it was the description, or comment
-    # without one. The first of each name stays either way. The built in reader gives the older names
+    # without one. In an id3 tag the first of each name stays, and in wav and aiff a text chunk wins over an id3 tag.
+    # The built in reader gives the older names
     out = []
     for part in tags:
         seen, kept = set(), []
+        plain = {k.lower() for k, v in part if not k.startswith("comment-")} if text_chunks_win else set()
         for k, v in part:
             if k.startswith("comment-"):
                 k = k[8:].rpartition("-")[0] or "comment"
+                if k.lower() in plain:
+                    continue
             if k.lower() not in seen:
                 seen.add(k.lower())
                 kept.append((k, v))
@@ -376,12 +380,15 @@ def test_comments_before_9_1():
            [("comment-a-b-eng", "c"), ("comment", "tx")]]
     assert comments_before_9_1(new) == [[("desc", "text"), ("comment", "plain"), ("encoder", "x")], [("a-b", "c"),
                                                                                                       ("comment", "tx")]]
+    chunks = [[("comment-eng", "idc"), ("comment", "chunk")], []]
+    assert comments_before_9_1(chunks) == [[("comment", "idc")], []]
+    assert comments_before_9_1(chunks, text_chunks_win=True) == [[("comment", "chunk")], []]
 
 
 def same_as_ffprobe(path, monkeypatch, ordered=True):
     want = probe(path)
     if ffprobe_version() >= (9, 1):
-        want = comments_before_9_1(want)
+        want = comments_before_9_1(want, text_chunks_win=not ordered)
     no_ffprobe(monkeypatch)
     got = where(utils2.mediainfo_json(path))
     if not ordered:
