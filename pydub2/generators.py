@@ -7,10 +7,13 @@ See Wikipedia's "waveform" page for info on some of the generators included
 here: http://en.wikipedia.org/wiki/Waveform
 """
 
+from __future__ import annotations
+
 import math
 import array
 import itertools
 import random
+from typing import Any, Iterator
 from .audio_segment import AudioSegment
 from .utils import (
     db_to_float,
@@ -22,11 +25,11 @@ from .utils import (
 
 
 class SignalGenerator(object):
-    def __init__(self, sample_rate=44100, bit_depth=16):
+    def __init__(self, sample_rate: int = 44100, bit_depth: int = 16) -> None:
         self.sample_rate = sample_rate
         self.bit_depth = bit_depth
 
-    def to_audio_segment(self, duration=1000.0, volume=0.0):
+    def to_audio_segment(self, duration: float = 1000.0, volume: float = 0.0) -> AudioSegment:
         """
         Duration in milliseconds
             (default: 1 second)
@@ -57,17 +60,17 @@ class SignalGenerator(object):
             "frame_width": sample_width,
         })
 
-    def generate(self):
+    def generate(self) -> Iterator[float]:
         raise NotImplementedError("SignalGenerator subclasses must implement the generate() method, and *should not* call the superclass implementation.")
 
 
 
 class Sine(SignalGenerator):
-    def __init__(self, freq, **kwargs):
+    def __init__(self, freq: float, **kwargs: Any) -> None:
         super(Sine, self).__init__(**kwargs)
         self.freq = freq
 
-    def generate(self):
+    def generate(self) -> Iterator[float]:
         sine_of = (self.freq * 2 * math.pi) / self.sample_rate
         sample_n = 0
         while True:
@@ -77,12 +80,12 @@ class Sine(SignalGenerator):
 
 
 class Pulse(SignalGenerator):
-    def __init__(self, freq, duty_cycle=0.5, **kwargs):
+    def __init__(self, freq: float, duty_cycle: float = 0.5, **kwargs: Any) -> None:
         super(Pulse, self).__init__(**kwargs)
         self.freq = freq
         self.duty_cycle = duty_cycle
 
-    def generate(self):
+    def generate(self) -> Iterator[float]:
         sample_n = 0
 
         # in samples
@@ -99,19 +102,19 @@ class Pulse(SignalGenerator):
 
 
 class Square(Pulse):
-    def __init__(self, freq, **kwargs):
+    def __init__(self, freq: float, **kwargs: Any) -> None:
         kwargs['duty_cycle'] = 0.5
         super(Square, self).__init__(freq, **kwargs)
 
 
 
 class Sawtooth(SignalGenerator):
-    def __init__(self, freq, duty_cycle=1.0, **kwargs):
+    def __init__(self, freq: float, duty_cycle: float = 1.0, **kwargs: Any) -> None:
         super(Sawtooth, self).__init__(**kwargs)
         self.freq = freq
         self.duty_cycle = duty_cycle
 
-    def generate(self):
+    def generate(self) -> Iterator[float]:
         sample_n = 0
 
         # in samples
@@ -131,12 +134,12 @@ class Sawtooth(SignalGenerator):
 
 
 class Triangle(Sawtooth):
-    def __init__(self, freq, **kwargs):
+    def __init__(self, freq: float, **kwargs: Any) -> None:
         kwargs['duty_cycle'] = 0.5
         super(Triangle, self).__init__(freq, **kwargs)
 
 
 class WhiteNoise(SignalGenerator):
-    def generate(self):
+    def generate(self) -> Iterator[float]:
         while True:
             yield (random.random() * 2) - 1.0

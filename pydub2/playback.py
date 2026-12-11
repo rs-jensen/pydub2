@@ -5,12 +5,18 @@ is tricky to install. See my notes on installing pyaudio in a virtualenv (on
 OSX 10.10): https://gist.github.com/jiaaro/9767512210a1d80a8a0d
 """
 
+from __future__ import annotations
+
 import atexit
 import os
 import subprocess
 import threading
 from tempfile import NamedTemporaryFile
 from .utils import _using, get_player_name, make_chunks, NOWINDOW, which
+from typing import TYPE_CHECKING, Any, Callable, Optional
+
+if TYPE_CHECKING:
+    from .audio_segment import AudioSegment
 
 def _player(seg):
     with _using(seg.converter):
@@ -66,7 +72,7 @@ def _play_with_simpleaudio(seg):
     )
 
 
-def play(audio_segment):
+def play(audio_segment: AudioSegment) -> None:
     try:
         playback = _play_with_simpleaudio(audio_segment)
         try:
@@ -114,7 +120,7 @@ class PlayHandle:
     play to its end, and every sound that is still playing when the interpreter exits is stopped.
     """
 
-    def __init__(self, halt, done):
+    def __init__(self, halt: Callable[[], None], done: threading.Event) -> None:
         self._halt = halt
         self._done = done
         with _live_lock:
@@ -124,21 +130,21 @@ class PlayHandle:
         atexit.unregister(_stop_all)
         atexit.register(_stop_all)
 
-    def stop(self):
+    def stop(self) -> None:
         self._halt()
         self._done.wait()
 
-    def wait(self, timeout=None):
+    def wait(self, timeout: Optional[float] = None) -> bool:
         """Return True when the sound has ended, False when `timeout` seconds went first."""
         return self._done.wait(timeout)
 
-    def is_playing(self):
+    def is_playing(self) -> bool:
         return not self._done.is_set()
 
-    def __enter__(self):
+    def __enter__(self) -> PlayHandle:
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: Any) -> None:
         self.stop()
 
 
@@ -228,7 +234,7 @@ def _async_ffplay(seg):
     return PlayHandle(halt, done)
 
 
-def play_async(audio_segment):
+def play_async(audio_segment: AudioSegment) -> PlayHandle:
     """Start playing and return a `PlayHandle`. Same backends and order as `play`."""
     for start in (_async_simpleaudio, _async_pyaudio):
         try:
