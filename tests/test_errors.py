@@ -329,7 +329,8 @@ def not_an_int(v):
 
 def float_rates():
     np = pytest.importorskip("numpy")
-    return FLOAT_RATES + [np.float64(22050), np.float32(22050)]
+    # Python 3.9 takes numpy.float32, see test_set_frame_rate_numpy_float32_like_pydub
+    return FLOAT_RATES + [np.float64(22050)] + ([np.float32(22050)] if sys.version_info >= (3, 10) else [])
 
 
 @pytest.mark.parametrize("quality", [None, "high"])
@@ -362,14 +363,34 @@ def test_set_frame_rate_float_like_pydub():
             assert str(mine.value) == str(theirs.value)
             continue
         # audioop in Python 3.9 has older words ("integer argument expected, got float")
-        # and still takes numpy.float32 through __int__ with a DeprecationWarning
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", DeprecationWarning)
-                old.set_frame_rate(rate)
-        except TypeError:
-            continue
-        assert type(rate).__name__ == "float32"
+        with pytest.raises(TypeError):
+            old.set_frame_rate(rate)
+
+
+def test_set_frame_rate_numpy_float32_like_pydub():
+    # audioop on Python 3.9 cuts a rate with __int__ that is no float to an int, later versions refuse it
+    np = pytest.importorskip("numpy")
+    pydub = pytest.importorskip("pydub")
+    import decimal
+    import fractions
+    data = bytes(range(256)) * 40
+    seg = pydub2.AudioSegment(data, sample_width=2, frame_rate=44100, channels=2)
+    old = pydub.AudioSegment(data, sample_width=2, frame_rate=44100, channels=2)
+    for rate in (np.float32(22050), np.float32(22050.5), np.float16(8000), np.float64(22050), decimal.Decimal("22050.7"),
+                 fractions.Fraction(44101, 2), np.float32(3e9)):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            try:
+                theirs = old.set_frame_rate(rate)
+            except (TypeError, OverflowError) as e:
+                with pytest.raises(type(e)):
+                    seg.set_frame_rate(rate)
+                continue
+            mine = seg.set_frame_rate(rate)
+            assert sys.version_info < (3, 10)
+            assert mine.raw_data == theirs.raw_data and mine.frame_rate is rate
+            # the segment keeps the rate as given, and the next resample cuts it again
+            assert mine.set_frame_rate(16000).raw_data == theirs.set_frame_rate(16000).raw_data
 
 
 def test_set_frame_rate_takes_numpy_ints():
