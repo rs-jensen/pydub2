@@ -948,5 +948,5 @@ def test_vorbis_setup_bomb():
 def test_ogg_same_samples_on_every_platform():
     # arm64 compilers fuse multiply and add in stb_vorbis unless told not to. Windows differs from the rest, its cos and sin round differently
     seg = pydub2.AudioSegment.from_file(os.path.join(os.path.dirname(__file__), "data", "noise.ogg"))
-    expected = "unknown" if sys.platform == "win32" else "a2c849bb853529c2e047469014df0fb9"
+    expected = "d357d3970e246a9268d1c663847db833" if sys.platform == "win32" else "a2c849bb853529c2e047469014df0fb9"
     assert hashlib.md5(seg.raw_data).hexdigest() == expected
