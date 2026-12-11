@@ -1267,6 +1267,24 @@ static int lookup1_values(int entries, int dim)
    return r;
 }
 
+// sin and cos from + - * / only, so the tables are the same with every C runtime
+static double stbv_sincos(double x, int cosine)
+{
+   const double pio2_hi = 1.57079632673412561417e+00, pio2_lo = 6.07710050650619224932e-11;
+   double q = floor(x * 0.63661977236758134308 + 0.5);
+   double r = (x - q * pio2_hi) - q * pio2_lo, r2 = r * r;
+   double s = r * (1 + r2 * (-1 / 6. + r2 * (1 / 120. + r2 * (-1 / 5040. + r2 * (1 / 362880. + r2 * (-1 / 39916800. + r2 * (1 / 6227020800. + r2 * (-1 / 1307674368000.))))))));
+   double c = 1 + r2 * (-0.5 + r2 * (1 / 24. + r2 * (-1 / 720. + r2 * (1 / 40320. + r2 * (-1 / 3628800. + r2 * (1 / 479001600. + r2 * (-1 / 87178291200.)))))));
+   switch (((int) q + cosine) & 3) {
+      case 0: return s;
+      case 1: return c;
+      case 2: return -s;
+      default: return -c;
+   }
+}
+#define sin(x) stbv_sincos((x), 0)
+#define cos(x) stbv_sincos((x), 1)
+
 // called twice per file
 static void compute_twiddle_factors(int n, float *A, float *B, float *C)
 {
