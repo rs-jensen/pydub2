@@ -397,7 +397,9 @@ def call(node, name, add):
         fmt = first.rsplit(".", 1)[1]
     if first and first.startswith(("http://", "https://")) and not out:
         add(node, "change", "pydub2 does not fetch a URL, it looks for a file with that name")
-    if fmt in NEEDS_FFMPEG:
+    if fmt == "webm" and not out:
+        add(node, "ffmpeg", "webm with opus is read without ffmpeg, other webm needs ffmpeg (pydub does too)")
+    elif fmt in NEEDS_FFMPEG:
         add(node, "ffmpeg", "%s needs ffmpeg (pydub does too), pip install \"pydub2[ffmpeg]\" if none is installed" % fmt)
         if out and fmt in ("m4a", "aac"):
             add(node, "strict", "export to %s works here, pydub raises CouldntEncodeError, strict mode does as pydub" % fmt)
