@@ -133,6 +133,7 @@ endif()
 # nanobind builds for size, the sample loops need the vectoriser
 if(MSVC)
     set_source_files_properties(src/pcm.cpp PROPERTIES COMPILE_OPTIONS "/O2;/fp:strict")
+    set_source_files_properties(src/third_party/stb_vorbis.c PROPERTIES COMPILE_OPTIONS "/fp:strict")
 else()
     set_source_files_properties(src/pcm.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off")
     # arm64 compilers fuse multiply and add, without that stretch, loudness and ogg vorbis give the same numbers as on x86_64
