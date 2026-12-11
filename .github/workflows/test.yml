@@ -56,7 +56,8 @@ jobs:
         with:
           path: ~/apt-debs
           key: ffmpeg-debs-${{ env.IMAGE }}-${{ github.run_id }}
-      - run: pip install . ./mp3 pytest pydub audioop-lts numpy scipy
+      - run: pip install . ./mp3 pytest pydub audioop-lts numpy scipy mypy
+      - run: mypy
       - run: pytest tests
 
   test-system-libs:

@@ -35,7 +35,7 @@ if sys.version_info >= (3, 0):
 
 # with a console the child shares it and gets Ctrl-C, without one it would open its own window
 NOWINDOW = 0
-if os.name == "nt":
+if sys.platform == "win32":
     import ctypes
     if not ctypes.windll.kernel32.GetConsoleWindow():
         NOWINDOW = subprocess.CREATE_NO_WINDOW
@@ -197,6 +197,7 @@ def which(program: str) -> Optional[str]:
         program_path = os.path.join(envdir, program)
         if os.path.isfile(program_path) and os.access(program_path, os.X_OK):
             return program_path
+    return None
 
 
 def extra_ffmpeg():
@@ -621,7 +622,7 @@ def fsdecode(filename: Union[str, bytes, "os.PathLike[str]", "os.PathLike[bytes]
     """Wrapper for os.fsdecode which was introduced in python 3.2 ."""
 
     if sys.version_info >= (3, 2):
-        PathLikeTypes = (basestring, bytes)
+        PathLikeTypes: Tuple[type, ...] = (basestring, bytes)
         if sys.version_info >= (3, 6):
             PathLikeTypes += (os.PathLike,)
         if isinstance(filename, PathLikeTypes):
@@ -1403,7 +1404,7 @@ def mediainfo(filepath: Any) -> Dict[str, Any]:
         output = run(command, data).stdout.decode("utf-8", "ignore")
 
     rgx = re.compile(r"(?:(?P<inner_dict>.*?):)?(?P<key>.*?)\=(?P<value>.*?)$")
-    info = {}
+    info: Dict[str, Any] = {}
 
     if sys.platform == 'win32':
         output = output.replace("\r", "")
@@ -1434,7 +1435,7 @@ def read_tags(filepath: Any) -> Dict[str, str]:
 
 
 def cache_codecs(function: Callable[[], Any]) -> Callable[[], Any]:
-    cache = {}
+    cache: Dict[int, Any] = {}
 
     @wraps(function)
     def wrapper():

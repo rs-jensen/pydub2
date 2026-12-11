@@ -13,7 +13,7 @@ import subprocess
 import threading
 from tempfile import NamedTemporaryFile
 from .utils import _using, get_player_name, make_chunks, NOWINDOW, which
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional, Set
 
 if TYPE_CHECKING:
     from .audio_segment import AudioSegment
@@ -95,7 +95,7 @@ def play(audio_segment: AudioSegment) -> None:
     _play_with_ffplay(audio_segment)
 
 
-_live = set()
+_live: Set[PlayHandle] = set()
 _live_lock = threading.Lock()
 
 
