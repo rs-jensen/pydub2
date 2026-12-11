@@ -128,11 +128,12 @@ Pass the option through scikit-build-core, either as a config setting or in `CMA
 
 CMake stops with the name of the library when one is missing or older than ogg 1.3.5, flac 1.4.3, vorbis 1.3.7, opus 1.4, opusfile 0.12, libopusenc 0.2.1 or libsamplerate 0.2.2. Those are the versions in Ubuntu 24.04, where the tests were run.
 
-The bundled build is the tested one. The wheels use the versions in [THIRD_PARTY.md](https://github.com/rs-jensen/pydub2/blob/main/THIRD_PARTY.md), with patches for libvorbis and opusfile. The full test suite also passes with the system libraries of Ubuntu 24.04 (the versions above), but other versions can still differ:
+The bundled build is the tested one. The wheels use the versions in [THIRD_PARTY.md](https://github.com/rs-jensen/pydub2/blob/main/THIRD_PARTY.md), with patches for libvorbis, opusfile and libopusenc. The full test suite also passes with the system libraries of Ubuntu 24.04 (the versions above), but other versions can still differ:
 
 - The encoded flac, ogg and opus bytes depend on the library versions, so they can differ from the wheels' and from ffmpeg's if yours are newer or older.
 - The libvorbis patches fix undefined behavior found by the sanitizers. A system libvorbis doesn't have them unless the distro added them.
 - The opusfile patches fix a crash when memory runs out while reading a file (CVE-2022-47021) and a leak when an opus file with several links fails to open. Debian and Ubuntu have the first fix from opusfile 0.12-4. Check your distro for the second.
+- The libopusenc patch makes opus export from 44.1 kHz faster. Without it the export takes longer, with the same quality.
 
 `pydub2-mp3` still downloads lame when it builds.
 
