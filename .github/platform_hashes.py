@@ -32,6 +32,8 @@ def show(name, value):
 
 
 def hashes(src):
+    s = AudioSegment.from_file(os.path.join(os.path.dirname(__file__), "noise.ogg"))
+    show("decode noise.ogg", hashlib.md5(s.raw_data).hexdigest())
     for name in sorted(os.listdir(src)):
         s = AudioSegment.from_file(os.path.join(src, name))
         show("decode " + name, "%s %d" % (md5(s.raw_data), s.frame_count()))
