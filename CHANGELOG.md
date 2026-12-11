@@ -16,6 +16,7 @@ What changed in each release.
 
 ### Fixed
 
+- `time_stretch`, `pitch_shift`, `loudness` and `normalize(target_lufs=...)` give the same result on arm64 as on x86_64. Before, the arm64 builds fused multiply and add and came out a little different.
 - On Python 3.9 `set_frame_rate` takes a `numpy.float32` or `Decimal` rate like pydub does there, cut to a whole number for the resampling, instead of raising `TypeError`.
 - A flac file cut off inside its first frame raises `CouldntDecodeError` like pydub, instead of loading as an empty segment.
 - Reading id3 tags without ffprobe counts the decoded text against the 16 MiB limit, so a big `PRIV` or text frame no longer takes four times its size in memory. Many `id3 ` chunks in a wav or aiff file no longer take longer and longer to read.
