@@ -55,7 +55,7 @@ Ten minutes of 16 bit stereo:
 | `detect_silence` | 70 s | 0.14 s | Apple M2 Pro, macOS 15.7 |
 | peak memory, `from_file` of an mp3 | 305 MiB | 102 MiB | Intel Xeon 2.1 GHz, Linux 6.18 |
 
-pydub's memory is its Python process. The ffmpeg it starts uses another 50 MiB on top. Not every call is faster: reading 10 seconds out of the middle of an ogg file takes longer than in pydub. Every row and how it was measured is in [docs/comparison.md](https://github.com/rs-jensen/pydub2/blob/main/docs/comparison.md).
+pydub's memory is its Python process. The ffmpeg it starts uses another 50 MiB on top. Not every call is faster: reading 10 seconds out of the middle of an ogg file goes through ffmpeg in both and takes about as long. Every row and how it was measured is in [docs/comparison.md](https://github.com/rs-jensen/pydub2/blob/main/docs/comparison.md).
 
 It also does a few things pydub does not, like reading a long file in pieces, loudness in LUFS, time stretch and pitch shift, and finding speech with a built in Silero VAD model:
 
