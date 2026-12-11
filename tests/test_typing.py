@@ -14,7 +14,7 @@ UTILS = {
     "get_frame_width", "get_array_type", "get_min_max_value", "db_to_float", "ratio_to_db", "register_pydub_effect",
     "make_chunks", "which", "get_encoder_name", "get_player_name", "get_prober_name", "fsdecode", "get_extra_info",
     "mediainfo_json", "mediainfo", "cache_codecs", "get_supported_codecs", "get_supported_decoders",
-    "get_supported_encoders", "stereo_to_ms", "ms_to_stereo",
+    "get_supported_encoders", "stereo_to_ms", "ms_to_stereo", "read_tags",
 }
 PUBLIC = ["audio_segment.py", "effects.py", "scipy_effects.py", "silence.py", "generators.py", "playback.py",
           "logging_utils.py"]
