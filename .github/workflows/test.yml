@@ -13,6 +13,12 @@ concurrency:
 
 jobs:
   test:
+    # the oldest and newest Python too, the wheels test them only at release
+    name: ${{ matrix.python == '3.13' && 'test' || format('test python {0}', matrix.python) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.9", "3.14"]
     # 26.04 ships a lame 3.101 beta, the mp3 tests compare with ffmpeg's lame 3.100
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -20,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
       - run: echo "IMAGE=${ImageVersion:-none}" >> "$GITHUB_ENV"
       # Keep the downloaded ffmpeg packages, even from a failed run, so a slow mirror only hurts until one download gets through
       - id: restore
@@ -56,9 +62,11 @@ jobs:
         with:
           path: ~/apt-debs
           key: ffmpeg-debs-${{ env.IMAGE }}-${{ github.run_id }}
-      - run: pip install . ./mp3 pytest pydub audioop-lts numpy scipy mypy
-      - run: mypy
-      - name: _pydub2.pyi matches the built module
+      - run: pip install . ./mp3 pytest pydub "audioop-lts; python_version >= '3.13'" numpy scipy
+      - if: matrix.python == '3.13'
+        run: pip install mypy && mypy
+      - if: matrix.python == '3.13'
+        name: _pydub2.pyi matches the built module
         run: |
           pip install nanobind==3.1.0
           python -m nanobind.stubgen -q -m _pydub2 -o _pydub2.pyi

@@ -239,6 +239,16 @@ class ClassPropertyDescriptor(object):
         return self
 
 
+def _audioop_int(n: Any) -> Any:
+    # audioop on Python 3.9 takes a rate that is no float but has __int__, like numpy.float32, and cuts it to an int
+    if sys.version_info < (3, 10) and not isinstance(n, (int, float)) and hasattr(type(n), "__int__"):
+        try:
+            operator.index(n)
+        except TypeError:
+            return int(n)
+    return n
+
+
 def _c_int(n):
     # audioop raises this for an int that does not fit, the core would raise TypeError
     if isinstance(n, int) and not -2 ** 31 <= n < 2 ** 31:
@@ -1513,14 +1523,14 @@ class AudioSegment(object):
                                              self.sample_width, frame_rate)
             elif self._data:
                 converted = _pydub2.ratecv(self._data, self.sample_width,
-                                           self.channels, self.frame_rate,
-                                           frame_rate)
+                                           self.channels, _audioop_int(self.frame_rate),
+                                           _audioop_int(frame_rate))
             else:
                 converted = self._data
         except TypeError:
             # audioop's text for a rate that is no int, like 22050.0, the core would show its signature
-            operator.index(self.frame_rate)
-            _c_int(operator.index(frame_rate))
+            operator.index(_audioop_int(self.frame_rate))
+            _c_int(operator.index(_audioop_int(frame_rate)))
             raise
 
         return self._spawn(data=converted,
