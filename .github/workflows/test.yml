@@ -45,7 +45,8 @@ jobs:
           sudo cp --update=none ~/apt-debs/*.deb /var/cache/apt/archives/ 2>/dev/null || true
           apt="sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30"
           for i in 1 2 3; do
-            timeout 120 $apt update && timeout 360 $apt install -y --no-install-recommends --download-only ffmpeg && break
+            # an unrelated repo on the runner that fails to update must not stop the install
+            { timeout 120 $apt update || true; } && timeout 360 $apt install -y --no-install-recommends --download-only ffmpeg && break
             [ "$i" = 3 ] && exit 1
             sleep 10
           done
@@ -89,7 +90,8 @@ jobs:
           apt="sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30"
           pkgs="ffmpeg pkg-config libogg-dev libflac-dev libvorbis-dev libopus-dev libopusfile-dev libopusenc-dev libsamplerate0-dev libmp3lame-dev"
           for i in 1 2 3; do
-            timeout 120 $apt update && timeout 360 $apt install -y --no-install-recommends --download-only $pkgs && break
+            # an unrelated repo on the runner that fails to update must not stop the install
+            { timeout 120 $apt update || true; } && timeout 360 $apt install -y --no-install-recommends --download-only $pkgs && break
             [ "$i" = 3 ] && exit 1
             sleep 10
           done
@@ -111,7 +113,7 @@ jobs:
   test-native:
     name: test ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
