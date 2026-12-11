@@ -170,3 +170,14 @@ def test_a_fade_over_the_whole_file_is_not_a_loop_per_millisecond():
             seg.fade(to_gain=-20, start=0, duration=len(seg))
             best[i] = min(best[i], time.perf_counter() - start)
     assert best[0] * 3 < best[1], best
+
+
+@pytest.mark.parametrize("kw", [dict(duration=5), dict(duration=0.5), dict(duration=100), dict(duration=float("nan")),
+                                dict(duration=101), dict(duration=500), dict(start=None, duration=3)])
+def test_fade_with_only_a_duration_raises_like_pydub(kw):
+    # it gave the audio twice
+    def raised(lib):
+        with pytest.raises(Exception) as e:
+            lib.AudioSegment.silent(1000).fade(to_gain=-20, **kw)
+        return e.type
+    assert raised(pydub) is raised(__import__("pydub2"))

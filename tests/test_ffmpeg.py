@@ -276,6 +276,15 @@ def test_seconds_go_to_ffmpeg_as_pydub_writes_them(tmp_path, codec, value):
     assert got.raw_data == pydub.AudioSegment.from_file(path, codec=codec, start_second=value).raw_data
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("kind", ["start_second", "duration"])
+def test_numpy_float16_seconds_give_no_overflow_warning(tmp_path, kind):
+    # the check against 1e12 cast 1e12 to float16
+    path = str(tmp_path / "a.flac")
+    AudioSegment.silent(3000, 8000).export(path, "flac")
+    assert len(AudioSegment.from_file(path, **{kind: np.float16(1.0)})) == (2000 if kind == "start_second" else 1000)
+
+
 @pytest.mark.parametrize("fmt, kw", [("wav", {"codec": "pcm_s24le"}), ("wav", {"parameters": ["-ac", "2"]}), ("flac", {"codec": "flac"})])
 def test_export_with_codec_or_parameters_drops_a_partial_frame_like_ffmpeg(fmt, kw):
     def export(cls):
@@ -333,3 +342,18 @@ def test_double_wav_near_a_tie_rounds_like_ffmpeg(tmp_path):
     got = AudioSegment.from_file_using_temporary_files(str(path))
     want = pydub.AudioSegment.from_file_using_temporary_files(str(path))
     assert got.sample_width == 2 and got.raw_data == want.raw_data
+
+
+def test_parameters_on_a_wav_pydub_reads_itself(tmp_path):
+    AudioSegment.silent(100, frame_rate=8000).export(str(tmp_path / "a.wav"), format="wav")
+    (tmp_path / "a.bin").write_bytes((tmp_path / "a.wav").read_bytes())
+    p = ["-ac", "2"]
+    for lib in (pydub, __import__("pydub2")):
+        seg = lib.AudioSegment
+        got = [seg.from_file(str(tmp_path / "a.wav"), parameters=p).channels,
+               seg.from_file(str(tmp_path / "a.bin"), format="wav", parameters=p).channels,
+               seg.from_wav(str(tmp_path / "a.wav"), parameters=p).channels]
+        assert got == [1, 1, 1]
+    # pydub puts them after the output file, where ffmpeg ignores them
+    assert AudioSegment.from_file(str(tmp_path / "a.bin"), parameters=p).channels == 2
+    assert pydub.AudioSegment.from_file(str(tmp_path / "a.bin"), parameters=p).channels == 1

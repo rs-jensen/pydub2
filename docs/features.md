@@ -159,5 +159,5 @@ You need CMake 3.28 or newer, a C++17 compiler and network access, because the b
 Run the tests with pytest. Some of them need ffmpeg and pydub installed and are skipped
 without them.
 
-    pip install pytest numpy pydub "audioop-lts; python_version >= '3.13'"
+    pip install pytest numpy "pydub==0.25.1" "audioop-lts; python_version >= '3.13'"
     pytest
