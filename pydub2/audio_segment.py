@@ -1059,7 +1059,7 @@ class AudioSegment(object):
         head = file.read(65536) if data is None else data[:65536]
         own = wav and _pydub_wav(head)
         # the native decoders give 32 bit for what ffmpeg converts to 16 bit, rounded from float and cut from integers
-        narrow = None if not tmp or own else "round" if sniff(head) in ("ogg", "opus") or _float_wav(head) or _float_aiff(filename, data, head) else "cut"
+        narrow = None if not tmp or own else "round" if sniff(head) in ("ogg", "opus", "webm") or _float_wav(head) or _float_aiff(filename, data, head) else "cut"
         if close_file:
             file.close()
         # ffmpeg cuts vorbis by packet times that drift from the sample count, only ffmpeg lands on the same sample
@@ -1191,7 +1191,7 @@ class AudioSegment(object):
     @classmethod
     def stream(cls, file: AudioFile, chunk_ms: float = 10000, start_second: Optional[float] = None,
                duration: Optional[float] = None) -> Iterator[AudioSegment]:
-        """Yields the file in chunk_ms pieces. wav, flac, mp3, ogg, opus and aiff only. A path is not loaded whole, a file object or a fifo is."""
+        """Yields the file in chunk_ms pieces. wav, flac, mp3, ogg, opus, aiff and opus in webm only. A path is not loaded whole, a file object or a fifo is."""
         lim = limits()
         filename = None if hasattr(file, "read") else fsdecode(file)
         data = read_file(file, lim) if filename is None else None
@@ -1210,7 +1210,7 @@ class AudioSegment(object):
             if (sniff(data[:4096]) in ("wav", "flac", "mp3", "ogg", "opus", "aiff")  # type: ignore[index]
                     or (named or "").lower().endswith((".wav", ".flac", ".mp3", ".ogg", ".opus", ".aiff", ".aif", ".aifc"))):
                 raise CouldntDecodeError("cant read this file")
-            raise CouldntDecodeError("stream only reads wav, flac, mp3, ogg, opus and aiff")
+            raise CouldntDecodeError("stream only reads wav, flac, mp3, ogg, opus, aiff and opus in webm")
         if filename is not None and lim[2] is not None:
             check_size(os.path.getsize(filename), lim)
 

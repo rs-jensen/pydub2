@@ -1,0 +1,197 @@
+import array
+import io
+import random
+import subprocess
+
+import pytest
+
+import _pydub2
+import pydub2
+from pydub2 import AudioSegment
+from pydub2.exceptions import CouldntDecodeError
+
+ff = "ffmpeg"
+try:
+    subprocess.run([ff, "-version"], capture_output=True, check=True)
+except (OSError, subprocess.CalledProcessError):
+    pytest.skip("no ffmpeg", allow_module_level=True)
+
+UNKNOWN = b"\x01" + b"\xff" * 7
+
+
+def opus(tmp_path, channels=2, seconds=3):
+    # opus packets and the OpusHead from an ogg file ffmpeg writes, and what the ogg decodes to
+    path = tmp_path / "a.opus"
+    subprocess.run([ff, "-y", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=a=0.3:d=%d:seed=1" % seconds, "-af",
+                    "lowpass=3000", "-ac", str(channels), "-c:a", "libopus", "-b:a", "48k", str(path)], check=True)
+    data = path.read_bytes()
+    packets, cur, at = [], b"", 0
+    while at < len(data):
+        n = data[26 + at]
+        lace = data[at + 27:at + 27 + n]
+        at += 27 + n
+        for v in lace:
+            cur += data[at:at + v]
+            at += v
+            if v < 255:
+                packets.append(cur)
+                cur = b""
+    return packets[0], packets[2:], _pydub2.decode(data)[0]
+
+
+def el(eid, body, size=None):
+    return eid + (b"\x01" + len(body).to_bytes(7, "big") if size is None else size) + body
+
+
+def uint(eid, v):
+    return el(eid, v.to_bytes(8, "big").lstrip(b"\0") or b"\0")
+
+
+def webm(head, packets, unknown=True, discard=None, tracks=None, laced=False, video=False):
+    # a webm like a browser's MediaRecorder writes, with a BlockGroup for each packet that has a DiscardPadding in ns
+    discard = discard or {}
+    tracks = tracks or [(1, 2, b"A_OPUS", head)]
+    if video:
+        tracks = [(2, 1, b"V_VP8", b"")] + tracks
+    size = UNKNOWN if unknown else None
+    entries = b"".join(el(b"\xae", uint(b"\xd7", n) + uint(b"\x83", t) + el(b"\x86", c) + el(b"\x63\xa2", p))
+                       for n, t, c, p in tracks)
+    blocks = b""
+    for i, p in enumerate(packets):
+        if video:
+            blocks += el(b"\xa3", bytes([0x82, 0, 0, 0x80]) + bytes(range(200)))
+        if i in discard:
+            ns = discard[i]
+            blocks += el(b"\xa0", el(b"\xa1", bytes([0x81, 0, 0, 0]) + p) +
+                         el(b"\x75\xa2", ns.to_bytes(4, "big", signed=True)))
+        else:
+            blocks += el(b"\xa3", bytes([0x81, 0, 0, 0x86 if laced else 0x80]) + p)
+    cluster = el(b"\x1f\x43\xb6\x75", el(b"\xe7", b"\0") + blocks, size)
+    return el(b"\x1a\x45\xdf\xa3", el(b"\x42\x82", b"webm")) + el(b"\x18\x53\x80\x67", el(b"\x16\x54\xae\x6b", entries) + cluster, size)
+
+
+@pytest.mark.parametrize("channels", [1, 2, 6])
+@pytest.mark.parametrize("unknown", [True, False])
+@pytest.mark.parametrize("video", [False, True])
+def test_same_samples_as_the_ogg(tmp_path, channels, unknown, video):
+    head, packets, ogg = opus(tmp_path, channels)
+    data = webm(head, packets, unknown, video=video)
+    pcm, rate, ch, width = _pydub2.decode(data)
+    assert (rate, ch, width) == (48000, channels, 4)
+    # the ogg ends at its last granule position, the webm keeps all of the last packet without a DiscardPadding
+    assert pcm[:len(ogg)] == ogg
+    same_as_libopus(tmp_path, data, pcm)
+
+
+def libopus(tmp_path, data):
+    # ffmpeg with libopus, it gives 16 bit
+    path = tmp_path / "x.webm"
+    path.write_bytes(data)
+    out = subprocess.run([ff, "-v", "error", "-c:a", "libopus", "-i", str(path), "-f", "s32le", "-"], capture_output=True,
+                         check=True).stdout
+    return array.array("i", out)
+
+
+def same_as_libopus(tmp_path, data, pcm):
+    lib = libopus(tmp_path, data)
+    assert len(lib) * 4 == len(pcm) and max(abs(x - y) for x, y in zip(array.array("i", pcm), lib)) <= 1 << 16
+
+
+# DiscardPadding cuts the end of a packet, below 0 it cuts the start, and ffmpeg ignores one longer than the packet.
+# one on the first packet makes ffmpeg 6.1 drop the pre-skip and cut nothing there
+@pytest.mark.parametrize("where", [0, 1, 2, -1])
+@pytest.mark.parametrize("ns", [1, 499999, 520834, 20000000, 2 ** 31 - 1, -1000000, -20000000, -2 ** 31])
+def test_discard_padding_like_ffmpeg(tmp_path, where, ns):
+    head, packets, ogg = opus(tmp_path, 2, 1)
+    data = webm(head, packets, discard={where % len(packets): ns})
+    same_as_libopus(tmp_path, data, _pydub2.decode(data)[0])
+
+
+def test_no_ffmpeg_needed(tmp_path, monkeypatch):
+    head, packets, ogg = opus(tmp_path, 2, 5)
+    data = webm(head, packets, discard={len(packets) - 1: 10000000})
+    path = tmp_path / "a.webm"
+    path.write_bytes(data)
+    monkeypatch.setattr(AudioSegment, "converter", "no-such-ffmpeg")
+    pcm = _pydub2.decode(data)[0]
+    for src in (str(path), io.BytesIO(data)):
+        seg = AudioSegment.from_file(src)
+        assert (seg.raw_data, seg.frame_rate, seg.channels, seg.sample_width) == (pcm, 48000, 2, 4)
+    assert b"".join(s.raw_data for s in AudioSegment.stream(str(path), chunk_ms=700)) == pcm
+    # a seek decodes from two seconds before, which gives the same samples as a read from the start
+    whole = AudioSegment.from_file(str(path))
+    for start, duration in [(4, 0.5), (2.5, None), (0, 1)]:
+        part = AudioSegment.from_file(str(path), start_second=start, duration=duration)
+        assert part.raw_data == whole[start * 1000:None if duration is None else (start + duration) * 1000].raw_data
+    assert AudioSegment.from_file_using_temporary_files(str(path)).sample_width == 2
+
+
+@pytest.mark.parametrize("channels", [1, 2, 6])
+def test_like_pydub(tmp_path, channels):
+    pydub = pytest.importorskip("pydub")
+    head, packets, ogg = opus(tmp_path, channels)
+    path = tmp_path / "a.webm"
+    path.write_bytes(webm(head, packets, discard={len(packets) - 1: 5000000}))
+    mine, theirs = AudioSegment.from_file(str(path)), pydub.AudioSegment.from_file(str(path))
+    assert (mine.frame_rate, mine.channels, mine.sample_width, len(mine.raw_data)) == \
+        (theirs.frame_rate, theirs.channels, theirs.sample_width, len(theirs.raw_data))
+    # pydub goes through ffmpeg's own opus decoder, which is not libopus
+    same_as_libopus(tmp_path, path.read_bytes(), mine.raw_data)
+
+
+# a gap between the timestamps is not filled in pydub either
+def test_gap_in_timestamps(tmp_path):
+    pydub = pytest.importorskip("pydub")
+    head, packets, ogg = opus(tmp_path, 2, 1)
+
+    def cluster(ms, ps):
+        return el(b"\x1f\x43\xb6\x75", uint(b"\xe7", ms) + b"".join(
+            el(b"\xa3", b"\x81" + (20 * i).to_bytes(2, "big") + b"\x80" + p) for i, p in enumerate(ps)))
+    entry = el(b"\xae", uint(b"\xd7", 1) + uint(b"\x83", 2) + el(b"\x86", b"A_OPUS") + el(b"\x63\xa2", head))
+    path = tmp_path / "a.webm"
+    path.write_bytes(el(b"\x1a\x45\xdf\xa3", el(b"\x42\x82", b"webm")) + el(b"\x18\x53\x80\x67", el(
+        b"\x16\x54\xae\x6b", entry) + cluster(0, packets[:25]) + cluster(5000, packets[25:])))
+    assert len(AudioSegment.from_file(str(path)).raw_data) == len(pydub.AudioSegment.from_file(str(path)).raw_data)
+
+
+# these go to ffmpeg, and without it from_file says so
+@pytest.mark.parametrize("kind", ["laced", "vorbis", "two audio tracks", "no blocks"])
+def test_left_to_ffmpeg(tmp_path, monkeypatch, kind):
+    head, packets, ogg = opus(tmp_path, 2, 1)
+    data = {"laced": lambda: webm(head, packets, laced=True),
+            "vorbis": lambda: webm(head, packets, tracks=[(1, 2, b"A_VORBIS", b"")]),
+            "two audio tracks": lambda: webm(head, packets, tracks=[(1, 2, b"A_OPUS", head), (2, 2, b"A_OPUS", head)]),
+            "no blocks": lambda: webm(head, [])}[kind]()
+    with pytest.raises(RuntimeError):
+        _pydub2.decode(data)
+    path = tmp_path / "a.webm"
+    path.write_bytes(data)
+    monkeypatch.setattr(AudioSegment, "converter", "no-such-ffmpeg")
+    with pytest.raises((FileNotFoundError, CouldntDecodeError)):
+        AudioSegment.from_file(str(path))
+
+
+def test_damaged_files_dont_crash(tmp_path):
+    head, packets, ogg = opus(tmp_path, 2, 1)
+    whole = webm(head, packets, discard={3: -5000000, len(packets) - 1: 3000000})
+    rnd = random.Random(1)
+    cases = [whole[:n] for n in range(0, len(whole), 37)]
+    for _ in range(300):
+        b = bytearray(whole)
+        for _ in range(rnd.randint(1, 4)):
+            b[rnd.randrange(len(b))] = rnd.randrange(256)
+        cases.append(bytes(b))
+    for data in cases:
+        try:
+            pcm, rate, channels, width = _pydub2.decode(data)
+        except RuntimeError:
+            continue
+        assert len(pcm) % (channels * width) == 0 and len(pcm) <= len(whole) * 400
+
+
+def test_sniffed_as_webm(tmp_path):
+    head, packets, ogg = opus(tmp_path, 1, 1)
+    data = webm(head, packets)
+    assert pydub2.utils.native_format(data[:64]) == "webm"
+    with pytest.raises(CouldntDecodeError):
+        AudioSegment.from_file(io.BytesIO(data[:20]))

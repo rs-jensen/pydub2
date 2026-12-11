@@ -435,6 +435,8 @@ def native_format(head):
             return "opus"
         if packet.startswith(b"\x01vorbis"):
             return "ogg"
+    if head[:4] == b"\x1aE\xdf\xa3":
+        return "webm"
     return "mp3"
 
 
@@ -453,7 +455,8 @@ def chunks(f):
 
 def damaged(f, head, fmt):
     # the built in decoder takes this file by its start and still failed, ffmpeg is no fix for that
-    if fmt is None or native_format(head) != fmt:
+    # only opus in webm is built in, ffmpeg reads the rest
+    if fmt is None or fmt == "webm" or native_format(head) != fmt:
         return False
     if fmt in ("ogg", "opus"):
         return not ogg_chained(f)

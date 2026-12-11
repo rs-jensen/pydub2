@@ -40,7 +40,7 @@ typedef std::function<void()> Cancel;
 typedef std::function<char *(size_t)> Alloc;
 
 // decode.cpp
-// wav, flac, mp3, ogg vorbis and opus, a piece at a time. open throws std::runtime_error on anything else
+// wav, aiff, flac, mp3, ogg vorbis, opus and opus in webm, a piece at a time. open throws std::runtime_error on anything else
 struct Decoder {
     int rate = 0;
     size_t channels = 0;
