@@ -20,5 +20,6 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update || true; sudo apt-get install -y --no-install-recommends ffmpeg
       - run: pip install . "pydub==0.25.1" audioop-lts
+      - run: git fetch --depth 1 origin main && git worktree add src-main FETCH_HEAD && python -m venv main && main/bin/pip install ./src-main
       - run: ffmpeg -version | head -n 1; sysctl -n machdep.cpu.brand_string 2>/dev/null || lscpu | head -20
       - run: python tools/measure_opus.py
