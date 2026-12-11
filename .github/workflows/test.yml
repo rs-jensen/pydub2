@@ -59,6 +59,40 @@ jobs:
       - run: pip install . ./mp3 pytest pydub audioop-lts numpy scipy
       - run: pytest tests
 
+  test-system-libs:
+    name: test system libs
+    # the sdist built offline against Ubuntu's codec libraries, see "Building from source with the system libraries"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - timeout-minutes: 26
+        run: |
+          echo "man-db man-db/auto-update boolean false" | sudo debconf-set-selections
+          apt="sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30"
+          pkgs="ffmpeg pkg-config libogg-dev libflac-dev libvorbis-dev libopus-dev libopusfile-dev libopusenc-dev libsamplerate0-dev"
+          for i in 1 2 3; do
+            timeout 120 $apt update && timeout 360 $apt install -y --no-install-recommends --download-only $pkgs && break
+            [ "$i" = 3 ] && exit 1
+            sleep 10
+          done
+          $apt install -y --no-install-recommends $pkgs
+      - run: pip install build scikit-build-core "nanobind==3.1.0" ./mp3 pytest pydub audioop-lts numpy scipy
+      - run: python -m build --sdist --no-isolation
+      # no network at all while pip and cmake build it
+      - run: sudo -E env "PATH=$PATH" unshare -n python -m pip install --no-index --no-build-isolation -C cmake.define.PYDUB2_SYSTEM_LIBS=ON dist/pydub2-*.tar.gz
+      - name: the module uses the system libraries
+        run: |
+          so=$(cd /tmp && python -c "import _pydub2; print(_pydub2.__file__)")
+          ldd "$so"
+          for lib in libogg libFLAC libvorbis libvorbisenc libopus libopusfile libopusenc libsamplerate; do
+            ldd "$so" | grep -q "$lib\.so" || { echo "$lib is not linked"; exit 1; }
+          done
+      - run: pytest tests
+
   test-native:
     name: test ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
