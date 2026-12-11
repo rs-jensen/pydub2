@@ -272,8 +272,9 @@ struct Aiff : Dec {
         int32_t left = (int32_t)(form - 4);
         uint32_t sub = 0;
         uint64_t data = 0, data_end = 0;
-        // a million chunks at most, past that it is junk
-        for (int i = 0; left > 0 && i < 1000000; i++) {
+        // a million chunks at most. ffmpeg has no limit, so a file with more is left to it
+        int i = 0;
+        for (; left > 0 && i < 1000000; i++) {
             if (lost) {
                 fail();
             }
@@ -360,7 +361,7 @@ struct Aiff : Dec {
                 skip((int64_t)size + (size & 1));
             }
         }
-        if (!bytes || !channels) {
+        if (!bytes || !channels || (i == 1000000 && left > 0)) {
             fail();
         }
         start = at = data;
