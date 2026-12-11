@@ -1,3 +1,4 @@
+import contextlib
 import functools
 import operator
 import os
@@ -42,6 +43,13 @@ def lib():
 
 def available():
     return lib() is not None
+
+
+@functools.lru_cache(None)
+def serial():
+    # a system LAME refills its shared tables in every setup while other encoders read them, so those take turns
+    import pydub2_mp3
+    return contextlib.nullcontext() if getattr(pydub2_mp3, "patched", True) else threading.Lock()
 
 
 # the suffixes of ffmpeg's number parser, as powers of ten
@@ -129,6 +137,11 @@ def encode(data, rate, channels, width, bitrate=None, tags=None, id3v2_version="
         data = _pydub2.resample(data, rate, channels, width, out_rate)
         rate = out_rate
 
+    with serial():
+        return _lame(data, rate, channels, width, bitrate, tags, quality)
+
+
+def _lame(data, rate, channels, width, bitrate, tags, quality):
     import ctypes
     lame = lib()
     with setup:

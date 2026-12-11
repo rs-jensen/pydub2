@@ -1,6 +1,17 @@
 cmake_minimum_required(VERSION 3.28)
 project(pydub2_mp3 C)
 
+# use the libmp3lame installed on the system, nothing is downloaded or built
+option(PYDUB2_SYSTEM_LIBS "Use the system libmp3lame" OFF)
+if(PYDUB2_SYSTEM_LIBS)
+    find_library(system_lame NAMES mp3lame REQUIRED)
+    # the library the dev symlink points to, which stays when the dev package goes
+    file(REAL_PATH ${system_lame} system_lame)
+    file(WRITE ${CMAKE_BINARY_DIR}/_system.py "path = r\"${system_lame}\"\n")
+    install(FILES ${CMAKE_BINARY_DIR}/_system.py DESTINATION pydub2_mp3)
+    return()
+endif()
+
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()

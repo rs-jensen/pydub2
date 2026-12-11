@@ -4,6 +4,7 @@ import json
 import math
 import shutil
 import subprocess
+import threading
 import wave
 
 import numpy as np
@@ -275,3 +276,23 @@ def test_ffmpeg_lsf_delay_is_found_and_fixed(tmp_path):
     fix_ffmpeg_lsf_delay(p)
     assert open(p, "rb").read() == good
     assert len(AudioSegment.from_file(p).get_array_of_samples()) == 22050
+
+
+@has_mp3
+def test_a_system_lame_encodes_one_at_a_time(monkeypatch):
+    import pydub2_mp3
+    monkeypatch.setattr(pydub2_mp3, "patched", False, raising=False)
+    _mp3.serial.cache_clear()
+    try:
+        turn = _mp3.serial()
+        assert _mp3.serial() is turn
+        seg, done = chirp(secs=0.5), []
+        with turn:
+            t = threading.Thread(target=lambda: done.append(ours(seg)))
+            t.start()
+            t.join(0.5)
+            assert t.is_alive() and not done
+        t.join()
+        assert done[0] == ours(seg)
+    finally:
+        _mp3.serial.cache_clear()

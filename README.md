@@ -122,6 +122,8 @@ Pass the option through scikit-build-core, either as a config setting or in `CMA
     pip install --no-build-isolation -C cmake.define.PYDUB2_SYSTEM_LIBS=ON pydub2-0.1.0.tar.gz
     CMAKE_ARGS=-DPYDUB2_SYSTEM_LIBS=ON pip install --no-build-isolation .
 
+`pydub2-mp3` takes the same option and then uses the system `libmp3lame` (`apt install libmp3lame-dev`), see its [README](https://github.com/rs-jensen/pydub2/blob/main/mp3/README.md#building-with-the-system-lame).
+
 CMake stops with the name of the library when one is missing or older than ogg 1.3.5, flac 1.4.3, vorbis 1.3.7, opus 1.4, opusfile 0.12, libopusenc 0.2.1 or libsamplerate 0.2.2. Those are the versions in Ubuntu 24.04, where the tests were run.
 
 The bundled build is the tested one. The wheels use the versions in [THIRD_PARTY.md](https://github.com/rs-jensen/pydub2/blob/main/THIRD_PARTY.md), with patches for libvorbis and opusfile. The full test suite also passes with the system libraries of Ubuntu 24.04 (the versions above), but other versions can still differ:
