@@ -42,7 +42,7 @@ intro.export("intro.mp3", format="mp3", bitrate="192k")
 ## Why you might want it
 
 - It works on Python 3.13 and 3.14 as it is. pydub 0.25.1 fails to import there unless you also install `audioop-lts`.
-- wav, flac, ogg, opus, mp3 and aiff need no ffmpeg and no ffprobe. m4a, aac, wma and video files still go to ffmpeg, and `pip install "pydub2[ffmpeg]"` fetches one from PyPI if you have none.
+- wav, flac, ogg, opus, mp3 and aiff need no ffmpeg and no ffprobe, and neither does opus in webm, which is what browsers record. m4a, aac, wma and video files still go to ffmpeg, and `pip install "pydub2[ffmpeg]"` fetches one from PyPI if you have none.
 - A file is decoded straight from disk into the result, so loading needs about the size of the decoded audio and little more.
 - The sample loops are in C++, so the slow parts of pydub are a lot faster.
 
