@@ -1,0 +1,24 @@
+name: measure
+on:
+  push:
+    branches: [test/opus-export-speed]
+jobs:
+  measure:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - if: runner.os == 'macOS'
+        run: for i in 1 2 3; do brew install ffmpeg && break; sleep 10; done
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update || true; sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: pip install . "pydub==0.25.1" audioop-lts
+      - run: ffmpeg -version | head -n 1; sysctl -n machdep.cpu.brand_string 2>/dev/null || lscpu | head -20
+      - run: python tools/measure_opus.py
