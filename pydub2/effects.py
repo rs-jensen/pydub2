@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import sys
 import math
 import array
@@ -13,13 +15,17 @@ from .utils import (
 import _pydub2
 from .silence import split_on_silence
 from .exceptions import TooManyMissingFrames, InvalidDuration
+from typing import TYPE_CHECKING, Callable, Optional, Tuple
+
+if TYPE_CHECKING:
+    from .audio_segment import AudioSegment
 
 if sys.version_info >= (3, 0):
     xrange = range
 
 
 @register_pydub_effect
-def apply_mono_filter_to_each_channel(seg, filter_fn):
+def apply_mono_filter_to_each_channel(seg: AudioSegment, filter_fn: Callable[[AudioSegment], AudioSegment]) -> AudioSegment:
     n_channels = seg.channels
 
     channel_segs = seg.split_to_mono()
@@ -35,7 +41,7 @@ def apply_mono_filter_to_each_channel(seg, filter_fn):
 
 
 @register_pydub_effect
-def normalize(seg, headroom=0.1, target_lufs=None):
+def normalize(seg: AudioSegment, headroom: float = 0.1, target_lufs: Optional[float] = None) -> AudioSegment:
     """
     headroom is how close to the maximum volume to boost the signal up to (specified in dB)
     target_lufs, when given, sets the integrated loudness instead of the peak
@@ -58,7 +64,7 @@ def normalize(seg, headroom=0.1, target_lufs=None):
 
 
 @register_pydub_effect
-def speedup(seg, playback_speed=1.5, chunk_size=150, crossfade=25):
+def speedup(seg: AudioSegment, playback_speed: float = 1.5, chunk_size: int = 150, crossfade: int = 25) -> AudioSegment:
     # we will keep audio in 150ms chunks since one waveform at 20Hz is 50ms long
     # (20 Hz is the lowest frequency audible to humans)
 
@@ -148,7 +154,7 @@ def speedup(seg, playback_speed=1.5, chunk_size=150, crossfade=25):
 
 
 @register_pydub_effect
-def time_stretch(seg, rate):
+def time_stretch(seg: AudioSegment, rate: float) -> AudioSegment:
     """
     rate 2.0 plays twice as fast and 0.5 at half speed, the pitch stays the same
     """
@@ -164,7 +170,7 @@ _MAX_FRAMES = 2 ** 31 - 1
 
 
 @register_pydub_effect
-def pitch_shift(seg, semitones):
+def pitch_shift(seg: AudioSegment, semitones: float) -> AudioSegment:
     """
     moves the pitch by semitones (12 is an octave up), the length stays the same
     """
@@ -187,7 +193,7 @@ def pitch_shift(seg, semitones):
 
 
 @register_pydub_effect
-def strip_silence(seg, silence_len=1000, silence_thresh=-16, padding=100):
+def strip_silence(seg: AudioSegment, silence_len: int = 1000, silence_thresh: float = -16, padding: int = 100) -> AudioSegment:
     if padding > silence_len:
         raise InvalidDuration("padding cannot be longer than silence_len")
 
@@ -205,7 +211,8 @@ def strip_silence(seg, silence_len=1000, silence_thresh=-16, padding=100):
 
 
 @register_pydub_effect
-def compress_dynamic_range(seg, threshold=-20.0, ratio=4.0, attack=5.0, release=50.0):
+def compress_dynamic_range(seg: AudioSegment, threshold: float = -20.0, ratio: float = 4.0, attack: float = 5.0,
+                           release: float = 50.0) -> AudioSegment:
     """
     Keyword Arguments:
         
@@ -270,7 +277,7 @@ def compress_dynamic_range(seg, threshold=-20.0, ratio=4.0, attack=5.0, release=
 
 @register_pydub_effect
 
-def invert_phase(seg, channels=(1, 1)):
+def invert_phase(seg: AudioSegment, channels: Tuple[int, int] = (1, 1)) -> AudioSegment:
     """
     channels- specifies which channel (left or right) to reverse the phase of.
     Note that mono AudioSegments will become stereo.
@@ -298,7 +305,7 @@ def invert_phase(seg, channels=(1, 1)):
 #   http://stackoverflow.com/questions/13882038/implementing-simple-high-and-low-pass-filters-in-c
 
 @register_pydub_effect
-def low_pass_filter(seg, cutoff):
+def low_pass_filter(seg: AudioSegment, cutoff: float) -> AudioSegment:
     """
         cutoff - Frequency (in Hz) where higher frequency signal will begin to
             be reduced by 6dB per octave (doubling in frequency) above this point
@@ -325,7 +332,7 @@ def low_pass_filter(seg, cutoff):
 
 
 @register_pydub_effect
-def high_pass_filter(seg, cutoff):
+def high_pass_filter(seg: AudioSegment, cutoff: float) -> AudioSegment:
     """
         cutoff - Frequency (in Hz) where lower frequency signal will begin to
             be reduced by 6dB per octave (doubling in frequency) below this point
@@ -354,7 +361,7 @@ def high_pass_filter(seg, cutoff):
 
 
 @register_pydub_effect
-def pan(seg, pan_amount):
+def pan(seg: AudioSegment, pan_amount: float) -> AudioSegment:
     """
     pan_amount should be between -1.0 (100% left) and +1.0 (100% right)
     
@@ -386,7 +393,7 @@ def pan(seg, pan_amount):
         
     
 @register_pydub_effect
-def apply_gain_stereo(seg, left_gain=0.0, right_gain=0.0):
+def apply_gain_stereo(seg: AudioSegment, left_gain: float = 0.0, right_gain: float = 0.0) -> AudioSegment:
     """
     left_gain - amount of gain to apply to the left channel (in dB)
     right_gain - amount of gain to apply to the right channel (in dB)

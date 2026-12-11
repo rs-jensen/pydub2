@@ -1,4 +1,4 @@
-from __future__ import division
+from __future__ import annotations, division
 
 import glob
 import json
@@ -19,10 +19,16 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache, wraps
 from bisect import bisect_right
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple, TypeVar, Union, overload
 
 import _pydub2
 import pydub2
 from .exceptions import CouldntDecodeError, tagged
+
+if TYPE_CHECKING:
+    from .audio_segment import AudioSegment
+
+_F = TypeVar("_F", bound=Callable[..., Any])
 
 if sys.version_info >= (3, 0):
     basestring = str
@@ -51,18 +57,18 @@ ARRAY_RANGES = {
 }
 
 
-def get_frame_width(bit_depth):
+def get_frame_width(bit_depth: int) -> int:
     return FRAME_WIDTHS[bit_depth]
 
 
-def get_array_type(bit_depth, signed=True):
+def get_array_type(bit_depth: int, signed: bool = True) -> str:
     t = ARRAY_TYPES[bit_depth]
     if not signed:
         t = t.upper()
     return t
 
 
-def get_min_max_value(bit_depth):
+def get_min_max_value(bit_depth: int) -> Tuple[int, int]:
     return ARRAY_RANGES[bit_depth]
 
 
@@ -88,7 +94,7 @@ def _fd_or_path_or_tempfile(fd, mode='w+b', tempfile=True):
     return fd, close_fd
 
 
-def db_to_float(db, using_amplitude=True):
+def db_to_float(db: float, using_amplitude: bool = True) -> float:
     """
     Converts the input db to a float, which represents the equivalent
     ratio in power.
@@ -100,7 +106,7 @@ def db_to_float(db, using_amplitude=True):
         return 10 ** (db / 10)
 
 
-def ratio_to_db(ratio, val2=None, using_amplitude=True):
+def ratio_to_db(ratio: float, val2: Optional[float] = None, using_amplitude: bool = True) -> float:
     """
     Converts the input float to db, which represents the equivalent
     to the ratio in power represented by the multiplier passed in.
@@ -121,7 +127,15 @@ def ratio_to_db(ratio, val2=None, using_amplitude=True):
         return 10 * log(ratio, 10)
 
 
-def register_pydub_effect(fn, name=None):
+@overload
+def register_pydub_effect(fn: str, name: None = None) -> Callable[[_F], _F]: ...
+
+
+@overload
+def register_pydub_effect(fn: _F, name: Optional[str] = None) -> _F: ...
+
+
+def register_pydub_effect(fn: Any, name: Optional[str] = None) -> Any:
     """
     decorator for adding pydub effects to the AudioSegment objects.
     example use:
@@ -152,7 +166,7 @@ def overrides(seg, *names):
     return not isinstance(seg, AudioSegment) or any(getattr(cls, n) is not getattr(AudioSegment, n) for n in names)
 
 
-def make_chunks(audio_segment, chunk_length):
+def make_chunks(audio_segment: AudioSegment, chunk_length: float) -> List[AudioSegment]:
     """
     Breaks an AudioSegment into chunks that are <chunk_length> milliseconds
     long.
@@ -164,7 +178,7 @@ def make_chunks(audio_segment, chunk_length):
             for i in range(int(number_of_chunks))]
 
 
-def which(program):
+def which(program: str) -> Optional[str]:
     """
     Mimics behavior of UNIX which command. The current directory is not searched.
     """
@@ -570,7 +584,7 @@ def _first(names):
             return path
 
 
-def get_encoder_name():
+def get_encoder_name() -> str:
     """
     Return enconder default application for system, either avconv or ffmpeg
     """
@@ -583,7 +597,7 @@ def get_encoder_name():
         return "ffmpeg"
 
 
-def get_player_name():
+def get_player_name() -> str:
     """
     Return enconder default application for system, either avconv or ffmpeg
     """
@@ -596,14 +610,14 @@ def get_player_name():
         return "ffplay"
 
 
-def get_prober_name():
+def get_prober_name() -> str:
     """
     Return probe application, either avconv or ffmpeg
     """
     return _first(("ffprobe", "avprobe")) or "ffprobe"
 
 
-def fsdecode(filename):
+def fsdecode(filename: Union[str, bytes, "os.PathLike[str]", "os.PathLike[bytes]"]) -> str:
     """Wrapper for os.fsdecode which was introduced in python 3.2 ."""
 
     if sys.version_info >= (3, 2):
@@ -621,7 +635,7 @@ def fsdecode(filename):
     raise TypeError("type {0} not accepted by fsdecode".format(type(filename)))
 
 
-def get_extra_info(stderr):
+def get_extra_info(stderr: str) -> Dict[int, List[str]]:
     """
     avprobe sometimes gives more information on stderr than
     on the json output. The information has to be extracted
@@ -1286,7 +1300,7 @@ def _pcm_bits(name):
     return int(m[1]) if m else 8 if name in ("pcm_mulaw", "pcm_alaw") else 4 if name.startswith("adpcm_") else 0
 
 
-def mediainfo_json(filepath, read_ahead_limit=-1):
+def mediainfo_json(filepath: Any, read_ahead_limit: int = -1) -> Dict[str, Any]:
     """Return json dictionary with media info(codec, duration, size, bitrate...) from filepath
     """
     if _has_prober():
@@ -1358,7 +1372,7 @@ def mediainfo_json(filepath, read_ahead_limit=-1):
     return info
 
 
-def mediainfo(filepath):
+def mediainfo(filepath: Any) -> Dict[str, Any]:
     """Return dictionary with media info(codec, duration, size, bitrate...) from filepath
     """
     if not hasattr(filepath, "read"):
@@ -1412,7 +1426,7 @@ def mediainfo(filepath):
     return info
 
 
-def cache_codecs(function):
+def cache_codecs(function: Callable[[], Any]) -> Callable[[], Any]:
     cache = {}
 
     @wraps(function)
@@ -1426,7 +1440,7 @@ def cache_codecs(function):
     return wrapper
 
 
-def get_supported_codecs():
+def get_supported_codecs() -> Tuple[Set[str], Set[str]]:
     return _codecs(_current())
 
 
@@ -1467,15 +1481,15 @@ def _codecs(converter):
     return (decoders, encoders)
 
 
-def get_supported_decoders():
+def get_supported_decoders() -> Set[str]:
     return get_supported_codecs()[0]
 
 
-def get_supported_encoders():
+def get_supported_encoders() -> Set[str]:
     return get_supported_codecs()[1]
 
 
-def stereo_to_ms(audio_segment):
+def stereo_to_ms(audio_segment: AudioSegment) -> AudioSegment:
     '''
     Left-Right -> Mid-Side
     '''
@@ -1485,7 +1499,7 @@ def stereo_to_ms(audio_segment):
     return AudioSegment.from_mono_audiosegments(channel[0], channel[1])
 
 
-def ms_to_stereo(audio_segment):
+def ms_to_stereo(audio_segment: AudioSegment) -> AudioSegment:
     '''
     Mid-Side -> Left-Right
     '''
