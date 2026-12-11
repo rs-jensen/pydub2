@@ -20,6 +20,8 @@ What changed in each release.
 
 ### Fixed
 
+- ogg vorbis with a broken page header in the middle (a few bytes missing or overwritten) goes to ffmpeg like pydub, which finds the next page and decodes on. Before, the built in decoder stopped there and gave only the audio before the damage, 187008 of pydub's 335872 frames in an 8 second file with 300 bytes missing. Without ffmpeg it raises `CouldntDecodeError`.
+
 - `fade` with a `duration` of 100 ms or less and no `start` or `end` raises `ZeroDivisionError` like pydub, instead of giving the audio twice.
 - `play` and `play_async` with simpleaudio or pyaudio play 8 and 32 bit audio as 16 bit. Both libraries read 8 bit as unsigned and 32 bit as float, so it came out as noise.
 - ogg vorbis decodes to the same samples on every platform. Before, arm64 and Windows came out a little different from macOS and Linux on x86_64.

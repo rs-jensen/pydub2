@@ -1001,6 +1001,24 @@ static int ogg_page(Input &in, std::string &out) {
     return 1;
 }
 
+// whether an ogg page starts at or after at
+static bool ogg_after(Input &in, uint64_t at) {
+    std::vector<uint8_t> b(65536 + 3);
+    size_t keep = 0, k;
+    seek_to(&in, at);
+    while ((k = in_read(&in, &b[keep], 65536)) > 0) {
+        size_t n = keep + k;
+        for (size_t i = 0; i + 4 <= n; i++) {
+            if (!memcmp(&b[i], "OggS", 4)) {
+                return true;
+            }
+        }
+        keep = std::min<size_t>(3, n);
+        memmove(&b[0], &b[n - keep], keep);
+    }
+    return false;
+}
+
 struct Packet {
     uint8_t b;
     int page;
@@ -1035,8 +1053,10 @@ static int64_t vorbis_len(Input &in, std::vector<Page> &pages) {
         if (r < 0 && in.pos == in.len) {
             break;
         }
+        // junk after the last page ends the file. a broken page with more pages after it is damage, ffmpeg looks for
+        // the next page and keeps decoding, stb would stop there and drop the rest
         if (r < 0) {
-            return -1;
+            return ogg_after(in, at) ? -2 : -1;
         }
         if (page && (memcmp(buf + 14, serial, 4) || buf[5] & 2)) {
             return -2;
