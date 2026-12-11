@@ -135,8 +135,8 @@ if(MSVC)
     set_source_files_properties(src/pcm.cpp PROPERTIES COMPILE_OPTIONS "/O2;/fp:strict")
 else()
     set_source_files_properties(src/pcm.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off")
-    # arm64 compilers fuse multiply and add, without that stretch and loudness give the same numbers everywhere
-    set_source_files_properties(src/stretch.cpp src/loudness.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+    # arm64 compilers fuse multiply and add, without that stretch, loudness and ogg vorbis give the same numbers as on x86_64
+    set_source_files_properties(src/stretch.cpp src/loudness.cpp src/third_party/stb_vorbis.c PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
     target_compile_options(ebur128 PRIVATE -ffp-contract=off)
 endif()
 if(UNIX AND NOT APPLE)
