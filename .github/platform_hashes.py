@@ -13,6 +13,8 @@ def md5(b):
 
 def make(out):
     os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "noise_ref.raw"), "wb") as f:
+        f.write(AudioSegment.from_file(os.path.join(os.path.dirname(__file__), "noise.ogg")).raw_data)
     rng = np.random.default_rng(7)
     t = np.arange(44100 * 4) / 44100
     x = sum(np.sin(2 * np.pi * f * t + p) / (i + 2) for i, (f, p) in enumerate(zip([110, 220, 330.5, 1234, 4400], rng.random(5) * 6)))
@@ -34,7 +36,12 @@ def show(name, value):
 def hashes(src):
     s = AudioSegment.from_file(os.path.join(os.path.dirname(__file__), "noise.ogg"))
     show("decode noise.ogg", hashlib.md5(s.raw_data).hexdigest())
-    for name in sorted(os.listdir(src)):
+    ref = np.fromfile(os.path.join(src, "noise_ref.raw"), "<i4").astype(np.int64)
+    got = np.frombuffer(s.raw_data, "<i4").astype(np.int64)
+    d = np.abs(ref - got)
+    idx = np.nonzero(d)[0]
+    print("OGGDIFF n", idx.size, "of", d.size, "max", d.max(), "first", idx[:10].tolist(), "vals", ref[idx[:5]].tolist(), got[idx[:5]].tolist())
+    for name in sorted(n for n in os.listdir(src) if not n.endswith(".raw")):
         s = AudioSegment.from_file(os.path.join(src, name))
         show("decode " + name, "%s %d" % (md5(s.raw_data), s.frame_count()))
     seg = AudioSegment.from_file(os.path.join(src, "s16.wav"))
