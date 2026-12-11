@@ -1618,8 +1618,10 @@ struct Webm : Dec {
         // ffmpegs skip samples: the pre-skip first, a DiscardPadding replaces what is left of it
         uint64_t total = 0, left = pre;
         for (Packet &q : packets) {
-            if (q.side && &q == &packets[0]) {
-                q.discard = 0; // ffmpeg 6.1 then drops the pre-skip and cuts nothing from the first packet
+            if (&q == &packets[0]) {
+                // ffmpeg 9 ignores a DiscardPadding on the first packet, 6.1 then also drops the pre-skip
+                q.side = false;
+                q.discard = 0;
             }
             if (q.side) {
                 left = q.discard < 0 ? (uint64_t)-q.discard : 0;

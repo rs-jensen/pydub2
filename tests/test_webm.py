@@ -1,6 +1,8 @@
 import array
 import io
 import random
+import re
+import struct
 import subprocess
 
 import pytest
@@ -16,6 +18,8 @@ try:
 except (OSError, subprocess.CalledProcessError):
     pytest.skip("no ffmpeg", allow_module_level=True)
 
+_v = re.search(rb"version n?(\d+)\.", subprocess.run([ff, "-version"], capture_output=True).stdout)
+FF_MAJOR = int(_v.group(1)) if _v else 0
 UNKNOWN = b"\x01" + b"\xff" * 7
 
 
@@ -92,19 +96,25 @@ def libopus(tmp_path, data):
     return array.array("i", out)
 
 
-def same_as_libopus(tmp_path, data, pcm):
-    lib = libopus(tmp_path, data)
+def same_as_libopus(tmp_path, data, pcm, drop=0):
+    # drop is how many samples ffmpeg gives at the start that we dont
+    lib = libopus(tmp_path, data)[drop:]
     assert len(lib) * 4 == len(pcm) and max(abs(x - y) for x, y in zip(array.array("i", pcm), lib)) <= 1 << 16
 
 
 # DiscardPadding cuts the end of a packet, below 0 it cuts the start, and ffmpeg ignores one longer than the packet.
-# one on the first packet makes ffmpeg 6.1 drop the pre-skip and cut nothing there
+# ffmpeg 9 ignores one on the first packet, 6.1 then also drops the pre-skip
 @pytest.mark.parametrize("where", [0, 1, 2, -1])
 @pytest.mark.parametrize("ns", [1, 499999, 520834, 20000000, 2 ** 31 - 1, -1000000, -20000000, -2 ** 31])
 def test_discard_padding_like_ffmpeg(tmp_path, where, ns):
     head, packets, ogg = opus(tmp_path, 2, 1)
     data = webm(head, packets, discard={where % len(packets): ns})
-    same_as_libopus(tmp_path, data, _pydub2.decode(data)[0])
+    pcm = _pydub2.decode(data)[0]
+    drop = 0
+    if where == 0:
+        assert pcm == _pydub2.decode(webm(head, packets))[0]
+        drop = 2 * struct.unpack_from("<H", head, 10)[0] if FF_MAJOR == 6 else 0
+    same_as_libopus(tmp_path, data, pcm, drop)
 
 
 def test_no_ffmpeg_needed(tmp_path, monkeypatch):
