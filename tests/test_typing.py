@@ -75,3 +75,22 @@ def test_effects_keep_their_hints_when_registered():
     # the decorator returns the function, so a type checker sees the effect's own signature
     assert AudioSegment.normalize is effects.normalize
     assert effects.normalize.__annotations__["return"] == "AudioSegment"
+
+
+
+def test_type_checkers_see_every_effect_as_a_method():
+    # effects.py sets the effects on AudioSegment at import, the class repeats their signatures under TYPE_CHECKING
+    def sig(fn):
+        a = fn.args
+        return ast.dump(ast.arguments(a.posonlyargs, a.args[1:], a.vararg, a.kwonlyargs, a.kw_defaults, a.kwarg,
+                                      a.defaults)), ast.dump(fn.returns)
+
+    effects_py = ast.parse((PKG / "effects.py").read_text(encoding="utf-8"))
+    want = {n.name: sig(n) for n in effects_py.body if isinstance(n, ast.FunctionDef)
+            and any(getattr(d, "id", None) == "register_pydub_effect" for d in n.decorator_list)}
+    cls = next(n for n in ast.parse((PKG / "audio_segment.py").read_text(encoding="utf-8")).body
+               if isinstance(n, ast.ClassDef) and n.name == "AudioSegment")
+    block = next(n for n in cls.body if isinstance(n, ast.If) and getattr(n.test, "id", None) == "TYPE_CHECKING")
+    assert all(fn.args.args[0].arg == "self" for fn in block.body)
+    assert {fn.name: sig(fn) for fn in block.body} == want
+    assert set(want) <= set(vars(AudioSegment))
