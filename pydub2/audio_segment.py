@@ -281,6 +281,72 @@ def riff_without_pad(wav):
     return wav[:4] + (int.from_bytes(wav[4:8], "little") - 1).to_bytes(4, "little") + wav[8:]
 
 
+def _el(eid, *body):
+    # an ebml element, the size in as few bytes as it fits
+    data = b"".join(body)
+    n = len(data)
+    k = next(k for k in range(1, 9) if n < (1 << 7 * k) - 1)
+    return eid + (n | 1 << 7 * k).to_bytes(k, "big") + data
+
+
+def _el_uint(eid, v):
+    return _el(eid, v.to_bytes(8, "big").lstrip(b"\0") or b"\0")
+
+
+def _opus_samples(packet):
+    # at 48 kHz, from the toc byte (RFC 6716, 3.1)
+    toc = packet[0]
+    config = toc >> 3
+    size = (480 << (config & 3)) if config < 12 else (480 << (config & 1)) if config < 16 else (120 << (config & 3))
+    return size * (1 if toc & 3 == 0 else 2 if toc & 3 < 3 else packet[1] & 63)
+
+
+def _ogg_to_webm(ogg):
+    # the opus packets of an ogg file in webm, laid out like ffmpeg does: the pre-skip as CodecDelay and the samples
+    # after the last granule position as DiscardPadding on the last block. shortcut: no Cues, a player seeks without them
+    packets, cur, at, granule = [], b"", 0, 0
+    while at + 27 <= len(ogg):
+        n = ogg[at + 26]
+        lace = ogg[at + 27:at + 27 + n]
+        granule = struct.unpack_from("<q", ogg, at + 6)[0]
+        at += 27 + n
+        for v in lace:
+            cur += ogg[at:at + v]
+            at += v
+            if v < 255:
+                packets.append(cur)
+                cur = b""
+    head, audio = packets[0], packets[2:]
+    pre = struct.unpack_from("<H", head, 10)[0]
+    total = max(0, granule - pre)
+    info = _el(b"\x15\x49\xa9\x66", _el_uint(b"\x2a\xd7\xb1", 1000000), _el(b"\x4d\x80", b"pydub2"),
+               _el(b"\x57\x41", b"pydub2"), _el(b"\x44\x89", struct.pack(">d", total / 48.0)))
+    track = _el(b"\xae", _el_uint(b"\xd7", 1), _el_uint(b"\x73\xc5", 1), _el_uint(b"\x9c", 0), _el(b"\x86", b"A_OPUS"),
+                _el_uint(b"\x56\xaa", pre * 1000000000 // 48000), _el_uint(b"\x56\xbb", 80000000), _el_uint(b"\x83", 2),
+                _el(b"\xe1", _el_uint(b"\x9f", head[9]), _el(b"\xb5", struct.pack(">d", 48000.0))), _el(b"\x63\xa2", head))
+    clusters, blocks, first, done = [], [], 0, 0
+    for i, p in enumerate(audio):
+        ms = (done - pre) * 1000 // 48000
+        if not blocks or ms - first >= 5000:
+            if blocks:
+                clusters.append(_el(b"\x1f\x43\xb6\x75", _el_uint(b"\xe7", max(0, first)), *blocks))
+            blocks, first = [], ms
+        n = _opus_samples(p)
+        rel = (ms - max(0, first)).to_bytes(2, "big", signed=True)
+        cut = done + n - pre - total
+        if i == len(audio) - 1 and cut > 0:
+            blocks.append(_el(b"\xa0", _el(b"\xa1", b"\x81", rel, b"\x00", p),
+                              _el(b"\x75\xa2", (cut * 1000000000 // 48000).to_bytes(4, "big"))))
+        else:
+            blocks.append(_el(b"\xa3", b"\x81", rel, b"\x80", p))
+        done += n
+    if blocks:
+        clusters.append(_el(b"\x1f\x43\xb6\x75", _el_uint(b"\xe7", max(0, first)), *blocks))
+    ebml = _el(b"\x1a\x45\xdf\xa3", _el_uint(b"\x42\x86", 1), _el_uint(b"\x42\xf7", 1), _el_uint(b"\x42\xf2", 4),
+               _el_uint(b"\x42\xf3", 8), _el(b"\x42\x82", b"webm"), _el_uint(b"\x42\x87", 4), _el_uint(b"\x42\x85", 2))
+    return ebml + _el(b"\x18\x53\x80\x67", info, _el(b"\x16\x54\xae\x6b", track), *clusters)
+
+
 def _aiff_head(pcm, rate, channels):
     # what ffmpegs aiff muxer writes for 16 bit audio, the rate is an 80 bit float
     e = rate.bit_length() - 1
@@ -1365,7 +1431,7 @@ class AudioSegment(object):
             ext = ""
             if isinstance(out_f, (basestring, os.PathLike)):
                 ext = os.path.splitext(fsdecode(out_f))[1][1:].lower()
-            format = ext if ext in ("wav", "flac", "ogg", "opus", "mp3", "m4a", "aac") and not pydub2.strict else "mp3"
+            format = ext if ext in ("wav", "flac", "ogg", "opus", "mp3", "m4a", "aac", "webm") and not pydub2.strict else "mp3"
 
         if format in ("raw", "pcm") and (codec is not None or parameters is not None):
             raise AttributeError(
@@ -1405,6 +1471,13 @@ class AudioSegment(object):
                 bitrate is None and self.sample_width == 2 and 0 < self.frame_rate < 2 ** 31 and self.channels <= 2 and len(pcm) < 2 ** 31 - 64:
             # 8, 24 and 32 bit audio is turned into 16 bit by ffmpeg, and it adds a channel layout chunk for more than two channels
             return _write_out(out_f, _aiff_head(pcm, round(self.frame_rate), self.channels), _aiff_big_endian(pcm))
+        # webm takes what the opus encoder gives. shortcut: tags go to ffmpeg, the matroska tags are not written here
+        if format == "webm" and codec in (None, "libopus") and parameters is None and tags is None and cover is None and \
+                not pydub2.strict and self.frame_rate >= 100:
+            rate = 0 if bitrate is None else _bits_per_second(bitrate, "opus", self.channels, self.converter)
+            if rate is not None:
+                ogg = _encode(pcm, self.frame_rate, self.channels, self.sample_width, "opus", rate, [])
+                return _write_out(out_f, _ogg_to_webm(ogg))
         if native:
             if format not in ("ogg", "opus"):
                 rate = 0
