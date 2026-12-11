@@ -93,7 +93,7 @@ def info_frame(rate, channels, frames, music, delay, padding):
 
 
 def encode(data, rate, channels, width, bitrate=None, tags=None, id3v2_version="4", parameters=None,
-           converter="ffmpeg"):
+           converter="ffmpeg", cover=None):
     # lame takes plain ints, the rate is rounded like the wave module of pydub does
     rate, channels, width = int(round(rate)), operator.index(channels), operator.index(width)
     out_rate, out_channels, quality = rate, channels, None
@@ -121,6 +121,17 @@ def encode(data, rate, channels, width, bitrate=None, tags=None, id3v2_version="
     # lame writes id3v2.3, ffmpeg does the default 2.4
     if tags and id3v2_version == "4" and _ffmpeg.find(converter):
         return None
+    art = None
+    if cover is not None:
+        # lame takes jpeg, png and gif. The other image types pydub allows go to ffmpeg, which says what is missing
+        if not os.fspath(cover).lower().endswith((".jpg", ".jpeg", ".png")):
+            return None
+        try:
+            with open(cover, "rb") as f:
+                art = f.read()
+        except OSError:
+            # a cover that cannot be read goes the ffmpeg way too, as before
+            return None
     # ffmpeg picks the nearest rate lame can do
     out_rate = min(RATES, key=lambda r: abs(r - out_rate))
     # the resampler here stops at a ratio of 256
@@ -138,10 +149,10 @@ def encode(data, rate, channels, width, bitrate=None, tags=None, id3v2_version="
         rate = out_rate
 
     with serial():
-        return _lame(data, rate, channels, width, bitrate, tags, quality)
+        return _lame(data, rate, channels, width, bitrate, tags, quality, art)
 
 
-def _lame(data, rate, channels, width, bitrate, tags, quality):
+def _lame(data, rate, channels, width, bitrate, tags, quality, art):
     import ctypes
     lame = lib()
     with setup:
@@ -159,11 +170,14 @@ def _lame(data, rate, channels, width, bitrate, tags, quality):
         elif bitrate:
             lame.lame_set_brate(gfp, min(rate_of(bitrate) // 1000, 2 ** 31 - 1))
         lame.lame_set_write_id3tag_automatic(gfp, 0)
-        if tags:
+        if tags or art is not None:
             lame.id3tag_init(gfp)
             lame.id3tag_add_v2(gfp)
             lame.id3tag_v2_only(gfp)
-            for k, v in tags.items():
+            # lame checks the first bytes, a file that is no jpeg, png or gif goes to ffmpeg
+            if art is not None and lame.id3tag_set_albumart(gfp, art, ctypes.c_size_t(len(art))) != 0:
+                return None
+            for k, v in (tags or {}).items():
                 k = str(k)
                 if "\0" in k or "\0" in str(v):
                     raise ValueError("embedded null byte")
