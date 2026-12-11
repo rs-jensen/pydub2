@@ -1841,6 +1841,9 @@ class AudioSegment(object):
                 end = start + duration
             elif end is not None:
                 start = end - duration
+            elif not duration > 100:
+                # with no position pydub divides by zero frames here, and above 100 ms adds to None
+                raise ZeroDivisionError("float division by zero")
         else:
             duration = end - start  # type: ignore[operator]
 
