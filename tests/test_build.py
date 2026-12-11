@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import pathlib
 import re
@@ -93,3 +94,22 @@ def test_patch_scripts_run_again_and_refuse_other_sources(tmp_path, name, files)
     r = subprocess.run([cmake, "-P", script], cwd=tmp_path, capture_output=True, text=True)
     assert r.returncode and "not what the patch expects" in r.stderr
     assert (tmp_path / files[0]).read_bytes() == once[0] + b"\n"
+
+
+def test_third_party_versions_match_the_build():
+    # tools/check_upstream.py compares THIRD_PARTY.md with upstream, so the table has to match what is built
+    spec = importlib.util.spec_from_file_location("check_upstream", ROOT / "tools" / "check_upstream.py")
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+    have = {name: ".".join(map(str, v)) for name, v in check.ours(ROOT / "THIRD_PARTY.md").items()}
+    assert sorted(have) == sorted(check.UPSTREAM)
+    cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+    for name, archive in [("libogg", "libogg"), ("libvorbis", "libvorbis"), ("libFLAC", "flac"), ("libopus", "opus"),
+                          ("opusfile", "opusfile"), ("libopusenc", "libopusenc"), ("libsamplerate", "libsamplerate")]:
+        assert "/%s-%s.tar." % (archive, have[name]) in cmake, name
+    for name, header, prefix in [("dr_wav", "dr_wav.h", "DRWAV"), ("dr_flac", "dr_flac.h", "DRFLAC"),
+                                 ("dr_mp3", "dr_mp3.h", "DRMP3"), ("libebur128", "ebur128.h", "EBUR128")]:
+        text = (ROOT / "src" / "third_party" / header).read_text(encoding="utf-8")
+        parts = [re.search(r"#define %s_VERSION_%s\s+(\d+)" % (prefix, part), text).group(1)
+                 for part in ("MAJOR", "MINOR", "(?:REVISION|PATCH)")]
+        assert ".".join(parts) == have[name], name
