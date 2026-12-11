@@ -8,6 +8,19 @@ permissions:
   contents: read
 
 jobs:
+  mp3:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: for i in 1 2 3; do brew install ffmpeg && break; [ "$i" = 3 ] && exit 1; sleep 10; done
+      - run: pip install numpy pydub2==0.1.0 pydub2-mp3==0.1.0
+      - run: cd /tmp && python $GITHUB_WORKSPACE/tools/mp3_probe.py
+      - run: cd /tmp && for f in mp3probe/ff22050_1.mp3 mp3probe/lame22050_1.mp3; do ffprobe -v error -show_entries stream=start_time,duration,duration_ts:packet=pts,duration,side_data_list -read_intervals "%+#2" -of compact $f; done
+
   macos:
     runs-on: macos-latest
     timeout-minutes: 30
