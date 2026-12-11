@@ -30,7 +30,8 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 - ogg vorbis has the same length as ffmpeg. Samples differ by under 1024 at 32 bit scale, from float rounding in a different decoder.
 - `from_file_using_temporary_files` of a 32 bit float wav rounds the samples to 32 bit and then to 16 bit. A quiet sample (under 128 at 16 bit scale) very close to halfway between two values can be 1 off from ffmpeg, which rounds once. Quiet noise has a few such samples in a million.
 - `from_file_using_temporary_files` of a float wav with a sample of 65536 times full scale or more, inf or nan, which only a damaged file has: ffmpeg wraps it around in an int or makes it -32768 or 0, and pydub2 clips it to full scale. nan, and a 32 bit float of 2**32 times full scale or more, give -32768.
-- opus goes through libopus, where ffmpeg uses its own opus decoder. The length is the same, but samples can differ a lot, up to about a quarter of full scale at low bitrates.
+- opus goes through libopus, where ffmpeg uses its own opus decoder. The length is the same, but samples can differ a lot: with six short sounds at 6, 12 and 24 kbps the largest difference was three quarters of full scale. Neither decoder came out closer to the original. The samples are the same as ffmpeg's with `-c:a libopus`, except near peaks at full scale, which that decoder clips softly and pydub2 cuts off.
+- opus in webm and matroska is read without ffmpeg, with libopus like an opus file. The length is ffmpeg's: the pre-skip from the OpusHead (ffmpeg ignores `CodecDelay`), and `DiscardPadding` cuts the end of a block or, below 0, its start. Like ffmpeg, a `DiscardPadding` longer than the block is ignored, and so is one on the first block, as in ffmpeg 9. ffmpeg 6.1 then also drops the pre-skip, so it gives the pre-skip (often 312 samples) more at the start of such a file. Block timestamps are not used, so a gap in the recording is not filled, as in pydub. webm with vorbis, with laced blocks or with more than one audio track goes to ffmpeg, and so does `start_second` or `duration` on webm when ffmpeg is installed, because ffmpeg cuts by the block times in whole ms. Without ffmpeg, and in `stream`, the cut is at the exact sample.
 - Chained opus (several opus streams one after the other) decodes without ffmpeg. libopus starts each link fresh where ffmpeg's decoder carries its state across, so a few samples after each join can differ.
 - A chain whose links have another channel count needs ffmpeg.
 - With ffmpeg installed, `from_file` still sends a chained file to ffmpeg. `stream` does not.
@@ -55,7 +56,7 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 
 ### Stream info and tags without ffprobe
 
-- `utils.mediainfo` and `mediainfo_json` work without ffprobe for wav, flac, ogg, opus, mp3 and aiff. They return a subset of what ffprobe gives (15 of about 37 keys).
+- `utils.mediainfo` and `mediainfo_json` work without ffprobe for wav, flac, ogg, opus, mp3, aiff and opus in webm (without its tags). They return a subset of what ffprobe gives (15 of about 37 keys).
 - The stream keys are `index`, `codec_name`, `codec_type`, `codec_tag_string`, `codec_tag`, `sample_fmt`, `sample_rate`, `channels`, `bits_per_sample`, `bits_per_raw_sample` and `duration`. The format keys are `nb_streams`, `format_name` and `size`, and `TAG` when there are tags.
 - Not there: `bit_rate`, `channel_layout`, `start_time`, `duration_ts`, `time_base`, `nb_frames`, `initial_padding`, `probe_score`, `codec_long_name`, `profile`, `disposition` and the rest.
 - All values are strings in `mediainfo`. `duration` is the decoded length. ffprobe's can be a bit longer for mp3 and opus.
@@ -120,6 +121,7 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 ## ffmpeg
 
 - `parameters` are placed before the output file, so they take effect.
+- A pcm wav that pydub reads itself (`format="wav"`, `from_wav` or a name ending in `.wav`) does not go to ffmpeg, so `codec` and `parameters` do nothing there, as in pydub. The same file under another name or from a file object without `format` goes to ffmpeg, where the parameters take effect.
 - Files that fall back to ffmpeg get the same sample width as in pydub (from ffprobe, or from the `ffmpeg -i` output when ffprobe is missing).
 - Data on a pipe goes through ffmpeg's `cache:` protocol like in pydub, so mp4 with the moov atom at the end works.
 - No warning at import when ffmpeg is missing.

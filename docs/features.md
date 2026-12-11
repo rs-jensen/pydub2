@@ -10,6 +10,7 @@ The API is pydub's. This page is about the rest: which formats need ffmpeg, the 
 | flac | built in | built in |
 | ogg vorbis | built in | built in |
 | opus | built in | built in |
+| webm and matroska | built in for opus with one audio track (what browsers record), ffmpeg for the rest | ffmpeg |
 | mp3 | built in | `pydub2-mp3` package, or ffmpeg |
 | aiff | built in for pcm, and for the aiff-c types `NONE`, `twos`, `sowt`, `fl32` and `fl64`. Every other aiff-c type (ulaw, alaw, `raw `, `in24` and so on) goes to ffmpeg | built in for 16 bit mono or stereo without tags, cover, codec, bitrate or parameters, ffmpeg for the rest |
 | m4a/aac, wma, video files | ffmpeg | ffmpeg |
@@ -44,7 +45,7 @@ chained vorbis file or an mp3 export with unusual `parameters`.
 ## New compared with pydub
 
 Read a long file piece by piece. `AudioSegment.stream` yields `chunk_ms` long segments and holds
-only the current one in memory. It reads wav, flac, mp3, ogg and opus. A file object or a named pipe is
+only the current one in memory. It reads wav, flac, mp3, ogg, opus, aiff and opus in webm. A file object or a named pipe is
 read whole first.
 
 ```python

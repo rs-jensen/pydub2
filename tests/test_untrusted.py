@@ -163,10 +163,11 @@ def test_commands_restrict_protocols(monkeypatch, tmp_path):
     assert cmd[cmd.index("-i") + 1] == "file:" + str(tmp_path / "a.m4a")
 
 
+# formats that still go to ffmpeg, opus in webm is read natively and tested in test_webm.py
 @need_ffmpeg
 @pytest.mark.parametrize("name, args", [
     ("a.m4a", ["-c:a", "aac"]),
-    ("a.webm", ["-c:a", "libopus"]),
+    ("a.webm", ["-c:a", "libvorbis"]),
     ("a.wma", ["-c:a", "wmav2"]),
     ("a.aiff", []),
     ("a.mp4", ["-f", "lavfi", "-i", "color=c=red:s=64x64:d=1:r=10", "-c:a", "aac", "-shortest"]),
