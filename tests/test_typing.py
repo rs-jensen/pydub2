@@ -78,7 +78,7 @@ def test_hints_resolve_at_runtime():
 def test_effects_keep_their_hints_when_registered():
     # the decorator returns the function, so a type checker sees the effect's own signature
     assert AudioSegment.normalize is effects.normalize
-    assert effects.normalize.__annotations__["return"] == "AudioSegment"
+    assert effects.normalize.__annotations__["seg"] == effects.normalize.__annotations__["return"] == "_S"
 
 
 def _declared_effects():
@@ -100,6 +100,7 @@ def test_effects_are_declared_for_type_checkers():
         assert [ast.unparse(p.annotation) for p in a.args[1:]] == [p.annotation for p in want], name
         defaults = [ast.literal_eval(d) for d in a.defaults]
         assert defaults == [p.default for p in want if p.default is not p.empty], name
+        assert getattr(effects, name).__annotations__["return"] == "_S", name
     for name in declared:
         # on the class the effects give the type of the segment they are called on
         assert ast.unparse(declared[name].args.args[0].annotation) == ast.unparse(declared[name].returns) == "_S", name

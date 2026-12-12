@@ -13,10 +13,13 @@ from __future__ import annotations
 
 from scipy.signal import butter, sosfilt
 from .utils import (register_pydub_effect,stereo_to_ms,ms_to_stereo)
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
     from .audio_segment import AudioSegment
+
+# a subclass of AudioSegment gets its own type back
+_S = TypeVar("_S", bound="AudioSegment")
 
 
 def _mk_butter_filter(freq, type, order):
@@ -53,19 +56,19 @@ def _mk_butter_filter(freq, type, order):
 
 
 @register_pydub_effect
-def band_pass_filter(seg: AudioSegment, low_cutoff_freq: float, high_cutoff_freq: float, order: int = 5) -> AudioSegment:
+def band_pass_filter(seg: _S, low_cutoff_freq: float, high_cutoff_freq: float, order: int = 5) -> _S:
     filter_fn = _mk_butter_filter([low_cutoff_freq, high_cutoff_freq], 'band', order=order)
     return seg.apply_mono_filter_to_each_channel(filter_fn)
 
 
 @register_pydub_effect
-def high_pass_filter(seg: AudioSegment, cutoff_freq: float, order: int = 5) -> AudioSegment:
+def high_pass_filter(seg: _S, cutoff_freq: float, order: int = 5) -> _S:
     filter_fn = _mk_butter_filter(cutoff_freq, 'highpass', order=order)
     return seg.apply_mono_filter_to_each_channel(filter_fn)
 
 
 @register_pydub_effect
-def low_pass_filter(seg: AudioSegment, cutoff_freq: float, order: int = 5) -> AudioSegment:
+def low_pass_filter(seg: _S, cutoff_freq: float, order: int = 5) -> _S:
     filter_fn = _mk_butter_filter(cutoff_freq, 'lowpass', order=order)
     return seg.apply_mono_filter_to_each_channel(filter_fn)
 
@@ -124,8 +127,8 @@ def _eq(seg, focus_freq, bandwidth=100, mode="peak", gain_dB=0, order=2):
         
 
 @register_pydub_effect
-def eq(seg: AudioSegment, focus_freq: float, bandwidth: float = 100, channel_mode: str = "L+R", filter_mode: str = "peak",
-       gain_dB: float = 0, order: int = 2) -> AudioSegment:
+def eq(seg: _S, focus_freq: float, bandwidth: float = 100, channel_mode: str = "L+R", filter_mode: str = "peak",
+       gain_dB: float = 0, order: int = 2) -> _S:
     """
     Args:
         focus_freq - middle frequency or known frequency of band (in Hz)
