@@ -1,4 +1,5 @@
 # libvorbis 1.3.7 shifts negative ints left and reads one float past a noise curve, fixes are xiph/vorbis 2d79800b and 315da9cc
+# it also squares a quantized value above 46340 in an int in noise_normalize, loud audio with many channels gets there
 # each file must hash as 1.3.7 or as patched, so a second run on the same sources changes nothing
 file(READ lib/psy.c text)
 string(REPLACE "\r\n" "\n" text "${text}") # file(WRITE) makes CRLF on windows
@@ -15,7 +16,15 @@ if(got STREQUAL e8ccec1fba7d00961d5c67fec30b488c912f0ad7842ec7b1aeab987b97744b6e
     file(WRITE lib/psy.c "${text}")
     string(SHA256 got "${text}")
 endif()
-if(NOT got STREQUAL be95cec9de85e53677eea4b720c123e9ed87700fa638cb47f4031900a7056546)
+if(got STREQUAL be95cec9de85e53677eea4b720c123e9ed87700fa638cb47f4031900a7056546)
+    string(REPLACE
+        "        q[j] = out[j]*out[j]*f[j];\n"
+        "        q[j] = (float)out[j]*out[j]*f[j];\n"
+        text "${text}")
+    file(WRITE lib/psy.c "${text}")
+    string(SHA256 got "${text}")
+endif()
+if(NOT got STREQUAL 0c519f537b49125eec9b2b4733765d9b1269bd0718ef399714486995979f2b74)
     message(FATAL_ERROR "psy.c is not what the patch expects")
 endif()
 
