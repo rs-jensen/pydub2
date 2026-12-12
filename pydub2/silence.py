@@ -9,10 +9,13 @@ import operator
 import _pydub2
 
 from .utils import check_rate, db_to_float, overrides
-from typing import TYPE_CHECKING, Any, List, Literal, Tuple, Union, overload
+from typing import TYPE_CHECKING, Any, List, Literal, Tuple, TypeVar, Union, overload
 
 if TYPE_CHECKING:
     from .audio_segment import AudioSegment
+
+# a subclass of AudioSegment gets its own type back
+_S = TypeVar("_S", bound="AudioSegment")
 
 
 def _detect_silence_slow(audio_segment, min_silence_len, silence_thresh, seek_step):
@@ -111,18 +114,18 @@ def detect_nonsilent(audio_segment: AudioSegment, min_silence_len: int = 1000, s
 
 
 @overload
-def split_on_silence(audio_segment: AudioSegment, min_silence_len: int = ..., silence_thresh: float = ...,
+def split_on_silence(audio_segment: _S, min_silence_len: int = ..., silence_thresh: float = ...,
                      keep_silence: Union[int, bool] = ..., seek_step: int = ...,
-                     return_ranges: Literal[False] = ...) -> List[AudioSegment]: ...
+                     return_ranges: Literal[False] = ...) -> List[_S]: ...
 
 
 @overload
-def split_on_silence(audio_segment: AudioSegment, min_silence_len: int = ..., silence_thresh: float = ...,
+def split_on_silence(audio_segment: _S, min_silence_len: int = ..., silence_thresh: float = ...,
                      keep_silence: Union[int, bool] = ..., seek_step: int = ..., *,
-                     return_ranges: Literal[True]) -> List[Tuple[AudioSegment, Tuple[int, int]]]: ...
+                     return_ranges: Literal[True]) -> List[Tuple[_S, Tuple[int, int]]]: ...
 
 
-def split_on_silence(audio_segment: AudioSegment, min_silence_len: int = 1000, silence_thresh: float = -16,
+def split_on_silence(audio_segment: _S, min_silence_len: int = 1000, silence_thresh: float = -16,
                      keep_silence: Union[int, bool] = 100, seek_step: int = 1, return_ranges: bool = False) -> List[Any]:
     """
     Returns list of audio segments from splitting audio_segment on silent sections
@@ -166,18 +169,18 @@ def detect_speech(audio_segment: AudioSegment, threshold: float = 0.5, min_speec
 
 
 @overload
-def split_on_speech(audio_segment: AudioSegment, keep_silence: Union[int, bool] = ..., threshold: float = ...,
+def split_on_speech(audio_segment: _S, keep_silence: Union[int, bool] = ..., threshold: float = ...,
                     min_speech_len: int = ..., min_silence_len: int = ...,
-                    return_ranges: Literal[False] = ...) -> List[AudioSegment]: ...
+                    return_ranges: Literal[False] = ...) -> List[_S]: ...
 
 
 @overload
-def split_on_speech(audio_segment: AudioSegment, keep_silence: Union[int, bool] = ..., threshold: float = ...,
+def split_on_speech(audio_segment: _S, keep_silence: Union[int, bool] = ..., threshold: float = ...,
                     min_speech_len: int = ..., min_silence_len: int = ..., *,
-                    return_ranges: Literal[True]) -> List[Tuple[AudioSegment, Tuple[int, int]]]: ...
+                    return_ranges: Literal[True]) -> List[Tuple[_S, Tuple[int, int]]]: ...
 
 
-def split_on_speech(audio_segment: AudioSegment, keep_silence: Union[int, bool] = 100, threshold: float = 0.5,
+def split_on_speech(audio_segment: _S, keep_silence: Union[int, bool] = 100, threshold: float = 0.5,
                     min_speech_len: int = 250, min_silence_len: int = 100, return_ranges: bool = False) -> List[Any]:
     """
     Like split_on_silence but the chunks are the parts where somebody is talking

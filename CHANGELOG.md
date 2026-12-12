@@ -7,6 +7,7 @@ What changed in each release.
 ### Fixed
 
 - A subclass of `AudioSegment` gets its own type back in the type hints, so `My.from_file(...)`, `My.silent(...)`, `my[100:200]` and methods like `my.fade_in(10)` are typed as `My`. They already gave a `My` when run. `set_channels` from mono to 3 or more channels now gives a `My` too, where it gave a plain `AudioSegment` like pydub.
+- The effects called as functions, like `effects.normalize(my)`, and `split_on_silence`, `split_on_speech`, `make_chunks`, `stereo_to_ms` and `ms_to_stereo` are typed to give a `My` back for a `My` too. `stereo_to_ms`, `ms_to_stereo` and `eq` with `channel_mode` `"M+S"`, `"M"` or `"S"` now give a `My` when run, where they gave a plain `AudioSegment` like pydub.
 
 ## [0.2.0] - 2026-12-12
 

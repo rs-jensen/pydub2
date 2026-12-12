@@ -29,6 +29,9 @@ from .exceptions import CouldntDecodeError, tagged
 if TYPE_CHECKING:
     from .audio_segment import AudioSegment
 
+# a subclass of AudioSegment gets its own type back
+_S = TypeVar("_S", bound="AudioSegment")
+
 _F = TypeVar("_F", bound=Callable[..., Any])
 
 if sys.version_info >= (3, 0):
@@ -167,7 +170,7 @@ def overrides(seg, *names):
     return not isinstance(seg, AudioSegment) or any(getattr(cls, n) is not getattr(AudioSegment, n) for n in names)
 
 
-def make_chunks(audio_segment: AudioSegment, chunk_length: float) -> List[AudioSegment]:
+def make_chunks(audio_segment: _S, chunk_length: float) -> List[_S]:
     """
     Breaks an AudioSegment into chunks that are <chunk_length> milliseconds
     long.
@@ -1520,22 +1523,20 @@ def get_supported_encoders() -> Set[str]:
     return get_supported_codecs()[1]
 
 
-def stereo_to_ms(audio_segment: AudioSegment) -> AudioSegment:
+def stereo_to_ms(audio_segment: _S) -> _S:
     '''
     Left-Right -> Mid-Side
     '''
-    from .audio_segment import AudioSegment
     channel = audio_segment.split_to_mono()
     channel = [channel[0].overlay(channel[1]), channel[0].overlay(channel[1].invert_phase())]
-    return AudioSegment.from_mono_audiosegments(channel[0], channel[1])
+    return type(audio_segment).from_mono_audiosegments(channel[0], channel[1])
 
 
-def ms_to_stereo(audio_segment: AudioSegment) -> AudioSegment:
+def ms_to_stereo(audio_segment: _S) -> _S:
     '''
     Mid-Side -> Left-Right
     '''
-    from .audio_segment import AudioSegment
     channel = audio_segment.split_to_mono()
     channel = [channel[0].overlay(channel[1]) - 3, channel[0].overlay(channel[1].invert_phase()) - 3]
-    return AudioSegment.from_mono_audiosegments(channel[0], channel[1])
+    return type(audio_segment).from_mono_audiosegments(channel[0], channel[1])
 

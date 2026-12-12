@@ -8,6 +8,8 @@ import pytest
 import pydub2
 import pydub2.effects
 import pydub2.silence
+import pydub2.utils
+from pydub2.generators import Sine
 
 pydub = pytest.importorskip("pydub")
 import pydub.effects  # noqa: E402
@@ -184,6 +186,11 @@ SUB_CALLS = {
     "fade_in": lambda s: s.fade_in(10),
     "normalize": lambda s: s.normalize(),
     "pan": lambda s: s.pan(0.3),
+    "effects.normalize": lambda s: pydub2.effects.normalize(s),
+    "split_on_silence": lambda s: pydub2.silence.split_on_silence(s.overlay(Sine(440).to_audio_segment(100)), 50)[0],
+    "make_chunks": lambda s: pydub2.utils.make_chunks(s, 100)[0],
+    "stereo_to_ms": lambda s: pydub2.utils.stereo_to_ms(s),
+    "ms_to_stereo": lambda s: pydub2.utils.ms_to_stereo(s),
 }
 
 
@@ -192,3 +199,11 @@ def test_subclass_gets_its_own_type_back(case):
     # the types say so too, tests/typed_usage.py checks it with mypy
     s = Sub.silent(300, frame_rate=8000).set_channels(2)
     assert type(SUB_CALLS[case](s)) is Sub
+
+
+@pytest.mark.parametrize("mode", ["L+R", "L", "R", "M+S", "M", "S"])
+def test_subclass_gets_its_own_type_back_from_eq(mode):
+    pytest.importorskip("scipy")
+    import pydub2.scipy_effects  # noqa: F401
+    s = Sub.silent(300, frame_rate=8000).set_channels(2)
+    assert type(s.eq(1000, channel_mode=mode)) is Sub

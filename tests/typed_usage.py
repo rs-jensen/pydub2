@@ -1,8 +1,10 @@
 # not run by pytest, mypy checks that the usual calls give the types a user expects
-from typing import Dict, Iterator, List, assert_type
+from typing import Dict, Iterator, List, Tuple, assert_type
 
 from pydub2 import AudioSegment, read_tags
-from pydub2.silence import detect_nonsilent, split_on_silence
+from pydub2 import effects
+from pydub2.utils import make_chunks, stereo_to_ms
+from pydub2.silence import detect_nonsilent, split_on_silence, split_on_speech
 
 a = AudioSegment.from_file("a.mp3")
 assert_type(a, AudioSegment)
@@ -38,3 +40,11 @@ assert_type(m + a, My)
 assert_type(m.overlay(a).fade_in(10).normalize(), My)
 assert_type(m.set_channels(1).split_to_mono(), List[My])
 assert_type(next(My.stream("a.mp3")), My)
+assert_type(effects.normalize(m), My)
+assert_type(effects.pan(m, 0.5), My)
+assert_type(effects.normalize(a), AudioSegment)
+assert_type(split_on_silence(m), List[My])
+assert_type(split_on_silence(m, return_ranges=True), List[Tuple[My, Tuple[int, int]]])
+assert_type(split_on_speech(m), List[My])
+assert_type(make_chunks(m, 100), List[My])
+assert_type(stereo_to_ms(m), My)
