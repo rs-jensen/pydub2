@@ -211,6 +211,36 @@ def test_damaged_files_dont_crash(tmp_path):
         assert len(pcm) % (channels * width) == 0 and len(pcm) <= len(whole) * 400
 
 
+# a broken element in a Cluster: ffmpeg goes on from the next Cluster, the built in reader would stop there and give
+# only the audio before the damage, so the file goes to ffmpeg
+@pytest.mark.parametrize("how", ["missing", "zeros"])
+def test_broken_cluster_goes_to_ffmpeg(tmp_path, monkeypatch, how):
+    pydub = pytest.importorskip("pydub")
+    path = str(tmp_path / "a.webm")
+    subprocess.run([ff, "-y", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=a=0.3:d=10:seed=1", "-ac", "2", "-c:a", "libopus",
+                    path], check=True)
+    with open(path, "rb") as f:
+        whole = f.read()
+    clusters = [i for i in range(len(whole)) if whole.startswith(b"\x1f\x43\xb6\x75", i)]
+    assert len(clusters) >= 2
+    at = (clusters[0] + clusters[1]) // 2
+    data = whole[:at] + (b"" if how == "missing" else bytes(300)) + whole[at + 300:]
+    path = str(tmp_path / "b.webm")
+    with open(path, "wb") as f:
+        f.write(data)
+    with pytest.raises(RuntimeError):
+        _pydub2.decode(data)
+    mine, theirs = AudioSegment.from_file(path), pydub.AudioSegment.from_file(path)
+    assert mine.raw_data == theirs.raw_data and mine.frame_count() > 10 * 48000 * 0.6
+    monkeypatch.setattr(AudioSegment, "converter", "no-such-ffmpeg")
+    with pytest.raises((FileNotFoundError, CouldntDecodeError)):
+        AudioSegment.from_file(path)
+    # damage in the last Cluster and junk at the end have no Cluster after them
+    assert _pydub2.decode(whole + b"TAG" + bytes(125)) == _pydub2.decode(whole)
+    at = clusters[-1] + 100
+    assert _pydub2.decode(whole[:at] + bytes(300) + whole[at + 300:])[0]
+
+
 def test_mediainfo_without_ffprobe(tmp_path, monkeypatch):
     head, packets, ogg = opus(tmp_path, 2, 1)
     path = tmp_path / "a.webm"
