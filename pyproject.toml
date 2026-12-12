@@ -5,21 +5,23 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "pydub2"
 version = "0.1.0"
-description = "Drop-in replacement for pydub with a C++ core. wav, flac, ogg, opus, mp3 and aiff reading need no ffmpeg."
+description = "The pydub API on a C++ core. wav, flac, ogg, opus, mp3 and aiff load without ffmpeg."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY.md", "licenses/*"]
 requires-python = ">=3.9"
 authors = [{ name = "Rasmus Stisen" }]
-keywords = ["audio", "pydub", "ffmpeg", "wav", "flac", "ogg", "opus", "mp3", "loudness", "lufs", "vad", "silence"]
+keywords = ["audio", "audio-processing", "pydub", "ffmpeg", "wav", "flac", "ogg", "opus", "mp3", "aiff", "webm", "loudness", "lufs", "vad", "silence", "time-stretch", "pitch-shift", "audioop", "numpy"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
+    "Natural Language :: English",
     "Operating System :: MacOS",
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: C++",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -32,6 +34,9 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio :: Analysis",
     "Topic :: Multimedia :: Sound/Audio :: Conversion",
     "Topic :: Multimedia :: Sound/Audio :: Editors",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
 ]
 
 [project.optional-dependencies]
@@ -41,8 +46,11 @@ ffmpeg = ["imageio-ffmpeg"]
 [project.urls]
 Homepage = "https://github.com/rs-jensen/pydub2"
 Source = "https://github.com/rs-jensen/pydub2"
-Documentation = "https://github.com/rs-jensen/pydub2/blob/HEAD/docs/differences.md"
 Issues = "https://github.com/rs-jensen/pydub2/issues"
+Changelog = "https://github.com/rs-jensen/pydub2/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/rs-jensen/pydub2/blob/main/docs/features.md"
+"Moving from pydub" = "https://github.com/rs-jensen/pydub2/blob/main/docs/migrating.md"
+"Differences from pydub" = "https://github.com/rs-jensen/pydub2/blob/main/docs/differences.md"
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"

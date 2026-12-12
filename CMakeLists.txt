@@ -74,6 +74,9 @@ else()
     if(MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64")
         set(OPUS_DISABLE_INTRINSICS ON CACHE BOOL "")
     endif()
+    # resample.cpp only uses SRC_SINC_MEDIUM_QUALITY, the best converter alone is 1.4 MB of tables
+    set(LIBSAMPLERATE_ENABLE_SINC_BEST_CONVERTER OFF CACHE BOOL "")
+    set(LIBSAMPLERATE_ENABLE_SINC_FAST_CONVERTER OFF CACHE BOOL "")
     FetchContent_MakeAvailable(ogg vorbis flac opus opusfile opusenc samplerate)
 
     # opusfile and libopusenc only ship autotools, so build their few files here

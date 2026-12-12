@@ -272,8 +272,9 @@ struct Aiff : Dec {
         int32_t left = (int32_t)(form - 4);
         uint32_t sub = 0;
         uint64_t data = 0, data_end = 0;
-        // a million chunks at most, past that it is junk
-        for (int i = 0; left > 0 && i < 1000000; i++) {
+        // a million chunks at most. ffmpeg has no limit, so a file with more is left to it
+        int i = 0;
+        for (; left > 0 && i < 1000000; i++) {
             if (lost) {
                 fail();
             }
@@ -360,7 +361,7 @@ struct Aiff : Dec {
                 skip((int64_t)size + (size & 1));
             }
         }
-        if (!bytes || !channels) {
+        if (!bytes || !channels || (i == 1000000 && left > 0)) {
             fail();
         }
         start = at = data;
@@ -1001,15 +1002,15 @@ static int ogg_page(Input &in, std::string &out) {
     return 1;
 }
 
-// whether an ogg page starts at or after at
-static bool ogg_after(Input &in, uint64_t at) {
+// whether the 4 bytes of id (an ogg page, a webm Cluster) come at or after at
+static bool id_after(Input &in, uint64_t at, const char *id) {
     std::vector<uint8_t> b(65536 + 3);
     size_t keep = 0, k;
     seek_to(&in, at);
     while ((k = in_read(&in, &b[keep], 65536)) > 0) {
         size_t n = keep + k;
         for (size_t i = 0; i + 4 <= n; i++) {
-            if (!memcmp(&b[i], "OggS", 4)) {
+            if (!memcmp(&b[i], id, 4)) {
                 return true;
             }
         }
@@ -1056,7 +1057,7 @@ static int64_t vorbis_len(Input &in, std::vector<Page> &pages) {
         // junk after the last page ends the file. a broken page with more pages after it is damage, ffmpeg looks for
         // the next page and keeps decoding, stb would stop there and drop the rest
         if (r < 0) {
-            return ogg_after(in, at) ? -2 : -1;
+            return id_after(in, at, "OggS") ? -2 : -1;
         }
         if (page && (memcmp(buf + 14, serial, 4) || buf[5] & 2)) {
             return -2;
@@ -1539,7 +1540,15 @@ struct Webm : Dec {
                 done();
                 group = 0;
             }
+            uint64_t at = in.pos;
+            // a broken element with a Cluster after it is damage, ffmpeg goes on from that Cluster and we would stop
+            auto stop = [&]() {
+                if (id_after(in, at + 1, "\x1f\x43\xb6\x75")) {
+                    fail();
+                }
+            };
             if (!ebml(in, id, true) || !ebml(in, size, false)) {
+                stop();
                 break;
             }
             if (id == 0x18538067 || id == 0x1f43b675 || id == 0x1654ae6b || id == 0xe1) {
@@ -1547,6 +1556,7 @@ struct Webm : Dec {
             }
             uint64_t end = in.pos + size;
             if (size == UINT64_MAX || end > in.len) {
+                stop();
                 break;
             }
             if (id == 0xae) { // TrackEntry
