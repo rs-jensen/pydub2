@@ -4,6 +4,8 @@ What changed in each release.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
 ### Added
 
 - aiff and aiff-c files with pcm or float samples load without ffmpeg, also with `start_second`, `duration`, `stream` and `mediainfo`. 16 bit mono or stereo aiff exports without ffmpeg too, as long as there are no tags, cover, codec, bitrate or parameters. Of the aiff-c types only `NONE`, `twos`, `sowt`, `fl32` and `fl64` load built in, every other type goes to ffmpeg.
