@@ -15,6 +15,7 @@ What changed in each release.
 ### Fixed
 
 - `from pydub2 import AudioSegment` no longer gives an error in `mypy --strict` and pyright, and `seg[100:200]` and `seg[::100]` are typed as an `AudioSegment` and an iterator of them instead of `Any`.
+- `set_sample_width` with a width other than 1 to 4 says `Size should be 1, 2, 3 or 4` like audioop in pydub, instead of `bad width`.
 
 ## [0.2.0] - 2026-12-12
 

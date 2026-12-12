@@ -454,3 +454,9 @@ def test_ogg_bitrate_libvorbis_cannot_use_like_pydub(bitrate):
         pydub.AudioSegment.silent(500, frame_rate=44100).set_channels(2).export(io.BytesIO(), format="ogg", bitrate=bitrate)
     with pytest.raises(CouldntEncodeError):
         pydub2.AudioSegment.silent(500, frame_rate=44100).set_channels(2).export(io.BytesIO(), format="ogg", bitrate=bitrate)
+
+
+@pytest.mark.parametrize("width", [0, 5, 8, -1])
+def test_bad_sample_width_says_what_audioop_says(width):
+    with pytest.raises(ValueError, match=r"^Size should be 1, 2, 3 or 4$"):
+        pydub2.AudioSegment.silent(10).set_sample_width(width)
