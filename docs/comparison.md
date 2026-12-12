@@ -10,7 +10,7 @@ I checked everything on 2026-11-16. Versions and dates come from PyPI that day. 
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | License | MIT | MIT | MIT | MIT | BSD-3 (libsndfile inside is LGPL) | BSD-3 (FFmpeg inside has its own license) | MIT | GPLv3 | BSD-3 | ISC | MIT |
 | Latest release | 0.1.0 | 0.25.1, 2021-03-10 | 0.26.0.post5, 2026-11-15 | 0.2.0, 2025-03-13 | 0.14.0, 2026-06-06 | 19.0.2, 2026-10-21 | 1.73, 2026-11-10 | 0.9.26, 2026-10-07 | 0.17.0, 2026-09-30 | 1.0.1, 2026-11-12 | 3.1.0, 2025-10-26 |
-| Wheel size | 3 MB | 32 KB | 43 KB | 37 KB | 1.1 to 1.3 MB | 19 to 46 MB | 0.3 to 0.7 MB | 2.5 to 6.1 MB | 4 to 10 MB, without FFmpeg and without torch | 0.3 MB, but it pulls in numba, scipy, scikit-learn and more | 23 KB |
+| Wheel size | 2 MB | 32 KB | 43 KB | 37 KB | 1.1 to 1.3 MB | 19 to 46 MB | 0.3 to 0.7 MB | 2.5 to 6.1 MB | 4 to 10 MB, without FFmpeg and without torch | 0.3 MB, but it pulls in numba, scipy, scikit-learn and more | 23 KB |
 | Needs ffmpeg installed | for m4a/aac, wma and video, and for mp3 writing unless you add `pydub2-mp3`; `pip install "pydub2[ffmpeg]"` gives you an ffmpeg binary | for everything except wav, plus ffprobe | same as pydub | same as pydub | no | no, FFmpeg is in the wheel | no | no | yes, the shared FFmpeg libraries, for all decoding and encoding | no | one of several backends, ffmpeg is one of them |
 | AudioSegment API | yes, pydub's own test suite runs against it | it is the original | yes, a fork | yes, a fork | no | no | no | no | no | no | no |
 | Read with nothing else installed | wav, flac, ogg, opus, mp3, aiff, opus in webm | wav | wav | wav | wav, flac, ogg, opus, mp3, aiff and more | wav, flac, ogg, opus, mp3, m4a, aiff, mp4 | wav, flac, vorbis, mp3 | wav, flac, ogg, opus, mp3, aiff, m4a (m4a through the system codecs on macOS) | none, needs FFmpeg | what soundfile reads | wave, aifc and sunau from the standard library, Core Audio on macOS |
@@ -24,7 +24,7 @@ I checked everything on 2026-11-16. Versions and dates come from PyPI that day. 
 
 A few notes on cells that need one.
 
-The pydub2 wheel is 3.0 MB on macOS arm64 and 3.2 MB on Windows. The mp3 writer is a separate wheel of 130 to 230 KB because LAME is LGPL.
+The pydub2 wheel was 3.0 MB on macOS arm64 and 3.2 MB on Windows. Since it leaves out the libsamplerate resamplers it doesn't use, it is 1.2 MB smaller on every platform, 1.9 MB on Linux x86_64 with Python 3.13. The mp3 writer is a separate wheel of 130 to 230 KB because LAME is LGPL.
 
 pydub2 reads uncompressed aiff itself. Of the aiff-c types `NONE`, `twos`, `sowt`, `fl32` and `fl64` load built in, every other type (ulaw, alaw, `raw `, `in24` and so on) goes through ffmpeg.
 
@@ -79,8 +79,8 @@ Where pydub2 is slower or heavier than something else in these runs:
 
 - `overlay` takes as long as pydub, which uses the C `audioop`, or a little less. It is under 0.1 seconds for 10 minutes.
 - Importing it takes 7.5 ms against 4.9 for pydub. soundfile, PyAV and miniaudio take longer than pydub2.
-- Taking 10 seconds out of an ogg file takes 0.50 seconds for a 10 minute file and 0.26 for a 1 minute file, because pydub2 decodes from the start. soundfile needs 0.05, miniaudio 0.06 and PyAV 0.12. pydub needs 0.39 and pydub-lts 0.15, so this is the one row where pydub2 reads slower than pydub. For mp3 and flac the 10 second read takes 0.04 to 0.05 seconds.
-- Opus export takes 6.2 seconds for 10 minutes, a little more than ffmpeg through pydub (4.9). It is faster than PyAV (20). This is measured on Apple silicon, where the resampler inside the opus encoder has a neon version.
+- Taking 10 seconds out of an ogg file took 0.50 seconds for a 10 minute file and 0.26 for a 1 minute file in this run. soundfile needs 0.05, miniaudio 0.06 and PyAV 0.12. pydub needs 0.39 and pydub-lts 0.15. pydub2 now hands the part to ffmpeg like pydub, so it starts on the same sample, and since it stopped running ffprobe first it takes as long as pydub (0.85 against 0.85 seconds on the 4 core Xeon). For mp3 and flac the 10 second read takes 0.04 to 0.05 seconds.
+- Opus export took 6.2 seconds for 10 minutes in this run, a little more than ffmpeg through pydub (4.9). It is faster than PyAV (20). Half of that time went to resampling 44.1 kHz to 48 kHz inside the opus encoder, which pydub2 now does with a full filter table. On the GitHub runners on 2026-12-11 (median of 5 runs, 10 minutes of 44.1 kHz stereo) it went from 5.0 to 3.1 seconds against 3.6 for pydub on Linux x86_64 with ffmpeg 6.1.1, and from 6.8 to 5.8 against 6.0 on an Apple M1 with ffmpeg 9.1.
 - mp3 export with `pydub2-mp3` is about 10 percent behind soundfile (5.8 against 5.2) and 3 percent behind PyAV.
 - Reading mp3 and ogg is a little slower than miniaudio (0.40 against 0.31 for mp3, 0.54 against 0.52 for ogg).
 - Memory: decoding 10 minutes of ogg or opus peaks at 237 to 253 MiB for pydub2 against 131 to 140 for soundfile and 262 to 283 for PyAV. Flac is 133 against 131. Exporting 10 minutes of ogg or opus peaked at about 360 MiB against 164 for pydub when I made that run. The encoders have since stopped holding a float copy of the audio, see the next section for the current numbers.
@@ -92,12 +92,12 @@ Size on macOS arm64 with Python 3.13, without numpy:
 | | wheel | installed | needs ffmpeg installed |
 |---|---|---|---|
 | pydub | 0.06 MB, with `audioop-lts` | 0.4 MB, with `audioop-lts` | for everything except wav |
-| pydub2 | 3.0 MB | 4.5 MB | for m4a, aac, wma and video, and for mp3 writing unless `pydub2-mp3` (0.13 MB more) is installed |
+| pydub2 | about 1.8 MB | about 3.1 MB | for m4a, aac, wma and video, and for mp3 writing unless `pydub2-mp3` (0.13 MB more) is installed |
 | soundfile | 1.1 MB | 5.2 MB, 38 MB with the numpy it requires | no |
 | PyAV | 18.6 MB | 47 MB | no |
 | miniaudio | 0.39 MB | 2.8 MB | no |
 
-pydub2 is 3 MB because the codecs are in the wheel. PyAV is 18.6 MB because FFmpeg is.
+pydub2 is 2 MB because the codecs are in the wheel. PyAV is 18.6 MB because FFmpeg is.
 
 ## Memory
 

@@ -1216,9 +1216,17 @@ class AudioSegment(object):
                     raise tagged(CouldntDecodeError("cant read this file"), sniff(head), "cant_decode")
             text, hint = _ffmpeg.missing(cls.converter, "this file")
             raise tagged(FFmpegNeeded("cant read this file: " + text), sniff(head), "needs_ffmpeg", hint)
+        bits = None
+        if cut and not pydub2.strict:
+            # ffprobe says fltp for vorbis and opus, which pydub turns into 32 bit, so it need not run for a file the decoder opens
+            try:
+                _pydub2.Decoder(filename if data is None else data)
+                bits = 32
+            except RuntimeError:
+                pass
         try:
             wav = _ffmpeg.to_wav(cls.converter, None if piped else filename, data, format, codec, parameters, start_second, duration, lim,
-                                 not tmp)
+                                 not tmp, bits)
         except (CouldntDecodeError, FileNotFoundError) as e:
             e.format = sniff(head) or getattr(e, "format", None)
             raise
