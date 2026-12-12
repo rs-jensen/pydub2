@@ -55,6 +55,14 @@ def test_public_api_is_annotated():
     assert not missing, missing
 
 
+
+def test_audio_segment_and_effects_have_docstrings():
+    # help() and the hover in an editor show them
+    missing = [q for name in ("audio_segment.py", "effects.py") for q, fn in _public_defs(name)
+               if not q.split(".")[-1].startswith("__") and not ast.get_docstring(fn)]
+    assert not missing, missing
+
+
 def test_hints_resolve_at_runtime():
     # typing.get_type_hints is what pydantic and the like call, it has to work on 3.9 too
     import numpy

@@ -4,6 +4,10 @@ What changed in each release.
 
 ## [Unreleased]
 
+### Added
+
+- Docstrings on the `AudioSegment` methods and properties that had none, like `from_file`, `append`, `apply_gain` and `dBFS`, and on `speedup`, `strip_silence` and `apply_mono_filter_to_each_channel`, so `help()` and editors show them.
+
 ### Fixed
 
 - A subclass of `AudioSegment` gets its own type back in the type hints, so `My.from_file(...)`, `My.silent(...)`, `my[100:200]` and methods like `my.fade_in(10)` are typed as `My`. They already gave a `My` when run. `set_channels` from mono to 3 or more channels now gives a `My` too, where it gave a plain `AudioSegment` like pydub.
