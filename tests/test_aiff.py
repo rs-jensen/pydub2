@@ -237,6 +237,23 @@ def test_the_wav_reader_gives_the_same_width_for_float(noffmpeg, tmp_path):
     assert (wav.sample_width, wav.raw_data) == (seg.sample_width, seg.raw_data)
 
 
+def many_chunks():
+    # the built in reader walks a million chunks at most, ffmpeg walks them all
+    return form(comm(1, 800, 16, 8000) + chunk(b"JUNK", b"") * 1000000 + ssnd(NOISE[:1600]))
+
+
+def test_more_chunks_than_the_reader_walks_is_left_to_ffmpeg(noffmpeg, tmp_path):
+    with pytest.raises(CouldntDecodeError):
+        ours(tmp_path, many_chunks())
+
+
+@need_ffmpeg
+def test_more_chunks_than_the_reader_walks_loads_like_pydub(tmp_path):
+    want = theirs(tmp_path, many_chunks())
+    assert want is not None and want[3] == 800
+    assert ours(tmp_path, many_chunks()) == want
+
+
 @pytest.mark.parametrize("kind", [b"ulaw", b"alaw", b"ULAW", b"ALAW", b"raw ", b"in24", b"in32", b"xxxx"])
 def test_compressed_aifc_is_left_to_ffmpeg(noffmpeg, tmp_path, kind):
     path = write(tmp_path, aifc(NOISE[:200], kind, 1, 8))
