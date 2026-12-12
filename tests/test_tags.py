@@ -626,6 +626,9 @@ def more_chunk_cases():
     for cut in (25, 28, 33, len(tag) - 3, len(tag) - 1):
         wav["cut at %d" % cut] = b"id3 " + struct.pack("<I", cut) + tag[:cut] + b"\0" * (cut & 1) + riff(b"JUNK", tag[cut:])
     aiff["cut after the tags"] = form_chunk(b"ID3 ", tag + b"\0" * 5)
+    # ffprobe passes the bytes of a frame id on, a broken one comes out with a replacement character
+    odd = id3_tag([text(b"TI\x892", b"x"), text(b"TIT2", b"T")])
+    wav["odd frame id"], aiff["odd frame id"] = riff(b"id3 ", odd), form_chunk(b"ID3 ", odd)
     return {"wav": wav, "aiff": aiff}
 
 
