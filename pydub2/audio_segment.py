@@ -753,7 +753,13 @@ class AudioSegment(object):
     @overload
     def __getitem__(self, millisecond: float) -> AudioSegment: ...
 
+    @overload
+    def __getitem__(self, millisecond: slice[Any, Any, None]) -> AudioSegment: ...
+
     @overload  # a slice with a step gives an iterator of AudioSegments
+    def __getitem__(self, millisecond: slice[Any, Any, int]) -> Iterator[AudioSegment]: ...
+
+    @overload
     def __getitem__(self, millisecond: slice) -> Any: ...
 
     def __getitem__(self, millisecond: Union[float, slice]) -> Any:

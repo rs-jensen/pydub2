@@ -4,6 +4,10 @@ What changed in each release.
 
 ## [Unreleased]
 
+### Fixed
+
+- `from pydub2 import AudioSegment` no longer gives an error in `mypy --strict` and pyright, and `seg[100:200]` and `seg[::100]` are typed as an `AudioSegment` and an iterator of them instead of `Any`.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added

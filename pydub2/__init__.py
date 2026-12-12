@@ -11,7 +11,7 @@ max_bytes = None
 max_file_size = None
 ffmpeg_timeout = None
 
-from .audio_segment import AudioSegment
-from .utils import read_tags
+from .audio_segment import AudioSegment as AudioSegment
+from .utils import read_tags as read_tags
 
 __version__ = "0.2.0"

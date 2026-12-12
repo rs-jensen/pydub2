@@ -70,7 +70,9 @@ test-command = "pytest -rs {project}/tests"
 environment = { MACOSX_DEPLOYMENT_TARGET = "10.15" }
 
 [tool.mypy]
-files = ["pydub2"]
+# typed_usage.py holds the calls a user makes, checked the way mypy --strict checks a user's import
+files = ["pydub2", "tests/typed_usage.py"]
+implicit_reexport = false
 
 [[tool.mypy.overrides]]
 # these are optional or Python 2 fallbacks
