@@ -4,6 +4,10 @@ What changed in each release.
 
 ## [Unreleased]
 
+### Changed
+
+- The first ffmpeg load in a process asks ffmpeg and ffprobe for their demuxers at the same time, so it takes about 40 ms less.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added
