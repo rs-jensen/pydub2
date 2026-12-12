@@ -1,4 +1,4 @@
-# not run by pytest, mypy checks that the usual calls give the types a user expects
+# not run by pytest, mypy and pyright check that the usual calls give the types a user expects
 from typing import Dict, Iterator, List, Tuple, assert_type
 
 from pydub2 import AudioSegment, read_tags
