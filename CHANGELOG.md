@@ -4,16 +4,6 @@ What changed in each release.
 
 ## [Unreleased]
 
-### Changed
-
-- The first ffmpeg load in a process asks ffmpeg and ffprobe for their demuxers at the same time, so it takes about 40 ms less.
-
-### Fixed
-
-- `from pydub2 import AudioSegment` no longer gives an error in `mypy --strict` and pyright, and `seg[100:200]` and `seg[::100]` are typed as an `AudioSegment` and an iterator of them instead of `Any`.
-- `set_sample_width` with a width other than 1 to 4 says `Size should be 1, 2, 3 or 4` like audioop in pydub, instead of `bad width`.
-- ogg export of loud audio with many channels no longer runs into an int overflow inside libvorbis. The bytes stay the same, the overflow was undefined behaviour that the sanitizer build reported.
-
 ## [0.2.0] - 2026-12-12
 
 ### Added
@@ -30,6 +20,7 @@ What changed in each release.
 
 ### Changed
 
+- The first ffmpeg load in a process asks ffmpeg and ffprobe for their demuxers at the same time, so it takes about 40 ms less.
 - The wheel is 1.2 MB smaller, 1.9 MB instead of 3.1 MB on Linux x86_64. It no longer carries libsamplerate's best and fastest resamplers, which pydub2 never used.
 - `start_second` or `duration` on ogg vorbis or opus in webm, which go to ffmpeg, no longer run ffprobe first. ffprobe could only say fltp there, which pydub turns into 32 bit. 10 seconds out of a 10 minute ogg went from 0.94 s to 0.85 s here, the same as pydub.
 - Opus export from 44.1 kHz takes a third less time: 60 seconds of stereo went from 0.92 s to 0.61 s. The resampler inside libopusenc now uses a full sinc table for 44.1 to 48 kHz where it interpolated between table entries, which took half the time. The decoded audio differs from before by less than -75 dB.
@@ -37,6 +28,9 @@ What changed in each release.
 
 ### Fixed
 
+- `from pydub2 import AudioSegment` no longer gives an error in `mypy --strict` and pyright, and `seg[100:200]` and `seg[::100]` are typed as an `AudioSegment` and an iterator of them instead of `Any`.
+- `set_sample_width` with a width other than 1 to 4 says `Size should be 1, 2, 3 or 4` like audioop in pydub, instead of `bad width`.
+- ogg export of loud audio with many channels no longer runs into an int overflow inside libvorbis. The bytes stay the same, the overflow was undefined behaviour that the sanitizer build reported. A build with `PYDUB2_SYSTEM_LIBS=ON` uses the system libvorbis and keeps the overflow unless the distro patched it.
 - An mp3 export with a cover pydub refuses, like `cover=5` or `cover="x.txt"`, raises pydub's `AttributeError` or `TypeError` also when neither ffmpeg nor pydub2-mp3 is installed, and a good cover says ffmpeg is needed for it. Before, both said to install pydub2-mp3.
 - ogg vorbis with a broken page header in the middle (a few bytes missing or overwritten) goes to ffmpeg like pydub, which finds the next page and decodes on. Before, the built in decoder stopped there and gave only the audio before the damage, 187008 of pydub's 335872 frames in an 8 second file with 300 bytes missing. Without ffmpeg it raises `CouldntDecodeError`.
 - `start_second` or `duration` as a `numpy.float16` no longer gives a RuntimeWarning about an overflow in a cast.
