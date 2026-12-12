@@ -24,6 +24,23 @@ intro = song[:2000].fade_out(500) + 6  # first 2 seconds, fade out, 6 dB louder
 intro.export("intro.flac", format="flac")
 ```
 
+The calls people use most, put together:
+
+```python
+from pydub2 import AudioSegment
+from pydub2.silence import split_on_silence
+
+song = AudioSegment.from_file("song.wav")
+voice = song[:1500] - 6  # 6 dB quieter
+
+mixed = song.overlay(voice, position=500)  # voice on top of the song, from 0.5 s in
+joined = song.append(voice, crossfade=200)  # one after the other with a 200 ms crossfade
+parts = split_on_silence(song, min_silence_len=300, silence_thresh=song.dBFS - 16, keep_silence=100)
+joined.export("joined.ogg", format="ogg", bitrate="128k", tags={"artist": "Me", "title": "Joined"})
+```
+
+All of these work without ffmpeg and take the same arguments as in pydub.
+
 Code that says `import pydub`, yours or inside another package, can keep saying it. Install the compat package and `import pydub` loads pydub2, even when the real pydub is installed too:
 
     pip install pydub2-compat
