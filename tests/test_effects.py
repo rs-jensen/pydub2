@@ -1,7 +1,7 @@
 import array
 import math
 import random
-import time
+import sys
 
 import pytest
 
@@ -178,11 +178,22 @@ def test_apply_mono_filter_to_each_channel_like_pydub(filt, width, channels, ext
 
 
 def test_apply_mono_filter_to_each_channel_is_not_a_loop_per_sample():
-    seg = AudioSegment(data=bytes(44100 * 60 * 4), sample_width=2, frame_rate=44100, channels=2)
-    t = time.perf_counter()
-    effects.apply_mono_filter_to_each_channel(seg, lambda s: s)
-    # the loop took 0.5 s for this minute of stereo, a slice per channel takes a few ms
-    assert time.perf_counter() - t < 0.15
+    seg = AudioSegment(data=bytes(44100 * 4), sample_width=2, frame_rate=44100, channels=2)
+    code = effects.apply_mono_filter_to_each_channel.__code__
+    lines = 0
+
+    def count(frame, event, arg):
+        nonlocal lines
+        lines += event == "line"
+        return count
+
+    # lines run in the function itself, the loop runs two for each of the 88200 samples, a slice per channel a few
+    sys.settrace(lambda frame, event, arg: count if frame.f_code is code else None)
+    try:
+        effects.apply_mono_filter_to_each_channel(seg, lambda s: s)
+    finally:
+        sys.settrace(None)
+    assert 0 < lines < 100
 
 
 @pytest.mark.parametrize("name", ["Sine", "Square", "Sawtooth", "Triangle", "Pulse"])
