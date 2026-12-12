@@ -4,6 +4,10 @@ What changed in each release.
 
 ## [Unreleased]
 
+### Changed
+
+- The first ffmpeg load in a process asks ffmpeg and ffprobe for their demuxers at the same time, so it takes about 40 ms less.
+
 ### Fixed
 
 - `from pydub2 import AudioSegment` no longer gives an error in `mypy --strict` and pyright, and `seg[100:200]` and `seg[::100]` are typed as an `AudioSegment` and an iterator of them instead of `Any`.
