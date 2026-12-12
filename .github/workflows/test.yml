@@ -67,6 +67,9 @@ jobs:
       - if: matrix.python == '3.13'
         run: pip install mypy && mypy
       - if: matrix.python == '3.13'
+        name: pyright gives the same types as mypy
+        run: pip install pyright==1.1.414 && pyright tests/typed_usage.py
+      - if: matrix.python == '3.13'
         name: _pydub2.pyi matches the built module
         run: |
           pip install nanobind==3.1.0
