@@ -4,6 +4,10 @@ What changed in each release.
 
 ## [Unreleased]
 
+### Fixed
+
+- ogg export of loud audio with many channels no longer runs into an int overflow inside libvorbis. The bytes stay the same; the overflow was undefined behaviour that the sanitizer build reported.
+
 ### Changed
 
 - The first ffmpeg load in a process asks ffmpeg and ffprobe for their demuxers at the same time, so it takes about 40 ms less.

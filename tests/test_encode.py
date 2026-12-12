@@ -542,3 +542,11 @@ def test_ffmpeg_missing_names_the_cause(fmt, kwargs, cause, monkeypatch, tmp_pat
     with pytest.raises(FileNotFoundError, match="^ffmpeg not found, pydub2 needs it for %s. install ffmpeg" % cause) as e:
         pydub2.AudioSegment.silent(100).export(io.BytesIO(), format=fmt, **kwargs)
     assert e.value.format == fmt
+
+
+def test_ogg_of_loud_audio_with_many_channels():
+    # libvorbis squared a quantized value above 46340 in an int for this, which ubsan reports in the sanitizer build
+    data = bytes(i % 7 * 40 for i in range(537 * 6 * 4))
+    seg = pydub2.AudioSegment(data, sample_width=4, channels=6, frame_rate=44100)
+    back = pydub2.AudioSegment.from_file(io.BytesIO(seg.export(format="ogg").read()))
+    assert back.channels == 6 and len(back) > 0
