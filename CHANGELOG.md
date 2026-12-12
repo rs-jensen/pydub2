@@ -4,6 +4,10 @@ What changed in each release.
 
 ## [Unreleased]
 
+### Fixed
+
+- A subclass of `AudioSegment` gets its own type back in the type hints, so `My.from_file(...)`, `My.silent(...)`, `my[100:200]` and methods like `my.fade_in(10)` are typed as `My`. They already gave a `My` when run. `set_channels` from mono to 3 or more channels now gives a `My` too, where it gave a plain `AudioSegment` like pydub.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added

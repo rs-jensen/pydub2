@@ -21,7 +21,7 @@ except:
     from io import StringIO
 
 from io import BytesIO
-from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional, Tuple, Union, cast, overload
+from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional, Tuple, Type, TypeVar, Union, cast, overload
 
 if TYPE_CHECKING:
     import numpy
@@ -73,6 +73,8 @@ _SPAWN_HOOKS = ("__new__", "__init__", "__setattr__", "__getattr__", "_spawn")
 
 # what from_file, stream and export take: a path or a binary file object
 AudioFile = Union[str, bytes, "os.PathLike[str]", "os.PathLike[bytes]", IO[bytes]]
+# a subclass gets its own type back from the constructors and the methods that make a new segment
+_S = TypeVar("_S", bound="AudioSegment")
 
 
 def _encode(data, rate, *args, **kwargs):
@@ -747,17 +749,17 @@ class AudioSegment(object):
     def __ne__(self, other: object) -> bool:
         return not (self == other)
 
-    def __iter__(self) -> Iterator[AudioSegment]:
+    def __iter__(self: _S) -> Iterator[_S]:
         return (self[i] for i in xrange(len(self)))
 
     @overload
-    def __getitem__(self, millisecond: float) -> AudioSegment: ...
+    def __getitem__(self: _S, millisecond: float) -> _S: ...
 
     @overload
-    def __getitem__(self, millisecond: slice[Any, Any, None]) -> AudioSegment: ...
+    def __getitem__(self: _S, millisecond: slice[Any, Any, None]) -> _S: ...
 
     @overload  # a slice with a step gives an iterator of AudioSegments
-    def __getitem__(self, millisecond: slice[Any, Any, int]) -> Iterator[AudioSegment]: ...
+    def __getitem__(self: _S, millisecond: slice[Any, Any, int]) -> Iterator[_S]: ...
 
     @overload
     def __getitem__(self, millisecond: slice) -> Any: ...
@@ -821,7 +823,7 @@ class AudioSegment(object):
                             frame_width=self.frame_width, _data=data)
         return out
 
-    def get_sample_slice(self, start_sample: Optional[int] = None, end_sample: Optional[int] = None) -> AudioSegment:
+    def get_sample_slice(self: _S, start_sample: Optional[int] = None, end_sample: Optional[int] = None) -> _S:
         """
         Get a section of the audio segment by sample index.
 
@@ -846,13 +848,13 @@ class AudioSegment(object):
         data = self._data[start_i:end_i]
         return self._spawn(data)
 
-    def __add__(self, arg: Union[AudioSegment, float]) -> AudioSegment:
+    def __add__(self: _S, arg: Union[AudioSegment, float]) -> _S:
         if isinstance(arg, AudioSegment):
             return self.append(arg, crossfade=0)
         else:
             return self.apply_gain(arg)
 
-    def __radd__(self, rarg: int) -> AudioSegment:
+    def __radd__(self: _S, rarg: int) -> _S:
         """
         Permit use of sum() builtin with an iterable of AudioSegments
         """
@@ -861,14 +863,14 @@ class AudioSegment(object):
         raise TypeError("Gains must be the second addend after the "
                         "AudioSegment")
 
-    def __sub__(self, arg: float) -> AudioSegment:
+    def __sub__(self: _S, arg: float) -> _S:
         if isinstance(arg, AudioSegment):
             raise TypeError("AudioSegment objects can't be subtracted from "
                             "each other")
         else:
             return self.apply_gain(-arg)
 
-    def __mul__(self, arg: Union[AudioSegment, int]) -> AudioSegment:
+    def __mul__(self: _S, arg: Union[AudioSegment, int]) -> _S:
         """
         If the argument is an AudioSegment, overlay the multiplied audio
         segment.
@@ -937,7 +939,7 @@ class AudioSegment(object):
         return int(val)
 
     @classmethod
-    def empty(cls) -> AudioSegment:
+    def empty(cls: Type[_S]) -> _S:
         return cls(b'', metadata={
             "channels": 1,
             "sample_width": 1,
@@ -946,7 +948,7 @@ class AudioSegment(object):
         })
 
     @classmethod
-    def silent(cls, duration: float = 1000, frame_rate: int = 11025) -> AudioSegment:
+    def silent(cls: Type[_S], duration: float = 1000, frame_rate: int = 11025) -> _S:
         """
         Generate a silent audio segment.
         duration specified in milliseconds (default duration: 1000ms, default frame_rate: 11025).
@@ -959,7 +961,7 @@ class AudioSegment(object):
                                    "frame_width": 2})
 
     @classmethod
-    def from_mono_audiosegments(cls, *mono_segments: AudioSegment, fill_up: bool = False) -> AudioSegment:
+    def from_mono_audiosegments(cls: Type[_S], *mono_segments: AudioSegment, fill_up: bool = False) -> _S:
         if not len(mono_segments):
             raise ValueError("At least one AudioSegment instance is required")
 
@@ -992,16 +994,16 @@ class AudioSegment(object):
         )
 
     @classmethod
-    def from_file_using_temporary_files(cls, file: AudioFile, format: Optional[str] = None, codec: Optional[str] = None,
+    def from_file_using_temporary_files(cls: Type[_S], file: AudioFile, format: Optional[str] = None, codec: Optional[str] = None,
                                         parameters: Optional[List[str]] = None, start_second: Optional[float] = None,
-                                        duration: Optional[float] = None, **kwargs: Any) -> AudioSegment:
+                                        duration: Optional[float] = None, **kwargs: Any) -> _S:
         # pydub gives 16 bit for what it hands to ffmpeg here, as it does not ask ffprobe for the width
         return cls._load(True, file, format, codec, parameters, start_second, duration, **kwargs)
 
     @classmethod
-    def from_file(cls, file: AudioFile, format: Optional[str] = None, codec: Optional[str] = None,
+    def from_file(cls: Type[_S], file: AudioFile, format: Optional[str] = None, codec: Optional[str] = None,
                   parameters: Optional[List[str]] = None, start_second: Optional[float] = None,
-                  duration: Optional[float] = None, **kwargs: Any) -> AudioSegment:
+                  duration: Optional[float] = None, **kwargs: Any) -> _S:
         return cls._load(False, file, format, codec, parameters, start_second, duration, **kwargs)
 
     @classmethod
@@ -1279,8 +1281,8 @@ class AudioSegment(object):
         })
 
     @classmethod
-    def stream(cls, file: AudioFile, chunk_ms: float = 10000, start_second: Optional[float] = None,
-               duration: Optional[float] = None) -> Iterator[AudioSegment]:
+    def stream(cls: Type[_S], file: AudioFile, chunk_ms: float = 10000, start_second: Optional[float] = None,
+               duration: Optional[float] = None) -> Iterator[_S]:
         """Yields the file in chunk_ms pieces. wav, flac, mp3, ogg, opus, aiff and opus in webm only. A path is not loaded whole, a file object or a fifo is."""
         lim = limits()
         filename = None if hasattr(file, "read") else fsdecode(file)
@@ -1366,23 +1368,23 @@ class AudioSegment(object):
         return gen
 
     @classmethod
-    def from_mp3(cls, file: AudioFile, parameters: Optional[List[str]] = None) -> AudioSegment:
+    def from_mp3(cls: Type[_S], file: AudioFile, parameters: Optional[List[str]] = None) -> _S:
         return cls.from_file(file, 'mp3', parameters=parameters)
 
     @classmethod
-    def from_flv(cls, file: AudioFile, parameters: Optional[List[str]] = None) -> AudioSegment:
+    def from_flv(cls: Type[_S], file: AudioFile, parameters: Optional[List[str]] = None) -> _S:
         return cls.from_file(file, 'flv', parameters=parameters)
 
     @classmethod
-    def from_ogg(cls, file: AudioFile, parameters: Optional[List[str]] = None) -> AudioSegment:
+    def from_ogg(cls: Type[_S], file: AudioFile, parameters: Optional[List[str]] = None) -> _S:
         return cls.from_file(file, 'ogg', parameters=parameters)
 
     @classmethod
-    def from_wav(cls, file: AudioFile, parameters: Optional[List[str]] = None) -> AudioSegment:
+    def from_wav(cls: Type[_S], file: AudioFile, parameters: Optional[List[str]] = None) -> _S:
         return cls.from_file(file, 'wav', parameters=parameters)
 
     @classmethod
-    def from_raw(cls, file: AudioFile, **kwargs: Any) -> AudioSegment:
+    def from_raw(cls: Type[_S], file: AudioFile, **kwargs: Any) -> _S:
         return cls.from_file(file, 'raw', sample_width=kwargs['sample_width'], frame_rate=kwargs['frame_rate'],
                              channels=kwargs['channels'])
 
@@ -1558,7 +1560,7 @@ class AudioSegment(object):
                                                   id3v2_version, cover, why))
 
     @classmethod
-    def from_numpy(cls, array: numpy.ndarray, frame_rate: int) -> AudioSegment:
+    def from_numpy(cls: Type[_S], array: numpy.ndarray, frame_rate: int) -> _S:
         """array is (n,) or (n, channels), int8/16/32 as is, float32/64 in -1..1 becomes 16 bit"""
         import numpy as np
         array = np.asarray(array)
@@ -1588,7 +1590,7 @@ class AudioSegment(object):
         else:
             return float(len(self._data) // self.frame_width)
 
-    def set_sample_width(self, sample_width: int) -> AudioSegment:
+    def set_sample_width(self: _S, sample_width: int) -> _S:
         if sample_width == self.sample_width:
             return self
 
@@ -1607,7 +1609,7 @@ class AudioSegment(object):
             overrides={'sample_width': sample_width, 'frame_width': frame_width}
         )
 
-    def set_frame_rate(self, frame_rate: int, resample_quality: Optional[str] = None) -> AudioSegment:
+    def set_frame_rate(self: _S, frame_rate: int, resample_quality: Optional[str] = None) -> _S:
         """resample_quality="high" uses a proper resampler instead of pydub's ratecv"""
         if resample_quality not in (None, "high"):
             raise ValueError("resample_quality must be None or 'high'")
@@ -1634,7 +1636,7 @@ class AudioSegment(object):
         return self._spawn(data=converted,
                            overrides={'frame_rate': frame_rate})
 
-    def set_channels(self, channels: int) -> AudioSegment:
+    def set_channels(self: _S, channels: int) -> _S:
         if channels == self.channels:
             return self
 
@@ -1653,7 +1655,7 @@ class AudioSegment(object):
             frame_width = self.frame_width // self.channels
         elif self.channels == 1:
             dup_channels = [self for iChannel in range(channels)]
-            return AudioSegment.from_mono_audiosegments(*dup_channels)
+            return type(self).from_mono_audiosegments(*dup_channels)
         else:
             raise ValueError(
                 "AudioSegment.set_channels only supports mono-to-multi channel and multi-to-mono channel conversion")
@@ -1663,7 +1665,7 @@ class AudioSegment(object):
                                'channels': channels,
                                'frame_width': frame_width})
 
-    def split_to_mono(self) -> List[AudioSegment]:
+    def split_to_mono(self: _S) -> List[_S]:
         if self.channels == 1:
             return [self]
 
@@ -1729,7 +1731,7 @@ class AudioSegment(object):
 
         return float(_pydub2.avg(data, self.sample_width)) / self.max_possible_amplitude
 
-    def remove_dc_offset(self, channel: Optional[int] = None, offset: Optional[float] = None) -> AudioSegment:
+    def remove_dc_offset(self: _S, channel: Optional[int] = None, offset: Optional[float] = None) -> _S:
         """
         Removes DC offset of given channel. Calculates offset if it's not given.
         Offset values must be in range -1.0 to 1.0. If channel is None, removes
@@ -1768,12 +1770,12 @@ class AudioSegment(object):
             raise ValueError("offset does not fit in the sample width")
         return self._spawn(data=data)
 
-    def apply_gain(self, volume_change: float) -> AudioSegment:
+    def apply_gain(self: _S, volume_change: float) -> _S:
         return self._spawn(data=_pydub2.mul(self._data, self.sample_width,
                                             db_to_float(float(volume_change))))
 
-    def overlay(self, seg: AudioSegment, position: float = 0, loop: bool = False, times: Optional[int] = None,
-                gain_during_overlay: Optional[float] = None) -> AudioSegment:
+    def overlay(self: _S, seg: AudioSegment, position: float = 0, loop: bool = False, times: Optional[int] = None,
+                gain_during_overlay: Optional[float] = None) -> _S:
         """
         Overlay the provided segment on to this segment starting at the
         specificed position and using the specfied looping beahvior.
@@ -1840,7 +1842,7 @@ class AudioSegment(object):
 
         return spawn(data=_pydub2.mix(head, seg1, seg2, sample_width, pos, gain))
 
-    def append(self, seg: AudioSegment, crossfade: float = 100) -> AudioSegment:
+    def append(self: _S, seg: AudioSegment, crossfade: float = 100) -> _S:
         seg1, seg2 = AudioSegment._sync(self, seg)
 
         if not crossfade:
@@ -1895,8 +1897,8 @@ class AudioSegment(object):
                             (to_power - from_power) / duration, self._piece(end, None),
                             to_power if to_gain != 0 else None)
 
-    def fade(self, to_gain: float = 0, from_gain: float = 0, start: Optional[float] = None, end: Optional[float] = None,
-             duration: Optional[float] = None) -> AudioSegment:
+    def fade(self: _S, to_gain: float = 0, from_gain: float = 0, start: Optional[float] = None, end: Optional[float] = None,
+             duration: Optional[float] = None) -> _S:
         """
         Fade the volume of this audio segment.
 
@@ -2001,13 +2003,13 @@ class AudioSegment(object):
 
         return self._spawn(data=output)
 
-    def fade_out(self, duration: float) -> AudioSegment:
+    def fade_out(self: _S, duration: float) -> _S:
         return self.fade(to_gain=-120, duration=duration, end=float('inf'))
 
-    def fade_in(self, duration: float) -> AudioSegment:
+    def fade_in(self: _S, duration: float) -> _S:
         return self.fade(from_gain=-120, duration=duration, start=0)
 
-    def reverse(self) -> AudioSegment:
+    def reverse(self: _S) -> _S:
         return self._spawn(
             data=_pydub2.reverse(self._data, self.sample_width)
         )
@@ -2015,24 +2017,24 @@ class AudioSegment(object):
     if TYPE_CHECKING:
         # the effects are put on the class when pydub2.effects is imported, these tell a type checker about them.
         # tests/test_typing.py keeps them the same as in effects.py
-        def apply_gain_stereo(self, left_gain: float = 0.0, right_gain: float = 0.0) -> AudioSegment: ...
-        def apply_mono_filter_to_each_channel(self, filter_fn: Callable[[AudioSegment], AudioSegment]
-                                              ) -> AudioSegment: ...
-        def compress_dynamic_range(self, threshold: float = -20.0, ratio: float = 4.0, attack: float = 5.0,
-                                   release: float = 50.0) -> AudioSegment: ...
-        def invert_phase(self, channels: Tuple[int, int] = (1, 1)) -> AudioSegment: ...
-        def normalize(self, headroom: float = 0.1, target_lufs: Optional[float] = None) -> AudioSegment: ...
-        def pan(self, pan_amount: float) -> AudioSegment: ...
-        def pitch_shift(self, semitones: float) -> AudioSegment: ...
-        def speedup(self, playback_speed: float = 1.5, chunk_size: int = 150, crossfade: int = 25) -> AudioSegment: ...
-        def strip_silence(self, silence_len: int = 1000, silence_thresh: float = -16,
-                          padding: int = 100) -> AudioSegment: ...
-        def time_stretch(self, rate: float) -> AudioSegment: ...
+        def apply_gain_stereo(self: _S, left_gain: float = 0.0, right_gain: float = 0.0) -> _S: ...
+        def apply_mono_filter_to_each_channel(self: _S, filter_fn: Callable[[AudioSegment], AudioSegment]
+                                              ) -> _S: ...
+        def compress_dynamic_range(self: _S, threshold: float = -20.0, ratio: float = 4.0, attack: float = 5.0,
+                                   release: float = 50.0) -> _S: ...
+        def invert_phase(self: _S, channels: Tuple[int, int] = (1, 1)) -> _S: ...
+        def normalize(self: _S, headroom: float = 0.1, target_lufs: Optional[float] = None) -> _S: ...
+        def pan(self: _S, pan_amount: float) -> _S: ...
+        def pitch_shift(self: _S, semitones: float) -> _S: ...
+        def speedup(self: _S, playback_speed: float = 1.5, chunk_size: int = 150, crossfade: int = 25) -> _S: ...
+        def strip_silence(self: _S, silence_len: int = 1000, silence_thresh: float = -16,
+                          padding: int = 100) -> _S: ...
+        def time_stretch(self: _S, rate: float) -> _S: ...
         # pydub2.scipy_effects swaps these two for its own and adds the other two
-        def high_pass_filter(self, *args: Any, **kwargs: Any) -> AudioSegment: ...
-        def low_pass_filter(self, *args: Any, **kwargs: Any) -> AudioSegment: ...
-        def band_pass_filter(self, *args: Any, **kwargs: Any) -> AudioSegment: ...
-        def eq(self, *args: Any, **kwargs: Any) -> AudioSegment: ...
+        def high_pass_filter(self: _S, *args: Any, **kwargs: Any) -> _S: ...
+        def low_pass_filter(self: _S, *args: Any, **kwargs: Any) -> _S: ...
+        def band_pass_filter(self: _S, *args: Any, **kwargs: Any) -> _S: ...
+        def eq(self: _S, *args: Any, **kwargs: Any) -> _S: ...
 
     def _repr_html_(self):
         src = """
