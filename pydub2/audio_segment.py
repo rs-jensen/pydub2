@@ -1531,8 +1531,8 @@ class AudioSegment(object):
                                   bitrate, tags, id3v2_version, parameters, self.converter, cover)
                 if mp3 is not None:
                     return _write_out(out_f, mp3)
-            elif _ffmpeg.find(self.converter) is None and (cover is None or _ffmpeg.cover_ok(cover)):
-                # a cover pydub refuses raises its error first, below
+            elif _ffmpeg.find(self.converter) is None and cover is None:
+                # with a cover, below raises pydub's error for a bad one or says ffmpeg is needed for it
                 raise tagged(FileNotFoundError("ffmpeg not found, pip install pydub2-mp3 to write mp3 without it"),
                              "mp3", "needs_ffmpeg", 'pip install "pydub2[mp3]"')
 
