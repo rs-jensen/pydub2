@@ -16,7 +16,7 @@ static const int minvals[] = {0, -0x80, -0x8000, -0x800000, INT32_MIN};
 
 static void check(std::string_view data, size_t width, size_t frame = 1) {
     if (width < 1 || width > 4) {
-        throw std::invalid_argument("bad width");
+        throw std::invalid_argument("Size should be 1, 2, 3 or 4");
     }
     if (frame < 1 || frame > 65535) {
         throw std::invalid_argument("too many channels");

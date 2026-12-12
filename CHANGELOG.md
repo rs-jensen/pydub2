@@ -4,6 +4,10 @@ What changed in each release.
 
 ## [Unreleased]
 
+### Fixed
+
+- `set_sample_width` with a width other than 1 to 4 says `Size should be 1, 2, 3 or 4` like audioop in pydub, instead of `bad width`.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added
