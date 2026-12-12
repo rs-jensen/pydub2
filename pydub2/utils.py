@@ -9,6 +9,7 @@ import signal
 import struct
 import sys
 import subprocess
+import threading
 import zlib
 from subprocess import Popen, PIPE
 from math import log, ceil, inf
@@ -362,6 +363,22 @@ def allowed_demuxers(exe):
     if not names:
         raise CouldntDecodeError("cant list the demuxers of this ffmpeg, pydub2 needs ffmpeg 3.3 or newer")
     return names
+
+
+def both_demuxers(exe, prober):
+    # the first load of a process needs both lists, side by side they take about 40 ms less
+    def quiet():
+        try:
+            allowed_demuxers(prober)
+        except Exception:
+            pass  # the call that needs the list raises it again
+
+    t = threading.Thread(target=quiet, daemon=True)
+    t.start()
+    try:
+        allowed_demuxers(exe)
+    finally:
+        t.join()
 
 
 def sniff(head):

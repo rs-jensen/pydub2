@@ -115,6 +115,29 @@ def test_commands_name_the_demuxers():
     assert cmd[cmd.index("-format_whitelist") + 1] == ",".join(names)
 
 
+@need_ffmpeg
+def test_first_load_lists_the_demuxers_of_ffmpeg_and_ffprobe_at_once(monkeypatch, tmp_path):
+    tone(tmp_path / "a.m4a")
+    real, spans = utils.run, {}
+
+    def slow(cmd, data=None, **kw):
+        if "-demuxers" in cmd:
+            start = time.monotonic()
+            time.sleep(0.3)
+            spans[os.path.basename(cmd[0])] = (start, time.monotonic())
+        return real(cmd, data, **kw)
+
+    monkeypatch.setattr(utils, "run", slow)
+    utils.allowed_demuxers.cache_clear()
+    try:
+        seg = AudioSegment.from_file(str(tmp_path / "a.m4a"))
+    finally:
+        utils.allowed_demuxers.cache_clear()
+    assert len(seg) >= 1000
+    (a, b), (c, d) = spans[os.path.basename(ffmpeg)], spans[os.path.basename(shutil.which("ffprobe"))]
+    assert a < d and c < b
+
+
 def test_demuxer_list_skips_scripts_and_survives_a_timeout(monkeypatch):
     table = "Demuxers:\n D. = Demuxing supported\n --\n D  avisynth  AviSynth\n D  hls,applehttp  HLS\n" \
         " D  vapoursynth  VapourSynth\n D  wav  WAV\n"
