@@ -140,7 +140,7 @@ CMake stops with the name of the library when one is missing or older than ogg 1
 The bundled build is the tested one. The wheels use the versions in [THIRD_PARTY.md](https://github.com/rs-jensen/pydub2/blob/main/THIRD_PARTY.md), with patches for libvorbis, opusfile and libopusenc. The full test suite also passes with the system libraries of Ubuntu 24.04 (the versions above), but other versions can still differ:
 
 - The encoded flac, ogg and opus bytes depend on the library versions, so they can differ from the wheels' and from ffmpeg's if yours are newer or older.
-- The libvorbis patches fix undefined behavior found by the sanitizers. A system libvorbis doesn't have them unless the distro added them.
+- The libvorbis patches fix undefined behavior found by the sanitizers, among them an int overflow in `noise_normalize` that ogg export of loud audio with many channels runs into. A system libvorbis doesn't have them unless the distro added them, and the libvorbis 1.3.7 in Ubuntu 24.04 doesn't. There the export gives the same bytes as the wheels, the overflow only shows in a sanitizer build.
 - The opusfile patches fix a crash when memory runs out while reading a file (CVE-2022-47021) and a leak when an opus file with several links fails to open. Debian and Ubuntu have the first fix from opusfile 0.12-4. Check your distro for the second.
 - The libopusenc patch makes opus export from 44.1 kHz faster. Without it the export takes longer, with the same quality.
 
