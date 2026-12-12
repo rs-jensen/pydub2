@@ -21,3 +21,20 @@ assert_type(split_on_silence(a), List[AudioSegment])
 assert_type(detect_nonsilent(a), List[List[int]])
 assert_type(a.dBFS, float)
 assert_type(read_tags("a.mp3"), Dict[str, str])
+
+
+class My(AudioSegment):
+    pass
+
+
+m = My.from_file("a.mp3")
+assert_type(m, My)
+assert_type(My.silent(100), My)
+assert_type(My.empty(), My)
+assert_type(m[100:200], My)
+assert_type(m[::100], Iterator[My])
+assert_type(m + m, My)
+assert_type(m + a, My)
+assert_type(m.overlay(a).fade_in(10).normalize(), My)
+assert_type(m.set_channels(1).split_to_mono(), List[My])
+assert_type(next(My.stream("a.mp3")), My)

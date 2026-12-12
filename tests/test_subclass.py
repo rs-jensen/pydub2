@@ -152,3 +152,43 @@ def test_override_slow_path_with_partial_last_frame(case):
         except Exception as e:
             out[lib.__name__] = type(e), str(e)
     assert out["pydub2"] == out["pydub"]
+
+
+class Sub(pydub2.AudioSegment):
+    pass
+
+
+def _wav():
+    f = io.BytesIO()
+    Sub.silent(300, frame_rate=8000).set_channels(2).export(f, format="wav")
+    return f.getvalue()
+
+
+SUB_CALLS = {
+    "empty": lambda s: Sub.empty(),
+    "silent": lambda s: Sub.silent(10),
+    "from_file": lambda s: Sub.from_file(io.BytesIO(_wav())),
+    "from_wav": lambda s: Sub.from_wav(io.BytesIO(_wav())),
+    "stream": lambda s: next(iter(Sub.stream(io.BytesIO(_wav())))),
+    "from_raw": lambda s: Sub.from_raw(io.BytesIO(s.raw_data), sample_width=2, frame_rate=8000, channels=2),
+    "from_mono_audiosegments": lambda s: Sub.from_mono_audiosegments(*s.split_to_mono()),
+    "item": lambda s: s[10],
+    "slice": lambda s: s[10:20],
+    "step": lambda s: next(iter(s[::100])),
+    "add": lambda s: s + s,
+    "set_channels mono to 3": lambda s: s.set_channels(1).set_channels(3),
+    "set_frame_rate": lambda s: s.set_frame_rate(16000),
+    "split_to_mono": lambda s: s.split_to_mono()[0],
+    "overlay": lambda s: s.overlay(s),
+    "append": lambda s: s.append(s, crossfade=10),
+    "fade_in": lambda s: s.fade_in(10),
+    "normalize": lambda s: s.normalize(),
+    "pan": lambda s: s.pan(0.3),
+}
+
+
+@pytest.mark.parametrize("case", SUB_CALLS)
+def test_subclass_gets_its_own_type_back(case):
+    # the types say so too, tests/typed_usage.py checks it with mypy
+    s = Sub.silent(300, frame_rate=8000).set_channels(2)
+    assert type(SUB_CALLS[case](s)) is Sub

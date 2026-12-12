@@ -68,7 +68,10 @@ def test_hints_resolve_at_runtime():
         obj = getattr(obj, "__func__", getattr(obj, "fget", obj))
         if callable(obj):
             typing.get_type_hints(obj, localns=ns)
-    assert typing.get_type_hints(AudioSegment.from_file, localns=ns)["return"] is AudioSegment
+    # a subclass gets its own type back, through a TypeVar bound to AudioSegment
+    ret = typing.get_type_hints(AudioSegment.from_file, localns=ns)["return"]
+    assert isinstance(ret, typing.TypeVar) and ret.__bound__ == typing.ForwardRef("AudioSegment")
+    assert typing.get_type_hints(AudioSegment.fade_in, localns=ns)["return"] is ret
     assert typing.get_type_hints(silence.detect_silence, localns=ns)["return"] == typing.List[typing.List[int]]
 
 
@@ -97,9 +100,9 @@ def test_effects_are_declared_for_type_checkers():
         assert [ast.unparse(p.annotation) for p in a.args[1:]] == [p.annotation for p in want], name
         defaults = [ast.literal_eval(d) for d in a.defaults]
         assert defaults == [p.default for p in want if p.default is not p.empty], name
-        assert ast.unparse(declared[name].returns) == effects.normalize.__annotations__["return"]
-    for name in loose:
-        assert ast.unparse(declared[name].returns) == "AudioSegment"
+    for name in declared:
+        # on the class the effects give the type of the segment they are called on
+        assert ast.unparse(declared[name].args.args[0].annotation) == ast.unparse(declared[name].returns) == "_S", name
 
 
 def test_core_module_ships_a_stub_with_every_name():
