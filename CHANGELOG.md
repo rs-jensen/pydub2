@@ -8,6 +8,10 @@ What changed in each release.
 
 - Docstrings on the `AudioSegment` methods and properties that had none, like `from_file`, `append`, `apply_gain` and `dBFS`, and on `speedup`, `strip_silence` and `apply_mono_filter_to_each_channel`, so `help()` and editors show them.
 
+### Changed
+
+- `pan` and `apply_gain_stereo` scale each channel in one pass. On 3 minutes of 16 bit stereo they went from 0.15 s to 0.06 s here (pydub needs 0.24 s), and mono becomes stereo in 0.008 s against 0.18 s in pydub. `set_channels(2)` and `set_channels(1)` on 16 bit are 4 times faster, 0.034 s to 0.008 s and 0.027 s to 0.006 s. The bytes are the same.
+
 ### Fixed
 
 - A subclass of `AudioSegment` gets its own type back in the type hints, so `My.from_file(...)`, `My.silent(...)`, `my[100:200]` and methods like `my.fade_in(10)` are typed as `My`. They already gave a `My` when run. `set_channels` from mono to 3 or more channels now gives a `My` too, where it gave a plain `AudioSegment` like pydub.

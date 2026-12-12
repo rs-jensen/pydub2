@@ -418,14 +418,23 @@ def apply_gain_stereo(seg: _S, left_gain: float = 0.0, right_gain: float = 0.0) 
     
     note: mono audio segments will be converted to stereo
     """
+    w = seg.sample_width
+    stereo = {'channels': 2, 'frame_width': 2 * w}
+    # one pass per channel gives the bytes of the steps below
     if seg.channels == 1:
-        left = right = seg
-    elif seg.channels == 2:
+        return seg._spawn(data=_pydub2.tostereo(seg._data, w, db_to_float(left_gain), db_to_float(right_gain)),
+                          overrides=stereo)
+    if seg.channels == 2 and len(seg._data) % (2 * w) == 0 and not overrides(seg, "split_to_mono"):
+        parts = [_pydub2.mul(_pydub2.channel(seg._data, w, 2, c), w, db_to_float(g))
+                 for c, g in ((0, left_gain), (1, right_gain))]
+        return seg._spawn(data=_pydub2.interleave(parts, w, len(seg._data) // (2 * w)), overrides=stereo)
+
+    if seg.channels == 2:
         left, right = seg.split_to_mono()
-    
+
     l_mult_factor = db_to_float(left_gain)
     r_mult_factor = db_to_float(right_gain)
-    
+
     left_data = _pydub2.mul(left._data, left.sample_width, l_mult_factor)
     left_data = _pydub2.tostereo(left_data, left.sample_width, 1, 0)
     
