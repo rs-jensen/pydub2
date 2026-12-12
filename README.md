@@ -153,6 +153,7 @@ The bundled build is the tested one. The wheels use the versions in [THIRD_PARTY
 - [What pydub2 adds: streaming, numpy, loudness, speech detection and more](https://github.com/rs-jensen/pydub2/blob/main/docs/features.md)
 - [pydub2 next to pydub, soundfile, PyAV and others, with timings](https://github.com/rs-jensen/pydub2/blob/main/docs/comparison.md)
 - [Every difference from pydub 0.25.1](https://github.com/rs-jensen/pydub2/blob/main/docs/differences.md)
+- [What stays the same between releases](https://github.com/rs-jensen/pydub2/blob/main/docs/stability.md)
 - [Decoding files from other people](https://github.com/rs-jensen/pydub2/blob/main/docs/untrusted-files.md)
 - [Changelog](https://github.com/rs-jensen/pydub2/blob/main/CHANGELOG.md)
 - [Bundled libraries](https://github.com/rs-jensen/pydub2/blob/main/THIRD_PARTY.md) and [licensing](https://github.com/rs-jensen/pydub2/blob/main/docs/licensing.md)
