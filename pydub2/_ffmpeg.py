@@ -13,7 +13,7 @@ from io import BytesIO
 import pydub2
 from .exceptions import CouldntDecodeError, CouldntEncodeError, tagged
 from .logging_utils import log_conversion
-from .utils import _using, check_duration, extra_ffmpeg, limits, mediainfo_json, source, timeout, which
+from .utils import _using, both_demuxers, check_duration, extra_ffmpeg, get_prober_name, limits, mediainfo_json, source, timeout, which
 from .utils import run as run_command
 
 
@@ -89,7 +89,13 @@ def to_wav(converter, path=None, data=None, format=None, codec=None, parameters=
 def _to_wav(converter, path, data, format, codec, parameters, start_second, duration, lim, probe, bits):
     format = {"m4a": "mp4", "wave": "wav", "wma": "asf"}.get(format, format)
     opts = (["-f", format] if format else []) + (["-acodec", codec] if codec else [])
-    inp = source(path if path is not None else BytesIO(data), exe=find(converter))[0]
+    exe = find(converter)
+    if exe and not codec and probe and not bits:
+        with _using(converter):
+            prober = which(get_prober_name())
+        if prober:
+            both_demuxers(exe, prober)
+    inp = source(path if path is not None else BytesIO(data), exe=exe)[0]
     out = ["-vn", "-f", "wav"]
     # the caller knows what ffprobe would say
     if not codec and probe and bits:
