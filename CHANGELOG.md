@@ -19,6 +19,7 @@ What changed in each release.
 ### Changed
 
 - The wheel is 1.2 MB smaller, 1.9 MB instead of 3.1 MB on Linux x86_64. It no longer carries libsamplerate's best and fastest resamplers, which pydub2 never used.
+- `start_second` or `duration` on ogg vorbis or opus in webm, which go to ffmpeg, no longer run ffprobe first. ffprobe could only say fltp there, which pydub turns into 32 bit. 10 seconds out of a 10 minute ogg went from 0.94 s to 0.85 s here, the same as pydub.
 - Opus export from 44.1 kHz takes a third less time: 60 seconds of stereo went from 0.92 s to 0.61 s. The resampler inside libopusenc now uses a full sinc table for 44.1 to 48 kHz where it interpolated between table entries, which took half the time. The decoded audio differs from before by less than -75 dB.
 - `apply_mono_filter_to_each_channel` puts the channels back together with one slice per channel where it went sample by sample. A minute of stereo went from 0.5 s to 0.04 s, with the same bytes. pydub needs 0.5 s.
 

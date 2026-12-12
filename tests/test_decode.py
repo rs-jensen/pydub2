@@ -897,6 +897,17 @@ def test_vorbis_part_goes_to_ffmpeg(tmp_path):
         assert pydub2.AudioSegment.from_file(path, **kw).raw_data == AudioSegment.from_file(path, **kw).raw_data
 
 
+def test_vorbis_and_webm_part_without_ffprobe(tmp_path, monkeypatch):
+    # ffprobe only tells pydub to ask for 32 bit here, so it is not run
+    files = [make(tmp_path, "a.ogg", 2, "-c:a", "libvorbis"), make(tmp_path, "a.webm", 2, "-c:a", "libopus")]
+    want = [AudioSegment.from_file(path, start_second=0.05, duration=0.2).raw_data for path in files]
+    monkeypatch.setattr(pydub2.utils, "_run_prober", lambda *a: pytest.fail("ffprobe ran"))
+    for path, raw in zip(files, want):
+        assert pydub2.AudioSegment.from_file(path, start_second=0.05, duration=0.2).raw_data == raw
+        with open(path, "rb") as f:
+            assert pydub2.AudioSegment.from_file(f, start_second=0.05).raw_data == AudioSegment.from_file(path, start_second=0.05).raw_data
+
+
 def test_seek_back_after_the_end(tmp_path):
     for name, args in [("a.ogg", ["-c:a", "libvorbis"]), ("a.mp3", []), ("a.opus", []), ("a.flac", []), ("a.wav", [])]:
         d = _pydub2.Decoder(make(tmp_path, name, 2, *args))
