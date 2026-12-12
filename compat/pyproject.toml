@@ -12,15 +12,27 @@ license-files = ["LICENSE"]
 requires-python = ">=3.9"
 dependencies = ["pydub2>=0.1.0"]
 authors = [{ name = "Rasmus Stisen" }]
+keywords = ["pydub", "pydub2", "audio", "compatibility"]
 classifiers = [
     "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Multimedia :: Sound/Audio",
 ]
 
 [project.urls]
 Homepage = "https://github.com/rs-jensen/pydub2"
 Source = "https://github.com/rs-jensen/pydub2"
+Issues = "https://github.com/rs-jensen/pydub2/issues"
+Changelog = "https://github.com/rs-jensen/pydub2/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/rs-jensen/pydub2/blob/main/compat/README.md"
 
 [tool.hatch.build.targets.wheel]
 include = ["pydub2_compat.py"]
