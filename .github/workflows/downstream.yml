@@ -1,0 +1,39 @@
+name: downstream
+
+on:
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+  pull_request:
+    paths: [tools/downstream.py, .github/workflows/downstream.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    # the tests of packages that use pydub must fail the same way with pydub2 through pydub2-compat as with pydub
+    name: ${{ matrix.project }}
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [gradio, markitdown, audio-separator, realtimetts]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PIP_EXTRA_INDEX_URL: https://download.pytorch.org/whl/cpu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - timeout-minutes: 15
+        run: |
+          apt="sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30"
+          for i in 1 2 3; do
+            { timeout 120 $apt update || true; } && timeout 360 $apt install -y --no-install-recommends ffmpeg portaudio19-dev && break
+            [ "$i" = 3 ] && exit 1
+            sleep 10
+          done
+      - run: pip wheel --no-deps -w wheels . ./compat
+      - run: python tools/downstream.py ${{ matrix.project }} wheels/*.whl
