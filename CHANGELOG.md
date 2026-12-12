@@ -25,6 +25,7 @@ What changed in each release.
 
 ### Fixed
 
+- An mp3 export with a cover pydub refuses, like `cover=5` or `cover="x.txt"`, raises pydub's `AttributeError` or `TypeError` also when neither ffmpeg nor pydub2-mp3 is installed, and a good cover says ffmpeg is needed for it. Before, both said to install pydub2-mp3.
 - ogg vorbis with a broken page header in the middle (a few bytes missing or overwritten) goes to ffmpeg like pydub, which finds the next page and decodes on. Before, the built in decoder stopped there and gave only the audio before the damage, 187008 of pydub's 335872 frames in an 8 second file with 300 bytes missing. Without ffmpeg it raises `CouldntDecodeError`.
 - `start_second` or `duration` as a `numpy.float16` no longer gives a RuntimeWarning about an overflow in a cast.
 - `fade` with a `duration` of 100 ms or less and no `start` or `end` raises `ZeroDivisionError` like pydub, instead of giving the audio twice.

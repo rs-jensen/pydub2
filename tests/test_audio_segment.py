@@ -158,7 +158,9 @@ def same_mp3(a, b):
     import numpy as np
     x = pydub.AudioSegment.from_file(io.BytesIO(a), format="mp3")
     x = x.get_array_of_samples()[ffmpeg_lsf_extra(a) * x.channels:]
-    y = pydub2.AudioSegment.from_file(io.BytesIO(b), format="mp3").get_array_of_samples()
+    y = pydub2.AudioSegment.from_file(io.BytesIO(b), format="mp3")
+    # b comes from ffmpeg too when pydub2-mp3 is not installed
+    y = y.get_array_of_samples()[ffmpeg_lsf_extra(b) * y.channels:]
     assert abs(len(x) - len(y)) <= 2 * 1152
     n = min(len(x), len(y))
     x = np.array(x[:n], dtype=float)
