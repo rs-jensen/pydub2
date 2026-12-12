@@ -2,12 +2,17 @@
 
 [![PyPI](https://img.shields.io/pypi/v/pydub2)](https://pypi.org/project/pydub2/)
 [![tests](https://github.com/rs-jensen/pydub2/actions/workflows/test.yml/badge.svg)](https://github.com/rs-jensen/pydub2/actions/workflows/test.yml)
+[![Python](https://img.shields.io/pypi/pyversions/pydub2)](https://pypi.org/project/pydub2/)
+[![License](https://img.shields.io/pypi/l/pydub2)](https://github.com/rs-jensen/pydub2/blob/main/LICENSE)
+[![Downloads](https://img.shields.io/pypi/dm/pydub2)](https://pypi.org/project/pydub2/)
 
-pydub2 is an audio library for Python with the API of pydub 0.25.1 and a C++ core. It reads and writes wav, flac, ogg, opus and mp3 without ffmpeg, and it works on Python 3.13 and 3.14, where the `audioop` module that pydub needs is gone.
+pydub2 is an audio library for Python with the API of pydub 0.25.1 and a C++ core. It reads and writes wav, flac, ogg, opus and mp3 without ffmpeg, and aiff and opus in webm load without it too. It works on Python 3.13 and 3.14, where the `audioop` module that pydub needs is gone.
 
 It is an independent project. The API and most of the Python code come from [pydub](https://github.com/jiaaro/pydub) by James Robert, see the end of this page.
 
 ## Try it
+
+Coming from pydub? Change `from pydub import AudioSegment` to `from pydub2 import AudioSegment`. `python -m pydub2 doctor --scan .` first lists the lines in your project that behave differently. More in [Moving a project from pydub](https://github.com/rs-jensen/pydub2/blob/main/docs/migrating.md).
 
     pip install pydub2
 
@@ -39,12 +44,17 @@ pydub2 reads mp3 on its own. To write mp3 without ffmpeg, add the LAME encoder. 
 intro.export("intro.mp3", format="mp3", bitrate="192k")
 ```
 
+## Why pydub2
+
+I wanted to use pydub on Python 3.13 without `audioop-lts`, and on machines with no ffmpeg. pydub2 keeps the pydub 0.25.1 API and moves the slow parts to C++. On ten minutes of 16 bit stereo, `apply_gain` takes 0.065 s against 0.176 s in pydub, `fade` over the whole file 0.174 s against 1.632 s, and loading an mp3 peaks at 102 MiB against 305 MiB. A copy of pydub's own test suite runs against it. It is young, one person maintains it, and every known difference from pydub is listed in the differences page.
+
 ## Why you might want it
 
 - It works on Python 3.13 and 3.14 as it is. pydub 0.25.1 fails to import there unless you also install `audioop-lts`.
 - wav, flac, ogg, opus, mp3 and aiff need no ffmpeg and no ffprobe, and neither does opus in webm, which is what browsers record. m4a, aac, wma and video files still go to ffmpeg, and `pip install "pydub2[ffmpeg]"` fetches one from PyPI if you have none.
 - A file is decoded straight from disk into the result, so loading needs about the size of the decoded audio and little more.
 - The sample loops are in C++, so the slow parts of pydub are a lot faster.
+- The whole public API has type hints and the package ships a `py.typed` marker, so mypy and your editor know the types.
 
 Ten minutes of 16 bit stereo:
 
@@ -88,7 +98,6 @@ Where pydub raises `audioop.error` or `wave.Error`, pydub2 raises `ValueError`. 
 Not there yet:
 
 - m4a, aac, wma and video files need ffmpeg, and so do aiff-c files of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`.
-- No type hints yet. There is no `py.typed`.
 
 pydub2 is young code. The first release was in November 2026 and one person maintains it, me. So far I have checked it like this:
 
@@ -139,6 +148,7 @@ The bundled build is the tested one. The wheels use the versions in [THIRD_PARTY
 
 ## More
 
+- [Contributing and reporting differences](https://github.com/rs-jensen/pydub2/issues)
 - [Moving a project from pydub](https://github.com/rs-jensen/pydub2/blob/main/docs/migrating.md)
 - [What pydub2 adds: streaming, numpy, loudness, speech detection and more](https://github.com/rs-jensen/pydub2/blob/main/docs/features.md)
 - [pydub2 next to pydub, soundfile, PyAV and others, with timings](https://github.com/rs-jensen/pydub2/blob/main/docs/comparison.md)

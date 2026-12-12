@@ -11,7 +11,7 @@ license = "LGPL-2.0-or-later AND MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.9"
 authors = [{ name = "Rasmus Stisen" }]
-keywords = ["mp3", "lame", "pydub2", "audio", "encoder"]
+keywords = ["mp3", "lame", "pydub2", "pydub", "audio", "encoder"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -20,6 +20,13 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "Programming Language :: C",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Multimedia :: Sound/Audio :: Conversion",
 ]
 
@@ -28,6 +35,8 @@ Homepage = "https://github.com/rs-jensen/pydub2"
 Source = "https://github.com/rs-jensen/pydub2/tree/HEAD/mp3"
 LAME = "https://lame.sourceforge.io"
 Issues = "https://github.com/rs-jensen/pydub2/issues"
+Changelog = "https://github.com/rs-jensen/pydub2/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/rs-jensen/pydub2/blob/main/mp3/README.md"
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
