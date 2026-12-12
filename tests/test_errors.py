@@ -238,6 +238,17 @@ def test_cover_errors_like_pydub(kw):
     assert got is not None and got == bad_call("pydub", call)
 
 
+# pydub checks the cover before it runs ffmpeg, so a bad cover raises its error also with no way to write mp3
+@pytest.mark.parametrize("kw", [kw for kw in COVERS if kw["format"] == "mp3"])
+def test_cover_errors_like_pydub_without_an_encoder(monkeypatch, kw):
+    def call(AS):
+        AS.silent(100).export(io.BytesIO(), **kw)
+    want = bad_call("pydub", call)
+    monkeypatch.setattr(pydub2.AudioSegment, "converter", "no-such-ffmpeg")
+    monkeypatch.setattr(pydub2._mp3, "available", lambda: False)
+    assert bad_call("pydub2", call) == want
+
+
 ARGS = [dict(bitrate=1.5), dict(bitrate=["64k"]), dict(codec=5), dict(codec=["x"]), dict(parameters=5),
         dict(parameters=["-ac", 1]), dict(parameters=[None]), dict(parameters=0)]
 

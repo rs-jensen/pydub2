@@ -152,6 +152,15 @@ def _to_wav(converter, path, data, format, codec, parameters, start_second, dura
     return bytes(wav)
 
 
+COVERS = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff")
+
+
+# whether from_wav takes this cover for an mp3, the errors for one it does not take come from there
+def cover_ok(cover):
+    return isinstance(cover, (str, os.PathLike)) and isinstance(os.fspath(cover), str) and \
+        os.fspath(cover).lower().endswith(COVERS)
+
+
 def from_wav(converter, wav, format, codec=None, bitrate=None, parameters=None, tags=None,
              id3v2_version="4", cover=None, why=None):
     codec = codec or {"ogg": "libvorbis"}.get(format)
@@ -160,7 +169,7 @@ def from_wav(converter, wav, format, codec=None, bitrate=None, parameters=None, 
     if cover is not None:
         if isinstance(cover, os.PathLike):
             cover = os.fspath(cover)
-        if not cover.lower().endswith((".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff")) or format != "mp3":
+        if not cover.lower().endswith(COVERS) or format != "mp3":
             raise AttributeError("Currently cover images are only supported by MP3 files. "
                                  "The allowed image formats are: .tif, .jpg, .bmp, .jpeg and .png.")
         args += ["-protocol_whitelist", "file", "-i", "file:" + cover, "-map", "0", "-map", "1", "-c:v", "mjpeg"]
