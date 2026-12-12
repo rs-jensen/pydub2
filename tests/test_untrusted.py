@@ -124,7 +124,7 @@ def test_first_load_lists_the_demuxers_of_ffmpeg_and_ffprobe_at_once(monkeypatch
         if "-demuxers" in cmd:
             start = time.monotonic()
             time.sleep(0.3)
-            spans[os.path.basename(cmd[0])] = (start, time.monotonic())
+            spans[os.path.splitext(os.path.basename(cmd[0]))[0].lower()] = (start, time.monotonic())
         return real(cmd, data, **kw)
 
     monkeypatch.setattr(utils, "run", slow)
@@ -134,7 +134,7 @@ def test_first_load_lists_the_demuxers_of_ffmpeg_and_ffprobe_at_once(monkeypatch
     finally:
         utils.allowed_demuxers.cache_clear()
     assert len(seg) >= 1000
-    (a, b), (c, d) = spans[os.path.basename(ffmpeg)], spans[os.path.basename(shutil.which("ffprobe"))]
+    (a, b), (c, d) = spans["ffmpeg"], spans["ffprobe"]
     assert a < d and c < b
 
 
