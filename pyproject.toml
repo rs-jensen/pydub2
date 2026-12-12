@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pydub2"
-version = "0.1.0"
+version = "0.2.0"
 description = "The pydub API on a C++ core. wav, flac, ogg, opus, mp3 and aiff load without ffmpeg."
 readme = "README.md"
 license = "MIT"

@@ -130,7 +130,7 @@ You need pkg-config and the development files for ogg, flac, vorbis, opus, opusf
 
 Pass the option through scikit-build-core, either as a config setting or in `CMAKE_ARGS`. With `--no-build-isolation` pip can't download the build tools, so install `scikit-build-core` and `nanobind` first:
 
-    pip install --no-build-isolation -C cmake.define.PYDUB2_SYSTEM_LIBS=ON pydub2-0.1.0.tar.gz
+    pip install --no-build-isolation -C cmake.define.PYDUB2_SYSTEM_LIBS=ON pydub2-0.2.0.tar.gz
     CMAKE_ARGS=-DPYDUB2_SYSTEM_LIBS=ON pip install --no-build-isolation .
 
 `pydub2-mp3` takes the same option and then uses the system `libmp3lame` (`apt install libmp3lame-dev`), see its [README](https://github.com/rs-jensen/pydub2/blob/main/mp3/README.md#building-with-the-system-lame).

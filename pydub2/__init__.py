@@ -14,4 +14,4 @@ ffmpeg_timeout = None
 from .audio_segment import AudioSegment
 from .utils import read_tags
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
