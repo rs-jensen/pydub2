@@ -729,6 +729,7 @@ class AudioSegment(object):
 
     @property
     def array_type(self) -> str:
+        """The array typecode of get_array_of_samples for this sample width, like 'h' for 16 bit."""
         return get_array_type(self.sample_width * 8)
 
     def __len__(self) -> int:
@@ -940,6 +941,7 @@ class AudioSegment(object):
 
     @classmethod
     def empty(cls: Type[_S]) -> _S:
+        """An empty segment: 0 ms, mono, 8 bit, 1 Hz."""
         return cls(b'', metadata={
             "channels": 1,
             "sample_width": 1,
@@ -962,6 +964,10 @@ class AudioSegment(object):
 
     @classmethod
     def from_mono_audiosegments(cls: Type[_S], *mono_segments: AudioSegment, fill_up: bool = False) -> _S:
+        """
+        Puts mono segments together as the channels of one segment. They must have the same frame rate and sample
+        width. With fill_up=True a shorter one is padded with silence, otherwise they must be the same length.
+        """
         if not len(mono_segments):
             raise ValueError("At least one AudioSegment instance is required")
 
@@ -997,6 +1003,10 @@ class AudioSegment(object):
     def from_file_using_temporary_files(cls: Type[_S], file: AudioFile, format: Optional[str] = None, codec: Optional[str] = None,
                                         parameters: Optional[List[str]] = None, start_second: Optional[float] = None,
                                         duration: Optional[float] = None, **kwargs: Any) -> _S:
+        """
+        Like from_file, but hands the file to ffmpeg through temporary files, as pydub's function of the same name
+        does.
+        """
         # pydub gives 16 bit for what it hands to ffmpeg here, as it does not ask ffprobe for the width
         return cls._load(True, file, format, codec, parameters, start_second, duration, **kwargs)
 
@@ -1004,6 +1014,11 @@ class AudioSegment(object):
     def from_file(cls: Type[_S], file: AudioFile, format: Optional[str] = None, codec: Optional[str] = None,
                   parameters: Optional[List[str]] = None, start_second: Optional[float] = None,
                   duration: Optional[float] = None, **kwargs: Any) -> _S:
+        """
+        Loads a path or a binary file object. wav, flac, ogg, opus, mp3, aiff and opus in webm load without ffmpeg,
+        the other formats need it. start_second and duration load only that part. Raises CouldntDecodeError when the
+        file cannot be read.
+        """
         return cls._load(False, file, format, codec, parameters, start_second, duration, **kwargs)
 
     @classmethod
@@ -1369,22 +1384,27 @@ class AudioSegment(object):
 
     @classmethod
     def from_mp3(cls: Type[_S], file: AudioFile, parameters: Optional[List[str]] = None) -> _S:
+        """from_file with format='mp3'."""
         return cls.from_file(file, 'mp3', parameters=parameters)
 
     @classmethod
     def from_flv(cls: Type[_S], file: AudioFile, parameters: Optional[List[str]] = None) -> _S:
+        """from_file with format='flv'. Needs ffmpeg."""
         return cls.from_file(file, 'flv', parameters=parameters)
 
     @classmethod
     def from_ogg(cls: Type[_S], file: AudioFile, parameters: Optional[List[str]] = None) -> _S:
+        """from_file with format='ogg'."""
         return cls.from_file(file, 'ogg', parameters=parameters)
 
     @classmethod
     def from_wav(cls: Type[_S], file: AudioFile, parameters: Optional[List[str]] = None) -> _S:
+        """from_file with format='wav'."""
         return cls.from_file(file, 'wav', parameters=parameters)
 
     @classmethod
     def from_raw(cls: Type[_S], file: AudioFile, **kwargs: Any) -> _S:
+        """Loads raw pcm. Needs sample_width, frame_rate and channels as keyword arguments."""
         return cls.from_file(file, 'raw', sample_width=kwargs['sample_width'], frame_rate=kwargs['frame_rate'],
                              channels=kwargs['channels'])
 
@@ -1572,10 +1592,15 @@ class AudioSegment(object):
                    frame_rate=frame_rate, channels=array.shape[1] if array.ndim == 2 else 1)
 
     def to_numpy(self) -> numpy.ndarray:
+        """
+        The samples as an array of shape (frames, channels) in the segment's integer type, int8, int16 or int32.
+        Needs numpy.
+        """
         import numpy as np
         return np.frombuffer(self._data, dtype="int%d" % (self.sample_width * 8)).reshape(-1, self.channels).copy()
 
     def get_frame(self, index: int) -> bytes:
+        """The bytes of frame number index, one sample per channel."""
         frame_start = index * self.frame_width
         frame_end = frame_start + self.frame_width
         return self._data[frame_start:frame_end]
@@ -1591,6 +1616,7 @@ class AudioSegment(object):
             return float(len(self._data) // self.frame_width)
 
     def set_sample_width(self: _S, sample_width: int) -> _S:
+        """The same audio with 1, 2, 3 or 4 bytes per sample. 3 is kept as 4, as in pydub."""
         if sample_width == self.sample_width:
             return self
 
@@ -1637,6 +1663,10 @@ class AudioSegment(object):
                            overrides={'frame_rate': frame_rate})
 
     def set_channels(self: _S, channels: int) -> _S:
+        """
+        The same audio with this many channels. Stereo to mono averages the two, mono to stereo copies it, and mono
+        to more channels copies it to each. Other changes raise ValueError.
+        """
         if channels == self.channels:
             return self
 
@@ -1666,6 +1696,7 @@ class AudioSegment(object):
                                'frame_width': frame_width})
 
     def split_to_mono(self: _S) -> List[_S]:
+        """One mono segment per channel."""
         if self.channels == 1:
             return [self]
 
@@ -1680,10 +1711,12 @@ class AudioSegment(object):
 
     @property
     def rms(self) -> int:
+        """The root mean square of all samples."""
         return _pydub2.rms(self._data, self.sample_width)
 
     @property
     def dBFS(self) -> float:
+        """The rms in dB relative to full scale, -inf for silence."""
         rms = self.rms
         if not rms:
             return -float("infinity")
@@ -1691,10 +1724,12 @@ class AudioSegment(object):
 
     @property
     def max(self) -> int:
+        """The largest absolute sample value."""
         return _pydub2.max(self._data, self.sample_width)
 
     @property
     def max_possible_amplitude(self) -> float:
+        """Half of 2 ** bits per sample, 32768.0 for 16 bit."""
         bits = self.sample_width * 8
         max_possible_val = (2 ** bits)
 
@@ -1703,6 +1738,7 @@ class AudioSegment(object):
 
     @property
     def max_dBFS(self) -> float:
+        """The peak in dB relative to full scale."""
         return ratio_to_db(self.max, self.max_possible_amplitude)
 
     def loudness(self) -> float:
@@ -1712,6 +1748,7 @@ class AudioSegment(object):
 
     @property
     def duration_seconds(self) -> float:
+        """The length in seconds."""
         return self.frame_rate and self.frame_count() / self.frame_rate or 0.0
 
     def get_dc_offset(self, channel: int = 1) -> float:
@@ -1771,6 +1808,10 @@ class AudioSegment(object):
         return self._spawn(data=data)
 
     def apply_gain(self: _S, volume_change: float) -> _S:
+        """
+        The audio volume_change dB louder, or quieter when it is negative. Samples past full scale are clipped. seg
+        + 6 does the same.
+        """
         return self._spawn(data=_pydub2.mul(self._data, self.sample_width,
                                             db_to_float(float(volume_change))))
 
@@ -1843,6 +1884,10 @@ class AudioSegment(object):
         return spawn(data=_pydub2.mix(head, seg1, seg2, sample_width, pos, gain))
 
     def append(self: _S, seg: AudioSegment, crossfade: float = 100) -> _S:
+        """
+        seg after this segment, with crossfade ms (100 by default) where the end of this one fades into the start of
+        seg. seg + other appends without a crossfade.
+        """
         seg1, seg2 = AudioSegment._sync(self, seg)
 
         if not crossfade:
@@ -2004,12 +2049,15 @@ class AudioSegment(object):
         return self._spawn(data=output)
 
     def fade_out(self: _S, duration: float) -> _S:
+        """Fades the last duration ms out to silence."""
         return self.fade(to_gain=-120, duration=duration, end=float('inf'))
 
     def fade_in(self: _S, duration: float) -> _S:
+        """Fades the first duration ms in from silence."""
         return self.fade(from_gain=-120, duration=duration, start=0)
 
     def reverse(self: _S) -> _S:
+        """The audio played backwards."""
         return self._spawn(
             data=_pydub2.reverse(self._data, self.sample_width)
         )

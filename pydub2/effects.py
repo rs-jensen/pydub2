@@ -29,6 +29,7 @@ if sys.version_info >= (3, 0):
 
 @register_pydub_effect
 def apply_mono_filter_to_each_channel(seg: _S, filter_fn: Callable[[AudioSegment], AudioSegment]) -> _S:
+    """Runs filter_fn on each channel as a mono segment and puts the channels back together."""
     n_channels = seg.channels
 
     channel_segs = [filter_fn(channel_seg) for channel_seg in seg.split_to_mono()]
@@ -74,6 +75,10 @@ def normalize(seg: _S, headroom: float = 0.1, target_lufs: Optional[float] = Non
 
 @register_pydub_effect
 def speedup(seg: _S, playback_speed: float = 1.5, chunk_size: int = 150, crossfade: int = 25) -> _S:
+    """
+    Plays playback_speed times faster at the same pitch by cutting a piece out after every chunk_size ms and
+    crossfading the cuts. time_stretch sounds smoother.
+    """
     # we will keep audio in 150ms chunks since one waveform at 20Hz is 50ms long
     # (20 Hz is the lowest frequency audible to humans)
 
@@ -203,6 +208,10 @@ def pitch_shift(seg: _S, semitones: float) -> _S:
 
 @register_pydub_effect
 def strip_silence(seg: _S, silence_len: int = 1000, silence_thresh: float = -16, padding: int = 100) -> _S:
+    """
+    Cuts silence longer than silence_len ms out of the audio. What is left keeps padding ms of silence on each side
+    and is joined with a crossfade of padding / 2 ms. silence_thresh is in dBFS.
+    """
     if padding > silence_len:
         raise InvalidDuration("padding cannot be longer than silence_len")
 
