@@ -169,28 +169,32 @@ static inline int gain1(int x, double factor, bool &nan) {
     return floored<W>((double)x * factor, nan);
 }
 
+// the scaled value of every one or two byte sample, so a long run looks each one up. false if one is not a number
+template <size_t W>
+static bool gain_table(double factor, std::vector<std::conditional_t<W == 1, int8_t, int16_t>> &table) {
+    using T = std::conditional_t<W == 1, int8_t, int16_t>;
+    table.resize((size_t)1 << (8 * W));
+    bool bad = false;
+    for (size_t u = 0; u < table.size(); u++) {
+        table[u] = (T)gain1<W>(W == 1 ? (int8_t)(uint8_t)u : (int16_t)(uint16_t)u, factor, bad);
+    }
+    return !bad;
+}
+
 // count samples scaled from in to out, they may be the same memory. true if one of them came out not a number
 template <size_t W>
 static bool gain_run(const char *in, char *out, size_t count, double factor) {
     bool nan = false;
     if constexpr (W < 3) {
         // one and two byte samples take few values, so each is worked out once
-        if (count >= (size_t)2 << (8 * W)) {
-            using T = std::conditional_t<W == 1, int8_t, int16_t>;
-            std::vector<T> table((size_t)1 << (8 * W));
-            bool bad = false;
-            for (size_t u = 0; u < table.size(); u++) {
-                table[u] = (T)gain1<W>(W == 1 ? (int8_t)(uint8_t)u : (int16_t)(uint16_t)u, factor, bad);
+        std::vector<std::conditional_t<W == 1, int8_t, int16_t>> table;
+        if (count >= (size_t)2 << (8 * W) && gain_table<W>(factor, table)) {
+            for (size_t k = 0; k < count; k++) {
+                std::conditional_t<W == 1, uint8_t, uint16_t> u;
+                memcpy(&u, in + k * W, W);
+                memcpy(out + k * W, &table[u], W);
             }
-            if (!bad) {
-                for (size_t k = 0; k < count; k++) {
-                    std::conditional_t<W == 1, uint8_t, uint16_t> u;
-                    memcpy(&u, in + k * W, W);
-                    T v = table[u];
-                    memcpy(out + k * W, &v, W);
-                }
-                return false;
-            }
+            return false;
         }
     }
     for (size_t k = 0; k < count; k++) {
@@ -457,6 +461,14 @@ void tomono(std::string_view data, size_t width, double lfac, double rfac, const
     bool nan = false;
     by_width(width, [&](auto w) {
         constexpr size_t W = decltype(w)::value;
+        if (lfac == 0.5 && rfac == 0.5) {
+            // the halves add up exactly in a double, so the floor of their sum is the floor of half the sum
+            for (size_t i = 0; i < data.size(); i += W * 2) {
+                long long sum = (long long)get(&data[i], W) + get(&data[i + W], W);
+                put(out + i / 2, W, (int)(sum >> 1));
+            }
+            return;
+        }
         for (size_t i = 0; i < data.size(); i += W * 2) {
             double val = (double)get(&data[i], W) * lfac + (double)get(&data[i + W], W) * rfac;
             put(out + i / 2, W, floored<W>(val, nan));
@@ -473,6 +485,18 @@ void tostereo(std::string_view data, size_t width, double lfac, double rfac, con
     bool nan = false;
     by_width(width, [&](auto w) {
         constexpr size_t W = decltype(w)::value;
+        if constexpr (W < 3) {
+            std::vector<std::conditional_t<W == 1, int8_t, int16_t>> left, right;
+            if (data.size() / W >= (size_t)2 << (8 * W) && gain_table<W>(lfac, left) && gain_table<W>(rfac, right)) {
+                for (size_t i = 0; i < data.size(); i += W) {
+                    std::conditional_t<W == 1, uint8_t, uint16_t> u;
+                    memcpy(&u, &data[i], W);
+                    memcpy(out + i * 2, &left[u], W);
+                    memcpy(out + i * 2 + W, &right[u], W);
+                }
+                return;
+            }
+        }
         for (size_t i = 0; i < data.size(); i += W) {
             int val = get(&data[i], W);
             put(out + i * 2, W, gain1<W>(val, lfac, nan));

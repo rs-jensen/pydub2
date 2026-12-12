@@ -208,3 +208,30 @@ def test_white_noise():
     a = generators.WhiteNoise(sample_rate=8000).to_audio_segment(250)
     assert len(a) == 250
     assert (a.channels, a.frame_rate, a.sample_width) == (1, 8000, 2)
+
+
+@pytest.mark.parametrize("width", [1, 2, 4])
+@pytest.mark.parametrize("channels", [1, 2])
+def test_stereo_gain_and_channels_on_long_audio(width, channels):
+    # long enough for the lookup tables of tostereo, full scale noise so the gains clip
+    rng = random.Random(width * 10 + channels)
+    kw = dict(data=rng.randbytes(width * channels * 140000), sample_width=width, frame_rate=44100, channels=channels)
+    new, old = AudioSegment(**kw), OldSegment(**kw)
+    for left, right in [(3, -6), (12, 0), (-120, 30), (0, 0)]:
+        same(effects.apply_gain_stereo(new, left, right), old_effects.apply_gain_stereo(old, left, right))
+    same(new.set_channels(3 - channels), old.set_channels(3 - channels))
+    if channels == 2:
+        same(effects.pan(new, -0.4), old_effects.pan(old, -0.4))
+
+
+@pytest.mark.parametrize("channels", [1, 2])
+def test_apply_gain_stereo_makes_one_pass_per_channel(channels, monkeypatch):
+    # pydub splits, scales, widens and adds, six passes over the audio where one per channel gives the same bytes
+    new, old = pair(channels=channels)
+    want = old_effects.apply_gain_stereo(old, 3, -6)
+
+    def boom(*a):
+        raise AssertionError("an extra pass")
+    for name in ("add", "mul") if channels == 1 else ("add", "tostereo"):
+        monkeypatch.setattr(_pydub2, name, boom)
+    same(effects.apply_gain_stereo(new, 3, -6), want)
