@@ -4,20 +4,7 @@ What changed in each release.
 
 ## [Unreleased]
 
-### Added
-
-- Docstrings on the `AudioSegment` methods and properties that had none, like `from_file`, `append`, `apply_gain` and `dBFS`, and on `speedup`, `strip_silence` and `apply_mono_filter_to_each_channel`, so `help()` and editors show them.
-
-### Changed
-
-- `pan` and `apply_gain_stereo` scale each channel in one pass. On 3 minutes of 16 bit stereo they went from 0.15 s to 0.06 s here (pydub needs 0.24 s), and mono becomes stereo in 0.008 s against 0.18 s in pydub. `set_channels(2)` and `set_channels(1)` on 16 bit are 4 times faster, 0.034 s to 0.008 s and 0.027 s to 0.006 s. The bytes are the same.
-
-### Fixed
-
-- A subclass of `AudioSegment` gets its own type back in the type hints, so `My.from_file(...)`, `My.silent(...)`, `my[100:200]` and methods like `my.fade_in(10)` are typed as `My`. They already gave a `My` when run. `set_channels` from mono to 3 or more channels now gives a `My` too, where it gave a plain `AudioSegment` like pydub.
-- The effects called as functions, like `effects.normalize(my)`, and `split_on_silence`, `split_on_speech`, `make_chunks`, `stereo_to_ms` and `ms_to_stereo` are typed to give a `My` back for a `My` too. `stereo_to_ms`, `ms_to_stereo` and `eq` with `channel_mode` `"M+S"`, `"M"` or `"S"` now give a `My` when run, where they gave a plain `AudioSegment` like pydub.
-
-## [0.2.0] - 2026-12-12
+## [0.2.0] - 2026-12-18
 
 ### Added
 
@@ -30,6 +17,7 @@ What changed in each release.
 - opus in webm and matroska, what a browser's MediaRecorder records in Chrome and Firefox, loads without ffmpeg, also with `start_second`, `duration` and `stream`. 30 seconds load in 0.07 s against 0.26 s through ffmpeg. The samples are libopus's, like for an opus file, and the length is ffmpeg's, with the pre-skip and `DiscardPadding` handled the way ffmpeg 9 does. webm with vorbis or with more than one audio track still goes to ffmpeg, and so does a webm with a broken element before its last Cluster, where ffmpeg goes on from the next Cluster.
 - `export(format="webm")` writes opus in webm without ffmpeg when there are no tags, cover or parameters. 30 seconds take 0.45 s against 0.62 s through ffmpeg, and the file decodes to the same samples as the opus export.
 - `pydub2.read_tags(path)` gives the tags of a file as a dict, the same as the `"TAG"` entry of `mediainfo`. It also takes an open file, gives `{}` for a file without tags and raises `FileNotFoundError` for a missing file, where `mediainfo` gives `{}`.
+- Docstrings on the `AudioSegment` methods and properties that had none, like `from_file`, `append`, `apply_gain` and `dBFS`, and on `speedup`, `strip_silence` and `apply_mono_filter_to_each_channel`, so `help()` and editors show them.
 
 ### Changed
 
@@ -38,6 +26,7 @@ What changed in each release.
 - `start_second` or `duration` on ogg vorbis or opus in webm, which go to ffmpeg, no longer run ffprobe first. ffprobe could only say fltp there, which pydub turns into 32 bit. 10 seconds out of a 10 minute ogg went from 0.94 s to 0.85 s here, the same as pydub.
 - Opus export from 44.1 kHz takes a third less time: 60 seconds of stereo went from 0.92 s to 0.61 s. The resampler inside libopusenc now uses a full sinc table for 44.1 to 48 kHz where it interpolated between table entries, which took half the time. The decoded audio differs from before by less than -75 dB.
 - `apply_mono_filter_to_each_channel` puts the channels back together with one slice per channel where it went sample by sample. A minute of stereo went from 0.5 s to 0.04 s, with the same bytes. pydub needs 0.5 s.
+- `pan` and `apply_gain_stereo` scale each channel in one pass. On 3 minutes of 16 bit stereo they went from 0.15 s to 0.06 s here (pydub needs 0.24 s), and mono becomes stereo in 0.008 s against 0.18 s in pydub. `set_channels(2)` and `set_channels(1)` on 16 bit are 4 times faster, 0.034 s to 0.008 s and 0.027 s to 0.006 s. The bytes are the same.
 
 ### Fixed
 
@@ -59,6 +48,8 @@ What changed in each release.
 - `set_frame_rate` with a numpy integer of 2**31 or more raises `OverflowError` like pydub, not `TypeError`.
 - `AudioSegment(data=file)` loads a reader whose `read()` gives data and then `None` when `max_file_size` is set, like it does without the limit.
 - `loudness`, `normalize(target_lufs=...)`, `detect_speech` and `split_on_speech` work on a segment with a whole float frame rate like `44100.0`, instead of raising `TypeError`.
+- A subclass of `AudioSegment` gets its own type back in the type hints, so `My.from_file(...)`, `My.silent(...)`, `my[100:200]` and methods like `my.fade_in(10)` are typed as `My`. They already gave a `My` when run. `set_channels` from mono to 3 or more channels now gives a `My` too, where it gave a plain `AudioSegment` like pydub.
+- The effects called as functions, like `effects.normalize(my)`, and `split_on_silence`, `split_on_speech`, `make_chunks`, `stereo_to_ms` and `ms_to_stereo` are typed to give a `My` back for a `My` too. `stereo_to_ms`, `ms_to_stereo` and `eq` with `channel_mode` `"M+S"`, `"M"` or `"S"` now give a `My` when run, where they gave a plain `AudioSegment` like pydub.
 
 ## [0.1.0] - 2026-11-19
 
