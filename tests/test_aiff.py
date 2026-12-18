@@ -722,3 +722,21 @@ def test_wav_still_loads_and_is_untouched(tmp_path):
     seg = pydub2.generators.Sine(440, sample_rate=16000).to_audio_segment(duration=500)
     wav = seg.export(format="wav").read()
     assert sig(AudioSegment.from_file(io.BytesIO(wav)))[4] == seg.raw_data
+
+
+def test_mediainfo_with_many_chunks_before_comm(noffmpeg, tmp_path):
+    buf = io.BytesIO()
+    AudioSegment.silent(100, frame_rate=8000).export(buf, format="aiff")
+    data = buf.getvalue()
+    many = b"junk\0\0\0\0" * 20000
+    path = tmp_path / "many.aiff"
+    path.write_bytes(b"FORM" + struct.pack(">I", len(data) - 8 + len(many)) + b"AIFF" + many + data[12:])
+    assert len(AudioSegment.from_file(str(path))) == 100
+    assert pydub2.utils.mediainfo(str(path))["codec_name"] == "pcm_s16be"
+
+
+@pytest.mark.parametrize("ext", ["aiff", "aif", "AIFF"])
+def test_export_takes_aiff_from_the_name(noffmpeg, tmp_path, ext):
+    path = tmp_path / ("a." + ext)
+    AudioSegment.silent(100).export(str(path)).close()
+    assert path.read_bytes()[:4] == b"FORM"

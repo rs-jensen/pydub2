@@ -100,8 +100,8 @@ def report():
         "python": platform.python_version(),
         "platform": platform.platform(),
         # strict mode reads and writes all but wav through ffmpeg
-        "read_natively": ["wav"] if pydub2.strict else ["wav", "flac", "ogg", "opus", "mp3", "aiff"],
-        "write_natively": ["wav"] if pydub2.strict else ["wav", "flac", "ogg", "opus"] + (["mp3"] if mp3 else []),
+        "read_natively": ["wav"] if pydub2.strict else ["wav", "flac", "ogg", "opus", "mp3", "aiff", "webm"],
+        "write_natively": ["wav"] if pydub2.strict else ["wav", "flac", "ogg", "opus", "aiff", "webm"] + (["mp3"] if mp3 else []),
         "pydub2_mp3": mp3,
         "ffmpeg": ffmpeg,
         "ffprobe": ffprobe,

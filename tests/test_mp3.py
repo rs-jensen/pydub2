@@ -10,7 +10,7 @@ import wave
 import numpy as np
 import pytest
 
-from ffmpeg_quirks import ffmpeg_lsf_extra, fix_ffmpeg_lsf_delay
+from ffmpeg_quirks import ffmpeg_lsf_extra, fix_ffmpeg_lsf_delay, lame_snr_floor
 from pydub2 import AudioSegment, _ffmpeg, _mp3
 
 pydub = pytest.importorskip("pydub")
@@ -76,11 +76,12 @@ cases = [
 @pytest.mark.parametrize("name,make,kw", cases, ids=[c[0] for c in cases])
 def test_same_as_ffmpeg(name, make, kw):
     seg = chirp(**make)
-    ref, a = decode(oracle(seg).export(format="mp3", **kw).read())
+    theirs = oracle(seg).export(format="mp3", **kw).read()
+    ref, a = decode(theirs)
     got, b = decode(ours(seg, **kw))
     assert (got.frame_rate, got.channels) == (ref.frame_rate, ref.channels)
     assert len(b) == len(a) == len(seg.raw_data) // seg.sample_width
-    assert snr(a, b) > 60
+    assert snr(a, b) > lame_snr_floor(theirs, 60)
 
 
 @has_mp3
@@ -94,9 +95,10 @@ def test_versions():
 @has_ff
 def test_five_seconds_same_as_ffmpeg():
     seg = chirp(secs=5.0)
-    _, a = decode(oracle(seg).export(format="mp3", bitrate="192k").read())
+    theirs = oracle(seg).export(format="mp3", bitrate="192k").read()
+    _, a = decode(theirs)
     _, b = decode(seg.export(format="mp3", bitrate="192k").read())
-    assert snr(a, b) > 60
+    assert snr(a, b) > lame_snr_floor(theirs, 60)
 
 
 # resamplers differ per ffmpeg build
@@ -114,14 +116,15 @@ conversions = [
 @pytest.mark.parametrize("name,make,params,least", conversions, ids=[c[0] for c in conversions])
 def test_conversions_like_ffmpeg(name, make, params, least):
     seg = chirp(**make)
-    ref, a = decode(oracle(seg).export(format="mp3", parameters=params).read())
+    theirs = oracle(seg).export(format="mp3", parameters=params).read()
+    ref, a = decode(theirs)
     got, b = decode(ours(seg, parameters=params))
     assert (got.frame_rate, got.channels) == (ref.frame_rate, ref.channels)
     # different resamplers, a frame or two either way
     assert abs(len(a) - len(b)) <= 2 * got.channels
     n = min(len(a), len(b))
     # two encodes of a slightly different input differ by the coding noise, so only check it is the same sound
-    assert snr(a[:n], b[:n]) > least
+    assert snr(a[:n], b[:n]) > lame_snr_floor(theirs, least)
 
 
 # the chirp stays below the new nyquist, so the snr above passes a resampler without a low-pass too

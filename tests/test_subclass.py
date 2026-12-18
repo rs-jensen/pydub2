@@ -207,3 +207,18 @@ def test_subclass_gets_its_own_type_back_from_eq(mode):
     import pydub2.scipy_effects  # noqa: F401
     s = Sub.silent(300, frame_rate=8000).set_channels(2)
     assert type(s.eq(1000, channel_mode=mode)) is Sub
+
+
+class Plain(pydub2.AudioSegment):
+    def __init__(self, data=None, metadata=None):
+        super().__init__(data=data, metadata=metadata)
+
+
+def test_subclass_that_only_takes_data_and_metadata():
+    mono = Sine(440).to_audio_segment(300)
+    sub = Plain(mono.raw_data, {"sample_width": 2, "frame_rate": 44100, "channels": 1, "frame_width": 2})
+    calls = [lambda s: s.set_channels(4), lambda s: pydub2.utils.stereo_to_ms(s.set_channels(2)),
+             lambda s: pydub2.utils.ms_to_stereo(s.set_channels(2))]
+    for call in calls:
+        got, want = call(sub), call(mono)
+        assert type(got) is Plain and got == want

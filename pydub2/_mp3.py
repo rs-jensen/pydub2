@@ -124,7 +124,7 @@ def encode(data, rate, channels, width, bitrate=None, tags=None, id3v2_version="
     art = None
     if cover is not None:
         # lame takes jpeg, png and gif. The other image types pydub allows go to ffmpeg, which says what is missing
-        if not os.fspath(cover).lower().endswith((".jpg", ".jpeg", ".png")):
+        if not isinstance(cover, (str, os.PathLike)) or not os.fspath(cover).lower().endswith((".jpg", ".jpeg", ".png")):
             return None
         try:
             with open(cover, "rb") as f:

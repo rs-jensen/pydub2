@@ -4,7 +4,7 @@ What changed in each release.
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-18
+## [0.2.0] - 2026-12-19
 
 ### Added
 
@@ -13,6 +13,8 @@ What changed in each release.
 - mp3 export with a jpeg or png `cover` works without ffmpeg when `pydub2-mp3` is installed. The image goes into the tag as it is.
 - `pydub2-mp3` takes `PYDUB2_SYSTEM_LIBS=ON` too and then uses the system `libmp3lame` instead of downloading LAME. A system LAME lacks the thread patch, so pydub2 encodes with it one mp3 at a time.
 - `time_stretch(rate)` and `pitch_shift(semitones)` change the speed without the pitch and the pitch without the length.
+- `export("x.aiff")` and `export("x.aif")` without a `format` write aiff, where they wrote mp3 data.
+- `python -m pydub2 doctor` lists webm among what it reads and aiff and webm among what it writes without ffmpeg.
 - Type hints on `AudioSegment`, the effects, silence, generators, playback and pydub's helpers in `utils`, and a `py.typed` marker, so mypy and editors see them. The effects are typed as methods too, like `seg.normalize()`. The compiled `_pydub2` module ships a `.pyi` stub as well.
 - opus in webm and matroska, what a browser's MediaRecorder records in Chrome and Firefox, loads without ffmpeg, also with `start_second`, `duration` and `stream`. 30 seconds load in 0.07 s against 0.26 s through ffmpeg. The samples are libopus's, like for an opus file, and the length is ffmpeg's, with the pre-skip and `DiscardPadding` handled the way ffmpeg 9 does. webm with vorbis or with more than one audio track still goes to ffmpeg, and so does a webm with a broken element before its last Cluster, where ffmpeg goes on from the next Cluster.
 - `export(format="webm")` writes opus in webm without ffmpeg when there are no tags, cover or parameters. 30 seconds take 0.45 s against 0.62 s through ffmpeg, and the file decodes to the same samples as the opus export.
@@ -30,6 +32,8 @@ What changed in each release.
 
 ### Fixed
 
+- A webm file with millions of empty tracks is refused before it fills the memory, 8 MB took 512 MB. `stream` checks `max_file_size` before it looks into a file on disk.
+- `mediainfo` without ffprobe reads an aiff file with more than 16384 chunks before its `COMM` chunk, instead of raising `TypeError`.
 - `from pydub2 import AudioSegment` no longer gives an error in `mypy --strict` and pyright, and `seg[100:200]` and `seg[::100]` are typed as an `AudioSegment` and an iterator of them instead of `Any`.
 - `set_sample_width` with a width other than 1 to 4 says `Size should be 1, 2, 3 or 4` like audioop in pydub, instead of `bad width`.
 - ogg export of loud audio with many channels no longer runs into an int overflow inside libvorbis. The bytes stay the same, the overflow was undefined behaviour that the sanitizer build reported. A build with `PYDUB2_SYSTEM_LIBS=ON` uses the system libvorbis and keeps the overflow unless the distro patched it.

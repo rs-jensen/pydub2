@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -1484,7 +1485,7 @@ struct Webm : Dec {
         int64_t discard; // DiscardPadding in samples, below 0 it cuts the front
         bool side; // ffmpeg passes on any DiscardPadding but 0 ns, even one that rounds to 0 samples
     };
-    std::vector<Packet> packets;
+    std::deque<Packet> packets; // tiny blocks make a long list, a vector would hold it twice while it grows
     OpusMSDecoder *od = NULL;
     int family = 0;
     uint64_t skip = 0; // samples still to drop
@@ -1562,6 +1563,9 @@ struct Webm : Dec {
             if (id == 0xae) { // TrackEntry
                 if (mine) {
                     fail(); // a track after the blocks
+                }
+                if (tracks.size() == 1000) {
+                    fail(); // an empty one takes 2 bytes in the file and 40 times that here
                 }
                 tracks.emplace_back();
                 continue;
