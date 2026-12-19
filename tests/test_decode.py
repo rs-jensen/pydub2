@@ -302,6 +302,12 @@ def test_truncated(tmp_path):
                 pass
 
 
+def lame3100(name):
+    # SAMPLES or CLICKS at 128k from LAME 3.100. How ffmpeg takes damage depends on the bytes, and LAME 4.1 makes others
+    with open(os.path.join(os.path.dirname(__file__), "data", "lame3100_%s.mp3" % name), "rb") as f:
+        return f.read()
+
+
 def mp3_frames(m):
     i = 10 + ((m[6] & 127) << 21 | (m[7] & 127) << 14 | (m[8] & 127) << 7 | (m[9] & 127)) if m[:3] == b"ID3" else 0
     out = []
@@ -412,7 +418,7 @@ def test_mp3_lsf_intensity_positions(tmp_path):
 
 # ffmpeg drops the frame after junk unless the junk is all zeros, and a frame with big_values over 288
 def test_mp3_junk_between_frames(tmp_path):
-    m = bytearray(open(make(tmp_path, "a.mp3", 2, "-c:a", "libmp3lame", "-b:a", "128k"), "rb").read())
+    m = bytearray(lame3100("sine"))
     starts = mp3_frames(m)
     big_values(m, starts[16])
     out = m[:starts[3]] + b"\1\2" + m[starts[3]:starts[5]] + bytes(3) + m[starts[5]:starts[8] - 2]
@@ -748,7 +754,7 @@ def test_mp3_starts_inside_the_bit_reservoir(tmp_path):
 # frames gone from the middle join blocks that never follow each other, ffmpeg windows the overlap with the block
 # it came from
 def test_mp3_frames_missing_in_the_middle(tmp_path):
-    m = open(make(tmp_path, "a.mp3", 2, "-c:a", "libmp3lame", "-b:a", "128k", samples=CLICKS), "rb").read()
+    m = lame3100("clicks")
     starts = mp3_frames(m)
     # the frame after the gap gets its own bit reservoir from a dropped frame, so only the blocks that meet differ
     hits = 0
