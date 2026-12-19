@@ -245,8 +245,9 @@ def test_cover_errors_like_pydub_without_an_encoder(monkeypatch, kw):
         AS.silent(100).export(io.BytesIO(), **kw)
     want = bad_call("pydub", call)
     monkeypatch.setattr(pydub2.AudioSegment, "converter", "no-such-ffmpeg")
-    monkeypatch.setattr(pydub2._mp3, "available", lambda: False)
-    assert bad_call("pydub2", call) == want
+    for has in (False, True):
+        monkeypatch.setattr(pydub2._mp3, "available", lambda: has)
+        assert bad_call("pydub2", call) == want
 
 
 ARGS = [dict(bitrate=1.5), dict(bitrate=["64k"]), dict(codec=5), dict(codec=["x"]), dict(parameters=5),

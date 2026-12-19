@@ -9,7 +9,7 @@ import subprocess
 import sys
 import struct
 import wave
-from .utils import dict_set, fsdecode, get_encoder_name, mediainfo_json, needs_ffmpeg, sniff, aifc_tag
+from .utils import FLOAT_TAGS, dict_set, fsdecode, get_encoder_name, mediainfo_json, needs_ffmpeg, sniff, aifc_tag
 from .logging_utils import log_conversion, log_subprocess_output
 import base64
 from decimal import Decimal
@@ -328,13 +328,14 @@ def _ogg_to_webm(ogg):
                 _el(b"\xe1", _el_uint(b"\x9f", head[9]), _el(b"\xb5", struct.pack(">d", 48000.0))), _el(b"\x63\xa2", head))
     clusters, blocks, first, done = [], [], 0, 0
     for i, p in enumerate(audio):
-        ms = (done - pre) * 1000 // 48000
+        # with the pre-skip in it, a reader takes CodecDelay off
+        ms = done * 1000 // 48000
         if not blocks or ms - first >= 5000:
             if blocks:
-                clusters.append(_el(b"\x1f\x43\xb6\x75", _el_uint(b"\xe7", max(0, first)), *blocks))
+                clusters.append(_el(b"\x1f\x43\xb6\x75", _el_uint(b"\xe7", first), *blocks))
             blocks, first = [], ms
         n = _opus_samples(p)
-        rel = (ms - max(0, first)).to_bytes(2, "big", signed=True)
+        rel = (ms - first).to_bytes(2, "big", signed=True)
         cut = done + n - pre - total
         if i == len(audio) - 1 and cut > 0:
             blocks.append(_el(b"\xa0", _el(b"\xa1", b"\x81", rel, b"\x00", p),
@@ -343,7 +344,7 @@ def _ogg_to_webm(ogg):
             blocks.append(_el(b"\xa3", b"\x81", rel, b"\x80", p))
         done += n
     if blocks:
-        clusters.append(_el(b"\x1f\x43\xb6\x75", _el_uint(b"\xe7", max(0, first)), *blocks))
+        clusters.append(_el(b"\x1f\x43\xb6\x75", _el_uint(b"\xe7", first), *blocks))
     ebml = _el(b"\x1a\x45\xdf\xa3", _el_uint(b"\x42\x86", 1), _el_uint(b"\x42\xf7", 1), _el_uint(b"\x42\xf2", 4),
                _el_uint(b"\x42\xf3", 8), _el(b"\x42\x82", b"webm"), _el_uint(b"\x42\x87", 4), _el_uint(b"\x42\x85", 2))
     return ebml + _el(b"\x18\x53\x80\x67", info, _el(b"\x16\x54\xae\x6b", track), *clusters)
@@ -457,9 +458,6 @@ def _pcm_wav(data):
     if w.bits_per_sample not in (8, 16, 24, 32) or w.channels < 1 or w.sample_rate < 1:
         return None
     return h, w
-
-
-FLOAT_TAGS = (b"fl32", b"FL32", b"fl64", b"FL64")
 
 
 def _float_aiff(filename, data, head):
@@ -1307,6 +1305,8 @@ class AudioSegment(object):
             # a fifo or a device gives its bytes once, so they are read here and not by name
             with open(filename, "rb") as f:
                 data, filename = read_file(f, lim), None
+        if filename is not None and lim[2] is not None and os.path.isfile(filename):
+            check_size(os.path.getsize(filename), lim)
         try:
             d = _pydub2.Decoder(cast(bytes, data) if filename is None else filename)
         except RuntimeError:
@@ -1318,8 +1318,6 @@ class AudioSegment(object):
                     or (named or "").lower().endswith((".wav", ".flac", ".mp3", ".ogg", ".opus", ".aiff", ".aif", ".aifc"))):
                 raise CouldntDecodeError("cant read this file")
             raise CouldntDecodeError("stream only reads wav, flac, mp3, ogg, opus, aiff and opus in webm")
-        if filename is not None and lim[2] is not None:
-            check_size(os.path.getsize(filename), lim)
 
         def run(f, *args):
             try:
@@ -1459,7 +1457,8 @@ class AudioSegment(object):
             ext = ""
             if isinstance(out_f, (basestring, os.PathLike)):
                 ext = os.path.splitext(fsdecode(out_f))[1][1:].lower()
-            format = ext if ext in ("wav", "flac", "ogg", "opus", "mp3", "m4a", "aac", "webm") and not pydub2.strict else "mp3"
+            ext = "aiff" if ext == "aif" else ext
+            format = ext if ext in ("wav", "flac", "ogg", "opus", "mp3", "m4a", "aac", "webm", "aiff") and not pydub2.strict else "mp3"
 
         if format in ("raw", "pcm") and (codec is not None or parameters is not None):
             raise AttributeError(
@@ -1684,8 +1683,8 @@ class AudioSegment(object):
             converted = _pydub2.downmix(self._data, self.sample_width, self.channels)
             frame_width = self.frame_width // self.channels
         elif self.channels == 1:
-            dup_channels = [self for iChannel in range(channels)]
-            return type(self).from_mono_audiosegments(*dup_channels)
+            converted = AudioSegment.from_mono_audiosegments(*[self] * channels)._data
+            frame_width = self.frame_width * channels
         else:
             raise ValueError(
                 "AudioSegment.set_channels only supports mono-to-multi channel and multi-to-mono channel conversion")

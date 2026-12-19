@@ -497,7 +497,7 @@ def aiff_chunks(at):
     # (id, start of the body, size) the way the built in reader and ffmpeg walk them: a pad byte after
     # every chunk but COMM. at(i, n) reads n bytes from i
     i = 12
-    for _ in range(MAX_STEPS):
+    for _ in range(1000000):  # as many as the built in reader takes
         h = at(i, 8)
         if len(h) < 8:
             return
@@ -1523,13 +1523,20 @@ def get_supported_encoders() -> Set[str]:
     return get_supported_codecs()[1]
 
 
+def _stereo(seg, channel):
+    # through _spawn, so it works for a subclass whose __init__ only takes data and metadata
+    from .audio_segment import AudioSegment
+    both = AudioSegment.from_mono_audiosegments(channel[0], channel[1])
+    return seg._spawn(both._data, {"channels": 2, "frame_width": both.frame_width})
+
+
 def stereo_to_ms(audio_segment: _S) -> _S:
     '''
     Left-Right -> Mid-Side
     '''
     channel = audio_segment.split_to_mono()
     channel = [channel[0].overlay(channel[1]), channel[0].overlay(channel[1].invert_phase())]
-    return type(audio_segment).from_mono_audiosegments(channel[0], channel[1])
+    return _stereo(audio_segment, channel)
 
 
 def ms_to_stereo(audio_segment: _S) -> _S:
@@ -1538,5 +1545,5 @@ def ms_to_stereo(audio_segment: _S) -> _S:
     '''
     channel = audio_segment.split_to_mono()
     channel = [channel[0].overlay(channel[1]) - 3, channel[0].overlay(channel[1].invert_phase()) - 3]
-    return type(audio_segment).from_mono_audiosegments(channel[0], channel[1])
+    return _stereo(audio_segment, channel)
 

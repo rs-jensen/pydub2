@@ -294,3 +294,30 @@ def test_export_bitrate_and_what_goes_to_ffmpeg(tmp_path, monkeypatch):
     for kw in ({"tags": {"title": "a"}}, {"codec": "libvorbis"}, {"parameters": ["-ac", "1"]}):
         with pytest.raises(FileNotFoundError):
             seg.export(format="webm", **kw)
+
+
+def test_export_timestamps_like_ffmpeg(tmp_path):
+    opus(tmp_path, 2, 12)
+    AudioSegment.from_file(str(tmp_path / "a.opus")).export(str(tmp_path / "ours.webm"), format="webm").close()
+    subprocess.run([ff, "-y", "-v", "error", "-i", str(tmp_path / "a.opus"), "-c:a", "copy", str(tmp_path / "theirs.webm")], check=True)
+    got = [subprocess.run(["ffprobe", "-v", "error", "-show_entries", "packet=pts", "-of", "csv=p=0", str(tmp_path / f)],
+                          capture_output=True, text=True, check=True).stdout.replace(",", " ").split() for f in ("ours.webm", "theirs.webm")]
+    assert len(got[0]) >= 600 and abs(int(got[0][0]) - int(got[1][0])) <= 1
+    assert all(abs(int(a) - 20 * i - int(got[0][0])) <= 1 for i, a in enumerate(got[0]))
+
+
+def test_too_many_tracks_are_refused(tmp_path):
+    head, packets, ogg = opus(tmp_path, 2, 1)
+    data = webm(head, packets, tracks=[(i + 2, 1, b"V_VP8", b"") for i in range(1000)] + [(1, 2, b"A_OPUS", head)])
+    with pytest.raises(RuntimeError):
+        _pydub2.decode(data)
+
+
+def test_stream_checks_the_size_before_it_parses(tmp_path, monkeypatch):
+    head, packets, ogg = opus(tmp_path, 2, 1)
+    path = tmp_path / "a.webm"
+    path.write_bytes(webm(head, packets))
+    monkeypatch.setattr(pydub2, "max_file_size", 1000)
+    monkeypatch.setattr(_pydub2, "Decoder", lambda *a: pytest.fail("parsed"))
+    with pytest.raises(CouldntDecodeError, match="larger than max_file_size"):
+        AudioSegment.stream(str(path))
