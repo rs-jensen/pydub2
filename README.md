@@ -82,7 +82,7 @@ I wanted to use pydub on Python 3.13 without `audioop-lts`, and on machines with
 ## Why you might want it
 
 - It works on Python 3.13, 3.14 and 3.15 as it is. pydub 0.25.1 fails to import there unless you also install `audioop-lts`.
-- wav, flac, ogg, opus, mp3 and aiff need no ffmpeg and no ffprobe, and neither does opus in webm, which is what browsers record. m4a, aac, wma and video files still go to ffmpeg, and `pip install "pydub2[ffmpeg]"` fetches one from PyPI if you have none.
+- wav, flac, ogg, opus, mp3 and aiff need no ffmpeg and no ffprobe, and neither does opus in webm, which is what browsers record. On macOS without ffmpeg, m4a and aac are read with the system's own decoders. wma, video files, and m4a and aac elsewhere still go to ffmpeg, and `pip install "pydub2[ffmpeg]"` fetches one from PyPI if you have none.
 - A file is decoded straight from disk into the result, so loading needs about the size of the decoded audio and little more.
 - The sample loops are in C++, so the slow parts of pydub are a lot faster.
 - The whole public API has type hints and the package ships a `py.typed` marker, so mypy and your editor know the types.
@@ -133,7 +133,7 @@ Where pydub raises `audioop.error` or `wave.Error`, pydub2's error is also a `Va
 
 Not there yet:
 
-- m4a, aac, wma and video files need ffmpeg, and so do aiff-c files of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`.
+- wma and video files need ffmpeg, m4a and aac too outside macOS (Windows' own decoders are next), and so do aiff-c files of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`.
 
 pydub2 is young code. The first release was in November 2026 and one person maintains it, me. So far I have checked it like this:
 

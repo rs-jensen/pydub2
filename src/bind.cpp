@@ -1,5 +1,6 @@
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <optional>
@@ -229,7 +230,142 @@ static nb::bytes take(Stream &s, int64_t n) {
     return nb::borrow<nb::bytes>(out);
 }
 
+// AudioSegment._data. A property costs about 40 ns more per read than a plain attribute and _data is read all the
+// time, this is close to plain: the bytes from the instance dict, the class's _missing_data when they are not there
+// (parts of an append not joined yet) and the class's _as_bytes on a set that is not bytes, like a numpy array
+static PyObject *data_get(PyObject *self, PyObject *obj, PyObject *) {
+    if (!obj) {
+        return Py_NewRef(self);
+    }
+    static PyObject *key = PyUnicode_InternFromString("_data");
+#ifndef Py_GIL_DISABLED
+    // the dict without a new reference, with the gil nothing changes it during the lookup
+    PyObject **dp = _PyObject_GetDictPtr(obj);
+    if (dp && *dp) {
+        PyObject *v = PyDict_GetItemWithError(*dp, key);
+        if (v) {
+            return Py_NewRef(v);
+        }
+        if (PyErr_Occurred()) {
+            return NULL;
+        }
+    }
+#endif
+    PyObject *d = PyObject_GenericGetDict(obj, NULL);
+    if (!d) {
+        return NULL;
+    }
+    PyObject *v = NULL;
+#if PY_VERSION_HEX >= 0x030D0000
+    int r = PyDict_GetItemRef(d, key, &v);
+#else
+    v = PyDict_GetItemWithError(d, key);
+    Py_XINCREF(v);
+    int r = v ? 1 : PyErr_Occurred() ? -1 : 0;
+#endif
+    Py_DECREF(d);
+    if (r) {
+        return v;
+    }
+    return PyObject_CallMethod(obj, "_missing_data", NULL);
+}
+
+static int data_set(PyObject *, PyObject *obj, PyObject *v) {
+    static PyObject *key = PyUnicode_InternFromString("_data");
+    PyObject *d = PyObject_GenericGetDict(obj, NULL);
+    if (!d) {
+        return -1;
+    }
+    int r;
+    if (!v) {
+        r = PyDict_DelItem(d, key);
+        if (r && PyErr_ExceptionMatches(PyExc_KeyError)) {
+            PyErr_SetObject(PyExc_AttributeError, key);
+        }
+    } else if (PyBytes_CheckExact(v)) {
+        r = PyDict_SetItem(d, key, v);
+    } else {
+        PyObject *b = PyObject_CallMethod(obj, "_as_bytes", "O", v);
+        r = b ? PyDict_SetItem(d, key, b) : -1;
+        Py_XDECREF(b);
+    }
+    Py_DECREF(d);
+    return r;
+}
+
+static PyType_Slot data_slots[] = {{Py_tp_descr_get, (void *)data_get}, {Py_tp_descr_set, (void *)data_set}, {0, NULL}};
+static PyType_Spec data_spec = {"_pydub2.DataSlot", sizeof(PyObject), 0, Py_TPFLAGS_DEFAULT, data_slots};
+
+// python's float % float, the sign of the divisor
+static double pymod(double x, double w) {
+    double r = fmod(x, w);
+    return r ? ((w < 0) != (r < 0) ? r + w : r) : copysign(0.0, w);
+}
+
+// the waves of pydub2.generators, the same samples as their python loops. kind 0 sine (a the step), 1 pulse (a the
+// cycle, b the pulse), 2 sawtooth (a the cycle, b the midpoint, c the descent), 3 noise from words of random.getrandbits.
+// false where the python loop raises, it then runs and raises
+static bool wave(int kind, size_t n, double a, double b, double c, double top, double gain, int width,
+                 std::string_view words, char *out) {
+    double lo = -top - 1;
+    for (size_t i = 0; i < n; i++) {
+        double x = (double)i, v;
+        if (kind == 0) {
+            if (!std::isfinite(a * x)) {
+                return false;
+            }
+            v = std::sin(a * x);
+        } else if (kind == 3) {
+            uint32_t w[2];
+            memcpy(w, words.data() + i * 8, 8);
+            double r = ((w[0] >> 5) * 67108864.0 + (w[1] >> 6)) * (1.0 / 9007199254740992.0);
+            v = r * 2 - 1.0;
+        } else {
+            if (a == 0) {
+                return false;
+            }
+            double p = pymod(x, a);
+            if (kind == 1) {
+                v = p < b ? 1.0 : -1.0;
+            } else if (p < b) {
+                if (b == 0) {
+                    return false;
+                }
+                v = 2 * p / b - 1.0;
+            } else {
+                if (c == 0) {
+                    return false;
+                }
+                v = 1.0 - 2 * (p - b) / c;
+            }
+        }
+        double s = std::trunc(v * top * gain);
+        if (!(s >= lo && s <= top)) {
+            return false;
+        }
+        if (width == 1) {
+            out[i] = (char)(int8_t)s;
+        } else if (width == 2) {
+            int16_t q = (int16_t)s;
+            memcpy(out + i * 2, &q, 2);
+        } else {
+            int32_t q = (int32_t)s;
+            memcpy(out + i * 4, &q, 4);
+        }
+    }
+    return true;
+}
+
 NB_MODULE(_pydub2, m) {
+    {
+        PyObject *t = PyType_FromSpec(&data_spec);
+        PyObject *one = t ? PyObject_CallNoArgs(t) : NULL;
+        Py_XDECREF(t);
+        if (!one) {
+            throw nb::python_error();
+        }
+        m.attr("_data_slot") = nb::steal(one);
+    }
     // pydub raises audioop.error or wave.Error for most of what the core refuses, pydub2.exceptions has a ValueError
     // that is both, made when it is first raised so audioop is not imported before it is needed
     nb::register_exception_translator([](const std::exception_ptr &p, void *) {
@@ -586,6 +722,23 @@ NB_MODULE(_pydub2, m) {
         return avg(s, width, step, first);
     }, nb::arg("data"), nb::arg("width"), nb::arg("step") = 1, nb::arg("first") = 0);
 
+    m.def("wave", [](int kind, size_t n, double a, double b, double c, double top, double gain, int width, nb::bytes words) -> nb::object {
+        std::string_view w = str(words);
+        if ((width != 1 && width != 2 && width != 4) || (kind == 3 && w.size() < n * 8) || n > PY_SSIZE_T_MAX / 4) {
+            throw std::invalid_argument("bad wave");
+        }
+        nb::object out = nb::steal(PyBytes_FromStringAndSize(NULL, (Py_ssize_t)(n * width)));
+        if (!out.is_valid()) {
+            throw nb::python_error();
+        }
+        bool ok;
+        {
+            nb::gil_scoped_release g;
+            ok = wave(kind, n, a, b, c, top, gain, width, w, PyBytes_AS_STRING(out.ptr()));
+        }
+        return ok ? out : nb::none();
+    }, nb::arg("kind"), nb::arg("n"), nb::arg("a"), nb::arg("b"), nb::arg("c"), nb::arg("top"), nb::arg("gain"),
+       nb::arg("width"), nb::arg("words"));
     m.def("bias", [](nb::bytes data, long long width, int bias_) {
         std::string_view s = str(data);
         nb::object out;
@@ -664,6 +817,23 @@ NB_MODULE(_pydub2, m) {
         nb::gil_scoped_release g;
         return loudness(a, interrupt());
     }, nb::arg("data"), nb::arg("rate"), nb::arg("channels"), nb::arg("width"));
+
+    // detect_speech a piece at a time, for a stream
+    nb::class_<Speech>(m, "Speech")
+        .def(nb::init<int, size_t, size_t>(), nb::arg("rate"), nb::arg("channels"), nb::arg("width"))
+        .def("feed", [](Speech &s, nb::bytes data) {
+            std::string_view v = str(data);
+            nb::gil_scoped_release g;
+            s.feed(v, interrupt());
+        }, nb::arg("data"))
+        .def("finish", [](Speech &s, double threshold, int min_speech_ms, int min_silence_ms) {
+            Ranges r;
+            {
+                nb::gil_scoped_release g;
+                r = s.finish(threshold, min_speech_ms, min_silence_ms, interrupt());
+            }
+            return ranges(r);
+        }, nb::arg("threshold"), nb::arg("min_speech_ms"), nb::arg("min_silence_ms"));
 
     m.def("detect_speech", [](nb::bytes data, int rate, int channels, int width, double threshold,
                               int min_speech_ms, int min_silence_ms) {

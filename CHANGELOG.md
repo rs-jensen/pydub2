@@ -13,11 +13,15 @@ What changed in each release.
 - `seg.bass(gain_db, freq)` and `seg.treble(gain_db, freq)`.
 - `pydub2.read_cover(path)` gives the cover picture of a file, and `export` takes those bytes as `cover`. m4a, m4b and mp4 can get a cover too, where pydub only allows mp3.
 - `export("book.m4b")` without a `format` writes m4b, where it wrote mp3 data.
+- `silence.detect_speech` also takes the pieces of `AudioSegment.stream(path)`, so a recording of any length is gone through in little memory. The ranges are the same as on the whole file.
+- On macOS without ffmpeg, m4a, m4b, mp4, aac and caf (AAC and ALAC, mono and stereo) are read with the decoders macOS has, and `stream` reads them there with or without ffmpeg. ALAC is the same bits as with ffmpeg, AAC within 1 of it for most files. With ffmpeg, `from_file` still uses it, as its AAC decoder gives the same bytes on every load.
 
 ### Changed
 
 - `import pydub2` takes less time than `import pydub`: subprocess, tempfile, logging, json and the other slow standard modules are imported when they are first used.
 - What pydub raises as `audioop.error` or `wave.Error` is now `pydub2.exceptions.AudioopError`, which is all three of `ValueError`, `wave.Error` and `audioop.error`, so `except audioop.error` keeps working.
+- The generators (`Sine`, `Square`, `Pulse`, `Sawtooth`, `Triangle`, `WhiteNoise`) make their samples in C++, ten times as fast as in pydub, with the same samples and the same random numbers used.
+- Reading `_data` costs about half of what a property costs, which most calls do at least once.
 - Fades up to 100 ms and crossfades are 15 to 20 times as fast, `speedup` takes a hundredth of the time it takes in pydub, and `overlay` a tenth of what it took here. The samples are the same.
 
 ### Fixed

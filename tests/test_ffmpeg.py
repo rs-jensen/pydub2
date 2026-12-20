@@ -138,8 +138,10 @@ def test_missing_converter_raises_like_pydub(tmp_path, monkeypatch, m4a):
     for conv in ("ffmpeg", str(tmp_path / "nope" / "ffmpeg")):
         monkeypatch.setattr(AudioSegment, "converter", conv)
         monkeypatch.setattr(pydub.AudioSegment, "converter", conv)
-        for f in (lambda a: a.from_file(m4a), lambda a: a.silent(100).export(io.BytesIO(), format="m4a")):
-            assert outcome(lambda: f(AudioSegment)) is FileNotFoundError
+        assert outcome(lambda: AudioSegment.silent(100).export(io.BytesIO(), format="m4a")) is FileNotFoundError
+        # macOS reads m4a itself
+        got = outcome(lambda: AudioSegment.from_file(m4a))
+        assert got is FileNotFoundError if sys.platform != "darwin" else isinstance(got, AudioSegment)
         assert outcome(lambda: pydub.AudioSegment.from_file(m4a)) is FileNotFoundError
         assert outcome(lambda: utils.mediainfo(m4a)) is outcome(lambda: pydub.utils.mediainfo(m4a)) is FileNotFoundError
 

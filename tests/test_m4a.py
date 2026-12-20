@@ -1,0 +1,89 @@
+# without ffmpeg macOS reads m4a, aac and caf with AudioToolbox. With ffmpeg, and elsewhere, they go to ffmpeg
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+import pydub2
+from pydub2 import AudioSegment
+
+pytestmark = pytest.mark.skipif(sys.platform != "darwin" or not shutil.which("afconvert") or not shutil.which("ffmpeg"),
+                                reason="AudioToolbox and afconvert on macOS, ffmpeg to compare with")
+
+
+def ffmpeg_reads(path):
+    pydub2.strict = True
+    try:
+        return AudioSegment.from_file(path)
+    finally:
+        pydub2.strict = False
+
+
+@pytest.fixture(scope="module")
+def files(tmp_path_factory):
+    d = tmp_path_factory.mktemp("m4a")
+    wav = str(d / "a.wav")
+    # a tone without noise, the noise substitution in aac makes up noise that each decoder makes up differently
+    AudioSegment.silent(1300, 44100).overlay(__import__("pydub2.generators").generators.Sine(440).to_audio_segment(1300, -6)).set_channels(2).export(wav, format="wav")
+    out = {}
+    for name, args in (("alac", ["-f", "m4af", "-d", "alac"]), ("aac", ["-f", "m4af", "-d", "aac"]), ("caf", ["-f", "caff", "-d", "alac"])):
+        out[name] = str(d / (name + (".caf" if name == "caf" else ".m4a")))
+        subprocess.run(["afconvert", *args, wav, out[name]], check=True)
+    out["adts"] = str(d / "a.aac")
+    subprocess.run(["ffmpeg", "-v", "error", "-i", wav, "-c:a", "aac", "-aac_pns", "0", out["adts"]], check=True)
+    out["wav"] = wav
+    return out
+
+
+def close(a, b):
+    # Apple's AAC decoder can be 1 off in a few samples from one load to the next
+    a, b = a.get_array_of_samples(), b.get_array_of_samples()
+    return len(a) == len(b) and max((abs(x - y) for x, y in zip(a, b)), default=0) <= 1
+
+
+@pytest.fixture
+def no_ffmpeg(monkeypatch, no_imageio_ffmpeg):
+    monkeypatch.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")
+
+
+def test_with_ffmpeg_it_reads_them(files):
+    for name in ("alac", "aac", "adts"):
+        assert AudioSegment.from_file(files[name]).raw_data == ffmpeg_reads(files[name]).raw_data
+
+
+def test_alac_is_the_same_bits(files, monkeypatch, no_imageio_ffmpeg):
+    want = {name: ffmpeg_reads(files[name]).raw_data for name in ("alac", "caf")}
+    monkeypatch.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")
+    for name in ("alac", "caf"):
+        got = AudioSegment.from_file(files[name])
+        assert got.raw_data == AudioSegment.from_file(files["wav"]).raw_data == want[name]
+
+
+def test_aac_is_within_a_step_of_ffmpeg_without_it(files, monkeypatch, no_imageio_ffmpeg):
+    want = {n: ffmpeg_reads(files[n]) for n in ("aac", "adts")}
+    monkeypatch.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")
+    for name in ("aac", "adts"):
+        got = AudioSegment.from_file(files[name])
+        assert (got.frame_rate, got.channels, got.sample_width) == (want[name].frame_rate, want[name].channels, 2)
+        a, b = got.get_array_of_samples(), want[name].get_array_of_samples()
+        # an m4a is cut to its length, an older ffmpeg leaves the padding of the last packet on
+        assert len(a) <= len(b) and max(abs(x - y) for x, y in zip(a, b)) <= 1
+    # the edit list gives the exact length
+    assert len(AudioSegment.from_file(files["aac"])) == 1300
+
+
+def test_seek_and_stream_land_on_the_same_samples(files, no_ffmpeg):
+    for name in ("aac", "alac"):
+        whole = AudioSegment.from_file(files[name])
+        part = AudioSegment.from_file(files[name], start_second=0.4, duration=0.5)
+        assert close(part, whole[400:900])
+        streamed = whole._spawn(b"".join(c.raw_data for c in AudioSegment.stream(files[name], 300)))
+        assert close(streamed, whole)
+
+
+def test_damaged_m4a_raises(files, no_ffmpeg):
+    data = open(files["aac"], "rb").read()
+    # ffmpeg might read what AudioToolbox refuses, so it says ffmpeg is missing
+    with pytest.raises(FileNotFoundError, match="ffmpeg"):
+        AudioSegment.from_file(__import__("io").BytesIO(data[:600]), format="m4a")

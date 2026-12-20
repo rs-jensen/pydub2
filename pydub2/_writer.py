@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+import signal
+import threading
 import warnings
 from math import ceil, gcd
 from typing import IO, TYPE_CHECKING, Any, Dict, Optional, Union
@@ -149,8 +151,9 @@ class _Pipe:
             log_conversion(cmd)
             # into a file, a pipe nobody reads fills up and stops ffmpeg
             self.err = open(os.path.join(self.dir, "err"), "w+b")
+            # a group of its own, so a kill also stops what a wrapper script around ffmpeg started, as in utils.run
             self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self.err,
-                                         creationflags=NOWINDOW)
+                                         creationflags=NOWINDOW, start_new_session=os.name == "posix")
         except BaseException:
             self.abort()
             raise
@@ -163,11 +166,22 @@ class _Pipe:
                      self.format, "cant_encode")
 
     def write(self, f, data):
-        # shortcut: ffmpeg_timeout is only checked in finish, an ffmpeg that stops reading blocks this. A thread could watch it
+        # an ffmpeg that stops reading would block here for good, with ffmpeg_timeout a timer stops it
+        t, fired, timer = timeout(), [], None
+        if t is not None:
+            timer = threading.Timer(t, lambda: fired.append(1) or self.kill())
+            timer.daemon = True
+            timer.start()
         try:
             self.proc.stdin.write(data)
         except (BrokenPipeError, OSError):
-            self.fail()
+            if not fired:
+                self.fail()
+        finally:
+            if timer is not None:
+                timer.cancel()
+        if fired:
+            raise tagged(CouldntEncodeError("cant encode this file: ffmpeg took longer than ffmpeg_timeout"), self.format, "timeout")
 
     def finish(self, f):
         try:
@@ -184,10 +198,19 @@ class _Pipe:
             shutil.copyfileobj(done, f, 1 << 20)
         self.abort()
 
+    def kill(self):
+        if os.name != "posix":
+            self.proc.kill()
+            return
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
     def abort(self):
         if self.proc is not None:
             if self.proc.poll() is None:
-                self.proc.kill()
+                self.kill()
             self.proc.wait()
             try:
                 self.proc.stdin.close()

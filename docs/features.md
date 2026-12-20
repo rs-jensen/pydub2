@@ -30,7 +30,7 @@ seg.export("out.mp3", format="mp3")
 ```
 
 If you have no ffmpeg and do not want to install one, this pulls in a ready made ffmpeg binary from the
-`imageio-ffmpeg` package, so m4a, aac, wma and video files work right away:
+`imageio-ffmpeg` package, so m4a, aac, wma and video files work right away (macOS reads m4a and aac without it, with its own decoders):
 
     pip install "pydub2[ffmpeg]"
 
@@ -171,6 +171,14 @@ C++ core, so you do not need onnxruntime or torch.
 from pydub2 import silence
 silence.detect_speech(seg)    # [[start_ms, end_ms], ...]
 silence.split_on_speech(seg)  # list of AudioSegment
+```
+
+A long recording does not have to be loaded. `detect_speech` takes the pieces of `stream` too, keeps only a number
+per 32 ms, and gives the same ranges as on the whole file. Ten minutes of 44.1 kHz stereo take about 3.5 seconds on
+one core, 16 kHz mono under one.
+
+```python
+silence.detect_speech(AudioSegment.stream("meeting.mp3"))
 ```
 
 ## Exactly like pydub

@@ -372,7 +372,7 @@ def sp_load(L, s, variant, how, src, **kw):
         try:
             seg = load(**kw)
         except Exception as e:
-            name = type(e).__name__
+            name = ename(e)
             # a wav with a rate or a channel count of 0 is damaged to pydub2, and pydub cannot cut it or ffmpeg refuses it, see docs/differences.md
             if (s.frame_rate < 1 or s.channels < 1) and kw.get("format") not in ("raw", "pcm") and (L is PD or name == "CouldntDecodeError"):
                 return ["rate 0"]
@@ -526,7 +526,7 @@ def sp_export(L, s, fmt, **kw):
                 seg = L.AS.from_file(io.BytesIO(data), format=fmt or "mp3")
                 res += [seg.frame_rate, seg.channels, int(seg.frame_count()) if fmt == "flac" else 0]
             except Exception as e:
-                res.append(type(e).__name__)
+                res.append(ename(e))
         return res
 
 
@@ -729,12 +729,17 @@ def is_audioop_error(e):
     return type(e).__name__ == "error" and type(e).__module__ in ("audioop", "_audioop")
 
 
+def ename(e):
+    # pydub2's AudioopError is a ValueError, and pydub's audioop.error counts as one here
+    return "ValueError" if type(e).__name__ == "AudioopError" else type(e).__name__
+
+
 def t(f):
     try:
         return f()
     except Exception as e:
         # audioop.error is a ValueError here, see docs/differences.md
-        return ("exc", "ValueError" if is_audioop_error(e) else type(e).__name__)
+        return ("exc", "ValueError" if is_audioop_error(e) else ename(e))
 
 
 def flat(L, x, label, out):
@@ -759,7 +764,7 @@ def run(L, spec, steps, seed, recs):
         s = build(L, spec)
     except Exception as e:
         line = traceback.extract_tb(e.__traceback__)[-1].line or ""
-        recs.append({"exc": type(e).__name__, "empty24": isinstance(e, IndexError) and "_data[0]" in line})
+        recs.append({"exc": ename(e), "empty24": isinstance(e, IndexError) and "_data[0]" in line})
         return
     rec = {}
     flat(L, s, "r", rec)
@@ -775,7 +780,7 @@ def run(L, spec, steps, seed, recs):
         except Exception as e:
             # pydub indexes the first byte of an empty 24 bit buffer
             line = traceback.extract_tb(e.__traceback__)[-1].line or ""
-            recs.append({"exc": type(e).__name__, "empty24": isinstance(e, IndexError) and "_data[0]" in line})
+            recs.append({"exc": ename(e), "empty24": isinstance(e, IndexError) and "_data[0]" in line})
             continue
         recs.append(rec)
         segs = [out] if isinstance(out, L.AS) else [v for v in out if isinstance(v, L.AS)] if isinstance(out, list) else []

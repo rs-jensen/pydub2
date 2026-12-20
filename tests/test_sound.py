@@ -60,3 +60,28 @@ def test_bass_edges():
             seg.bass(*args)
     loud = AudioSegment.from_numpy(np.full(44100, 30000, np.int16), 44100).bass(12)
     assert max(loud.get_array_of_samples()) == 32767 and min(loud.get_array_of_samples()) > 0
+
+
+@pytest.mark.parametrize("name", ["Sine", "Square", "Pulse", "Sawtooth", "Triangle", "WhiteNoise"])
+def test_generators_make_pydubs_samples_in_the_core(name):
+    # the same samples and the same random state after, also where pydub raises
+    pydub_generators = pytest.importorskip("pydub.generators")
+    import random
+    from pydub2 import generators
+
+    def run(mod, freq, depth, rate, vol, kw):
+        random.seed(5)
+        try:
+            cls = getattr(mod, name)
+            g = cls(sample_rate=rate, bit_depth=depth, **kw) if name == "WhiteNoise" else cls(freq, sample_rate=rate, bit_depth=depth, **kw)
+            s = g.to_audio_segment(234.5, vol)
+            return s.raw_data, s.frame_rate, s.sample_width, random.random()
+        except Exception as e:
+            return type(e).__name__
+    for freq in (440, 1.5, 100000, -300):
+        for depth in (8, 16, 32):
+            for rate in (8000, 3):
+                for vol in (0.0, -6.0, 3.0):
+                    for kw in ({}, {"duty_cycle": 0.0}, {"duty_cycle": 1.0}) if name in ("Pulse", "Sawtooth") else ({},):
+                        args = freq, depth, rate, vol, kw
+                        assert run(generators, *args) == run(pydub_generators, *args), args

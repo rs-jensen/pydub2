@@ -7,7 +7,7 @@ import operator
 import os
 import sys
 import struct
-from .utils import FLOAT_TAGS, dict_set, fsdecode, get_encoder_name, mediainfo_json, needs_ffmpeg, sniff, aifc_tag
+from .utils import native_format, FLOAT_TAGS, dict_set, fsdecode, get_encoder_name, mediainfo_json, needs_ffmpeg, sniff, aifc_tag
 from .logging_utils import log_conversion, log_subprocess_output
 from collections import namedtuple
 
@@ -69,6 +69,10 @@ if sys.version_info >= (3, 0):
     basestring = str
     xrange = range
     StringIO = BytesIO
+
+
+# the formats AudioToolbox reads on macOS, by what native_format says, and the format names that fit each
+APPLE_FORMATS = {"m4a": ("m4a", "mp4", "m4b", "m4v", "mov", "3gp", "3g2", "ipod", "alac"), "caf": ("caf",), "aac": ("aac", "adts")}
 
 
 # a subclass that has its own version of one of these builds its sums like pydub, through _spawn
@@ -640,13 +644,11 @@ class AudioSegment(object):
 
         audio_params = (self.sample_width, self.frame_rate, self.channels)
 
-        if isinstance(data, array.array):
-            try:
-                data = data.tobytes()
-            except:
-                data = data.tostring()
-
-        if isinstance(data, (bytearray, memoryview)):
+        if type(data) is bytes:
+            pass
+        elif isinstance(data, array.array):
+            data = data.tobytes()
+        elif isinstance(data, (bytearray, memoryview)):
             data = bytes(data)
         elif not isinstance(data, (basestring, bytes)) and (any(audio_params) or not hasattr(data, "read")):
             data = _as_bytes(data)
@@ -708,20 +710,21 @@ class AudioSegment(object):
 
         super(AudioSegment, self).__init__(*args, **kwargs)
 
-    @property
-    def _data(self) -> Any:
+    # the bytes, kept in the instance dict. A C descriptor, faster to read than a property
+    _data: Any = getattr(_pydub2, "_data_slot")
+
+    def _missing_data(self):
+        # _data is not in the dict yet: the parts of an append, joined now
         d = self.__dict__
-        if "_data" in d:
-            return d["_data"]
-        # another thread can have joined since the line above
+        # another thread can have joined since the descriptor looked
         if "_parts" in d or "_data" in d:
             return self._join()
         raise AttributeError("'%s' object has no attribute '_data'" % type(self).__name__)
 
-    @_data.setter
-    def _data(self, data: Any) -> None:
+    @staticmethod
+    def _as_bytes(data):
         # code written for pydub puts numpy arrays here
-        self.__dict__["_data"] = _as_bytes(data)
+        return _as_bytes(data)
 
     def _join(self):
         # no lock: a second thread or a signal handler may join too, and gets equal bytes
@@ -1198,7 +1201,13 @@ class AudioSegment(object):
         plain = all(v is None or isinstance(v, numbers.Real) for v in (start_second, duration)) if own else \
             _ffmpeg_time(start_second) and _ffmpeg_time(duration)
         tried = False
-        if not pydub2.strict and (own or (codec is None and parameters is None)) and not cut and plain:
+        # what macOS reads goes to ffmpeg when there is one: its AAC decoder gives the same bytes on every load, Apple's
+        # can differ by 1 in a few samples from one load to the next. Given as another format it goes there too, and
+        # ffmpeg refuses it like in pydub
+        kind = native_format(head)
+        apple = kind in APPLE_FORMATS and (format is not None and format not in APPLE_FORMATS[kind] or
+                                           _ffmpeg.find(cls.converter) is not None)
+        if not pydub2.strict and (own or (codec is None and parameters is None)) and not cut and plain and not apple:
             tried = True
             try:
                 d = _pydub2.Decoder(filename if data is None else data)

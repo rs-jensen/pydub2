@@ -22,6 +22,9 @@
 #include "third_party/stb_vorbis.c"
 extern "C" void crc32_init(void); // not static in our copy
 #include <opusfile.h>
+#ifdef __APPLE__
+#include <AudioToolbox/AudioToolbox.h>
+#endif
 
 #include "core.h"
 
@@ -1751,6 +1754,127 @@ struct Webm : Dec {
     }
 };
 
+#ifdef __APPLE__
+// m4a, mp4, aac and caf through AudioToolbox, which comes with macOS. Gapless like ffmpeg, AAC within 1 LSB of it and
+// ALAC the same bits. Elsewhere these go to ffmpeg
+struct Apple : Dec {
+    AudioFileID file = NULL;
+    ExtAudioFileRef ext = NULL;
+    // AAC as 32 bit, rounded to 16 here. It is within 1 of ffmpeg like the float output, and the float output changes
+    // in its last bits from run to run. ALAC comes as the integers it holds
+    bool aac = true;
+
+    ~Apple() {
+        if (ext) {
+            ExtAudioFileDispose(ext);
+        }
+        if (file) {
+            AudioFileClose(file);
+        }
+    }
+
+    static OSStatus at(void *u, SInt64 pos, UInt32 n, void *out, UInt32 *got) {
+        Input *in = (Input *)u;
+        *got = pos >= 0 && seek_to(in, (uint64_t)pos) ? (UInt32)in_read(in, out, n) : 0;
+        return noErr;
+    }
+
+    static SInt64 size(void *u) {
+        return (SInt64)((Input *)u)->len;
+    }
+
+    void init() {
+        AudioStreamBasicDescription f{};
+        UInt32 n = sizeof(f);
+        SInt64 count = 0;
+        UInt32 m = sizeof(count);
+        if (AudioFileOpenWithCallbacks(&in, at, NULL, size, NULL, 0, &file) || ExtAudioFileWrapAudioFileID(file, false, &ext) ||
+            ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileDataFormat, &n, &f) ||
+            ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileLengthFrames, &m, &count) || count < 0) {
+            fail();
+        }
+        // shortcut: more than two channels go to ffmpeg, which puts them in wav order. Reorder here to keep them
+        if (f.mChannelsPerFrame < 1 || f.mChannelsPerFrame > 2 || !(f.mSampleRate >= 1 && f.mSampleRate < 2147483648.0)) {
+            fail();
+        }
+        if (f.mFormatID == kAudioFormatAppleLossless) {
+            static const size_t depth[] = {0, 16, 20, 24, 32};
+            size_t bits = f.mFormatFlags >= 1 && f.mFormatFlags <= 4 ? depth[f.mFormatFlags] : 0;
+            width = bits == 16 ? 2 : 4;
+            aac = false;
+            if (!bits) {
+                fail();
+            }
+        } else if (f.mFormatID != kAudioFormatMPEG4AAC && f.mFormatID != kAudioFormatMPEG4AAC_HE &&
+                   f.mFormatID != kAudioFormatMPEG4AAC_HE_V2 && f.mFormatID != kAudioFormatMPEGLayer3) {
+            fail();
+        }
+        channels = f.mChannelsPerFrame;
+        rate = (int)f.mSampleRate;
+        width = aac ? 2 : width;
+        AudioStreamBasicDescription c{};
+        c.mSampleRate = f.mSampleRate;
+        c.mFormatID = kAudioFormatLinearPCM;
+        c.mChannelsPerFrame = f.mChannelsPerFrame;
+        c.mFramesPerPacket = 1;
+        // 24 bit comes as 32 with a zero low byte, like ffmpeg gives it
+        c.mBitsPerChannel = aac ? 32 : (UInt32)width * 8;
+        c.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+        c.mBytesPerFrame = c.mBytesPerPacket = c.mBitsPerChannel / 8 * c.mChannelsPerFrame;
+        if (ExtAudioFileSetProperty(ext, kExtAudioFileProperty_ClientDataFormat, sizeof(c), &c)) {
+            fail();
+        }
+        frames = (uint64_t)count;
+        exact = true;
+    }
+
+    size_t read(char *out, size_t n) {
+        size_t done = 0, in_frame = (aac ? 4 : width) * channels;
+        std::vector<char> tmp(4096 * in_frame);
+        while (done < n) {
+            AudioBufferList list;
+            list.mNumberBuffers = 1;
+            list.mBuffers[0].mNumberChannels = (UInt32)channels;
+            list.mBuffers[0].mDataByteSize = (UInt32)tmp.size();
+            list.mBuffers[0].mData = tmp.data();
+            UInt32 k = (UInt32)std::min<size_t>(n - done, 4096);
+            if (ExtAudioFileRead(ext, &k, &list)) {
+                fail();
+            }
+            if (!k) {
+                break;
+            }
+            char *o = out + done * channels * width;
+            if (aac) {
+                for (size_t i = 0; i < k * channels; i++) {
+                    int32_t v;
+                    memcpy(&v, &tmp[i * 4], 4);
+                    int16_t r = (int16_t)std::min(32767L, lrint(v / 65536.0));
+                    memcpy(o + i * 2, &r, 2);
+                }
+            } else {
+                memcpy(o, tmp.data(), k * in_frame);
+            }
+            done += k;
+        }
+        return done * channels * width;
+    }
+
+    void seek(uint64_t to) {
+        // from a few packets early, so the decoder has settled where the read starts, as in a read from the start
+        to = std::min(to, frames);
+        uint64_t from = to - std::min<uint64_t>(to, 4096);
+        if (ExtAudioFileSeek(ext, (SInt64)from)) {
+            fail();
+        }
+        std::vector<char> skip((size_t)(to - from) * channels * width + 1);
+        if (read(skip.data(), (size_t)(to - from)) != (size_t)(to - from) * channels * width) {
+            fail();
+        }
+    }
+};
+#endif
+
 // the first packet sits after the page header and its segment table
 static bool ogg_has(const uint8_t *buf, size_t len, const char *magic, size_t n) {
     return len >= 27 && len >= 27 + buf[26] + n && !memcmp(buf, "OggS", 4) && !memcmp(buf + 27 + buf[26], magic, n);
@@ -1773,6 +1897,11 @@ static std::unique_ptr<Decoder> detect(Input in) {
         d.reset(new Opus);
     } else if (ogg_has(h, len, "\x01vorbis", 7)) {
         d.reset(new Vorbis);
+#ifdef __APPLE__
+    } else if ((len >= 8 && (!memcmp(h + 4, "ftyp", 4) || !memcmp(h, "caff", 4))) ||
+               (len >= 2 && h[0] == 0xff && (h[1] & 0xf6) == 0xf0)) {
+        d.reset(new Apple);
+#endif
     } else {
         d.reset(new Mp3);
     }

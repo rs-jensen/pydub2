@@ -131,6 +131,10 @@ else()
     target_compile_options(_pydub2 PRIVATE -Wall -Wextra)
 endif()
 target_link_libraries(_pydub2 PRIVATE ${codec_libs} ebur128)
+# m4a, aac and caf are read with the decoders macOS has
+if(APPLE)
+    target_link_libraries(_pydub2 PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
+endif()
 # the vad loops only vectorise well at -O3
 if(NOT MSVC)
     set_source_files_properties(src/vad.cpp PROPERTIES COMPILE_OPTIONS -O3)

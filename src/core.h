@@ -183,5 +183,14 @@ double loudness(const Audio &a, const Cancel &cancel);
 // vad.cpp
 // silero vad. ranges where somebody is talking
 Ranges detect_speech(const Audio &a, double threshold, int min_speech_ms, int min_silence_ms, const Cancel &cancel);
+// the same a piece at a time: the mixdown is resampled to 16 khz as it comes, only the probabilities are kept
+struct SpeechState;
+struct Speech {
+    std::unique_ptr<SpeechState> s;
+    Speech(int rate, size_t channels, size_t width);
+    ~Speech();
+    void feed(std::string_view pcm, const Cancel &cancel); // whole frames
+    Ranges finish(double threshold, int min_speech_ms, int min_silence_ms, const Cancel &cancel);
+};
 
 } // namespace pydub2

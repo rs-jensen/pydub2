@@ -9,7 +9,7 @@ import operator
 import _pydub2
 
 from .utils import check_rate, db_to_float, overrides
-from typing import TYPE_CHECKING, Any, List, Literal, Optional, Tuple, TypeVar, Union, overload
+from typing import TYPE_CHECKING, Any, Iterable, List, cast, Literal, Optional, Tuple, TypeVar, Union, overload
 
 if TYPE_CHECKING:
     from .audio_segment import AudioSegment
@@ -157,15 +157,27 @@ def split_on_silence(audio_segment: _S, min_silence_len: int = 1000, silence_thr
     return _cut_ranges(audio_segment, output, keep_silence, return_ranges)
 
 
-def detect_speech(audio_segment: AudioSegment, threshold: float = 0.5, min_speech_len: int = 250,
-                  min_silence_len: int = 100) -> List[List[int]]:
+def detect_speech(audio_segment: Union[AudioSegment, Iterable[AudioSegment]], threshold: float = 0.5,
+                  min_speech_len: int = 250, min_silence_len: int = 100) -> List[List[int]]:
     """
-    Returns a list of [start, end] in milliseconds where somebody is talking
+    Returns a list of [start, end] in milliseconds where somebody is talking.
+    audio_segment can also be the pieces of AudioSegment.stream(path), so a recording of any length is gone through
+    in little memory. The pieces have to have the same rate, channels and sample width.
     """
-    rate = check_rate(audio_segment.frame_rate, "detect speech")
-    return _pydub2.detect_speech(audio_segment.raw_data, rate,
-                                 audio_segment.channels, audio_segment.sample_width,
-                                 threshold, min_speech_len, min_silence_len)
+    if hasattr(audio_segment, "raw_data"):
+        seg = cast("AudioSegment", audio_segment)
+        rate = check_rate(seg.frame_rate, "detect speech")
+        return _pydub2.detect_speech(seg.raw_data, rate, seg.channels, seg.sample_width,
+                                     threshold, min_speech_len, min_silence_len)
+    speech, kind = None, None
+    for seg in audio_segment:
+        if speech is None:
+            kind = (check_rate(seg.frame_rate, "detect speech"), seg.channels, seg.sample_width)
+            speech = _pydub2.Speech(*kind)
+        elif (check_rate(seg.frame_rate, "detect speech"), seg.channels, seg.sample_width) != kind:
+            raise ValueError("the pieces differ in rate, channels or sample width")
+        speech.feed(seg.raw_data)
+    return [] if speech is None else speech.finish(threshold, min_speech_len, min_silence_len)
 
 
 @overload

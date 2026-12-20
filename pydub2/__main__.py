@@ -84,7 +84,8 @@ def report():
         mp3, broken = False, str(e) or type(e).__name__
     fixes = []
     if ffmpeg is None:
-        fixes.append({"for": "m4a, aac, wma and video files" + (", and strict mode" if pydub2.strict else ""),
+        # macOS reads m4a and aac itself
+        fixes.append({"for": ("wma" if sys.platform == "darwin" else "m4a, aac, wma") + " and video files" + (", and strict mode" if pydub2.strict else ""),
                       "run": FFMPEG_FIX if conv == "ffmpeg" else "put ffmpeg at " + conv + " or fix AudioSegment.converter"})
     elif not ffmpeg["ok"]:
         fixes.append({"for": "ffmpeg is older than %d.%d" % MIN_FFMPEG, "run": "install a newer ffmpeg"})

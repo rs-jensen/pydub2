@@ -13,6 +13,8 @@ import math
 import array
 import itertools
 import random
+
+import _pydub2
 from typing import Any, Iterator
 from .audio_segment import AudioSegment
 from .utils import (
@@ -43,9 +45,11 @@ class SignalGenerator(object):
         gain = db_to_float(volume)
         sample_count = int(self.sample_rate * (duration / 1000.0))
 
-        sample_data = itertools.islice((int(val * maxval * gain) for val in self.generate()), 0, sample_count)
+        data = _wave(self, sample_count, maxval, gain, sample_width)
+        if data is None:
+            sample_data = itertools.islice((int(val * maxval * gain) for val in self.generate()), 0, sample_count)
 
-        data = array.array(array_type, sample_data).tobytes()
+            data = array.array(array_type, sample_data).tobytes()
 
         return AudioSegment(data=data, metadata={
             "channels": 1,
@@ -57,6 +61,40 @@ class SignalGenerator(object):
     def generate(self) -> Iterator[float]:
         raise NotImplementedError("SignalGenerator subclasses must implement the generate() method, and *should not* call the superclass implementation.")
 
+
+
+def _wave(gen, count, top, gain, width):
+    # the waves below in the core, the same samples as their loops in python. None when the loop has to run, also to raise
+    kind = type(gen).generate
+    if type(count) is not int or count < 0 or type(top) is not int or type(gain) is not float or width not in (1, 2, 4) \
+            or array.array(get_array_type(width * 8)).itemsize != width:
+        return None
+    try:
+        if kind is Sine.generate:
+            args = (0, (gen.freq * 2 * math.pi) / gen.sample_rate, 0.0, 0.0)
+        elif kind is Pulse.generate:
+            cycle = gen.sample_rate / float(gen.freq)
+            args = (1, cycle, cycle * gen.duty_cycle, 0.0)
+        elif kind is Sawtooth.generate:
+            cycle = gen.sample_rate / float(gen.freq)
+            mid = cycle * gen.duty_cycle
+            args = (2, cycle, mid, cycle - mid)
+        elif kind is WhiteNoise.generate and gain <= 1.0 and random.random == random._inst.random \
+                and random.getrandbits == random._inst.getrandbits:
+            # random.random() takes two 32 bit words, getrandbits gives the same words in order. Below 1.0 no sample
+            # is out of range, so the state is only used when the samples are made
+            out = []
+            for at in range(0, count, 1 << 16):
+                k = min(1 << 16, count - at)
+                out.append(_pydub2.wave(3, k, 0.0, 0.0, 0.0, top, gain, width, random.getrandbits(64 * k).to_bytes(8 * k, "little")))
+            return b"".join(out)
+        else:
+            return None
+    except Exception:
+        return None
+    if not all(type(a) is float for a in args[1:]):
+        return None
+    return _pydub2.wave(args[0], count, *args[1:], top, gain, width, b"")
 
 
 class Sine(SignalGenerator):

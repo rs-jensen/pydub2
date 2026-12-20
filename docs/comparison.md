@@ -92,7 +92,7 @@ Size on macOS arm64 with Python 3.13, without numpy:
 | | wheel | installed | needs ffmpeg installed |
 |---|---|---|---|
 | pydub | 0.06 MB, with `audioop-lts` | 0.4 MB, with `audioop-lts` | for everything except wav |
-| pydub2 | about 1.8 MB | about 3.1 MB | for m4a, aac, wma and video, and for mp3 writing unless `pydub2-mp3` (0.13 MB more) is installed |
+| pydub2 | about 1.8 MB | about 3.1 MB | for wma and video, m4a and aac outside macOS, and for mp3 writing unless `pydub2-mp3` (0.13 MB more) is installed |
 | soundfile | 1.1 MB | 5.2 MB, 38 MB with the numpy it requires | no |
 | PyAV | 18.6 MB | 47 MB | no |
 | miniaudio | 0.39 MB | 2.8 MB | no |

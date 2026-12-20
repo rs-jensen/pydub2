@@ -4,6 +4,7 @@ Codec libraries with the sanitizers, from the top folder with a python that has 
   D=fz/_deps; I="-Isrc -I$D/ogg-build/include $(printf -- "-I$D/%s-src/include " flac vorbis ogg opus opusfile opusenc samplerate)"
   L="fz/libopusfile.a fz/libopusenc.a $D/flac-build/src/libFLAC/libFLAC.a $D/vorbis-build/lib/libvorbisenc.a $D/vorbis-build/lib/libvorbis.a $D/opus-build/libopus.a $D/ogg-build/libogg.a $D/samplerate-build/src/libsamplerate.a -lm"
 clang with libFuzzer (put fuzzer-no-link into F for the libraries too): clang -c $F -fsanitize=fuzzer-no-link -Isrc src/third_party/stb_vorbis.c -o stb.o && clang++ -std=c++17 $F -fsanitize=fuzzer $I tests/fuzz/fuzz_decode.cpp src/decode.cpp src/encode.cpp src/resample.cpp src/pcm.cpp src/silence.cpp stb.o $L
+On macOS add -framework AudioToolbox -framework CoreFoundation to the link, decode.cpp reads m4a, aac and caf with it there.
 Run: mkdir corpus && cp your wav, flac, ogg, opus and mp3 files corpus/ && ./a.out corpus -max_len=262144 -timeout=20 -rss_limit_mb=2048 -malloc_limit_mb=160 -jobs=8 -workers=8
 A dictionary with RIFF RF64 ds64 "fmt " data LIST fLaC OggS OpusHead OpusTags vorbis ID3 Xing Info LAME Lavf helps, pass it with -dict=.
 Each input is opened from memory and from a file in /dev/shm, read in odd chunk sizes, then seeked and read again. Any report is a bug in src/ or in a codec it calls.

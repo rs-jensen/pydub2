@@ -474,6 +474,14 @@ def native_format(head):
             return "ogg"
     if head[:4] == b"\x1aE\xdf\xa3":
         return "webm"
+    if sys.platform == "darwin":
+        # AudioToolbox
+        if head[4:8] == b"ftyp":
+            return "m4a"
+        if head[:4] == b"caff":
+            return "caf"
+        if head[:1] == b"\xff" and len(head) > 1 and head[1] & 0xf6 == 0xf0:
+            return "aac"
     return "mp3"
 
 
@@ -493,7 +501,8 @@ def chunks(f):
 def damaged(f, head, fmt):
     # the built in decoder takes this file by its start and still failed, ffmpeg is no fix for that
     # only opus in webm is built in, ffmpeg reads the rest
-    if fmt is None or fmt == "webm" or native_format(head) != fmt:
+    # what AudioToolbox refuses, like more than two channels, ffmpeg can still read
+    if fmt is None or fmt in ("webm", "m4a", "caf", "aac") or native_format(head) != fmt:
         return False
     if fmt in ("ogg", "opus"):
         return not ogg_chained(f)
@@ -1255,6 +1264,10 @@ def _aiff_info(at):
 
 
 def _native_info(f, source):
+    f.seek(0)
+    if native_format(f.read(12)) in ("m4a", "caf", "aac"):
+        # shortcut: no codec or tags from a file AudioToolbox reads, ffprobe gives them. Read the boxes to go without it
+        return None
     try:
         d = _pydub2.Decoder(source)
         frames = d.frames or len(read_capped(d, -1)) // (d.channels * d.width)
