@@ -4,6 +4,8 @@ What changed in each release.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-21
+
 ### Added
 
 - Wheels for Python 3.15 and the free threaded 3.15 build.
