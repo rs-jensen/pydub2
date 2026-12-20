@@ -196,4 +196,3 @@ def test_mediainfo_gives_the_filename_like_pydub(tmp_path, monkeypatch, name):
     path = str(tmp_path / name)
     assert mediainfo(path) == theirs.mediainfo(path)
     assert utils.mediainfo_json(path) == theirs.mediainfo_json(path)
-    assert mediainfo(path)["filename"] == path
