@@ -126,6 +126,9 @@ void mix(std::string_view head, std::string_view tail, std::string_view over, si
 bool fade(std::string_view before, std::optional<double> before_gain, std::string_view data, size_t width, size_t channels,
           double per_ms, long long start, long long count, double from_power, double step, std::string_view after,
           std::optional<double> after_gain, const Alloc &alloc);
+// one gain step per frame, for count frames from frame start on
+void fade_frames(std::string_view data, size_t width, size_t channels, double start, long long count, double from_power,
+                 double step, const Alloc &alloc);
 // 24 bit samples in 4 bytes, the way AudioSegment keeps them: the top three bytes of the 32 bit sample, then a padding byte in front
 void widen24(std::string_view data, size_t width, const Alloc &alloc);
 // samples index, index + channels, index + 2 * channels and so on, the way a python array slices them

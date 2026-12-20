@@ -265,20 +265,26 @@ void mix(std::string_view head, std::string_view tail, std::string_view over, si
     char *out = alloc(head.size() + tail.size());
     memcpy(out, head.data(), head.size());
     out += head.size();
-    memcpy(out, tail.data(), tail.size());
+    memcpy(out + n, tail.data() + n, tail.size() - n);
     bool nan = false;
     by_width(width, [&](auto w) {
         constexpr size_t W = decltype(w)::value;
-        for (size_t i = 0, j = 0; i < n; i += W, j += W) {
-            if (j == over.size()) {
-                j = 0;
-            }
-            int x = get(&tail[i], W);
+        for (size_t i = 0; i < n; i += over.size()) {
+            // one round of over at a time, a loop with no branch in it runs many samples at once
+            const char *a = tail.data() + i, *b = over.data();
+            char *to = out + i;
+            size_t len = std::min(n - i, over.size());
             if (gain) {
-                x = gain1<W>(x, factor, nan);
+                for (size_t k = 0; k < len; k += W) {
+                    long long sum = (long long)gain1<W>(get(a + k, W), factor, nan) + get(b + k, W);
+                    put(to + k, W, (int)std::min<long long>(std::max<long long>(sum, minvals[W]), maxvals[W]));
+                }
+            } else {
+                for (size_t k = 0; k < len; k += W) {
+                    long long sum = (long long)get(a + k, W) + get(b + k, W);
+                    put(to + k, W, (int)std::min<long long>(std::max<long long>(sum, minvals[W]), maxvals[W]));
+                }
             }
-            long long sum = (long long)x + get(&over[j], W);
-            put(out + i, W, (int)std::min<long long>(std::max<long long>(sum, minvals[W]), maxvals[W]));
         }
     });
     if (nan) {
@@ -381,6 +387,35 @@ bool fade(std::string_view before, std::optional<double> before_gain, std::strin
         throw std::invalid_argument("not a number");
     }
     return true;
+}
+
+void fade_frames(std::string_view data, size_t width, size_t channels, double start, long long count, double from_power,
+                 double step, const Alloc &alloc) {
+    check(data, width, channels);
+    size_t fw = width * channels, frames = data.size() / fw;
+    if (!(start >= 0)) {
+        throw std::invalid_argument("bad start");
+    }
+    // where python's int(start + i) lands, frames past the end are left out
+    size_t n = 0, most = start < (double)frames ? frames - (size_t)start : 0;
+    while (n < most && (long long)n < count && (size_t)(start + (double)n) < frames) {
+        n++;
+    }
+    char *out = alloc(n * fw);
+    bool nan = false;
+    by_width(width, [&](auto w) {
+        constexpr size_t W = decltype(w)::value;
+        for (size_t i = 0; i < n; i++) {
+            const char *from = data.data() + (size_t)(start + (double)i) * fw;
+            double factor = from_power + step * (double)i;
+            for (size_t c = 0; c < channels; c++) {
+                put(out + (i * channels + c) * W, W, gain1<W>(get(from + c * W, W), factor, nan));
+            }
+        }
+    });
+    if (nan) {
+        throw std::invalid_argument("not a number");
+    }
 }
 
 void channel(std::string_view data, size_t width, size_t channels, size_t index, const Alloc &alloc) {

@@ -14,8 +14,13 @@ What changed in each release.
 - `pydub2.read_cover(path)` gives the cover picture of a file, and `export` takes those bytes as `cover`. m4a, m4b and mp4 can get a cover too, where pydub only allows mp3.
 - `export("book.m4b")` without a `format` writes m4b, where it wrote mp3 data.
 
+### Changed
+
+- Fades up to 100 ms and crossfades are 15 to 20 times as fast, `speedup` takes a hundredth of the time it takes in pydub, and `overlay` a tenth of what it took here. The samples are the same.
+
 ### Fixed
 
+- `stream` reads a wav above 384 kHz, as `from_file` does.
 - `mediainfo` and `mediainfo_json` give the `filename` like pydub, without a `file:` in front. `mediainfo` of a file with `=` in its name had no `filename` at all.
 - `from_numpy` with a float16 array gives full scale for 1.0, where it wrapped around to -32768.
 - `AudioSegment(array, ...)` and `_spawn` with a numpy array or an `mmap` keep it as bytes. `export`, `set_channels`, `rms` and more raised `TypeError` for such a segment, where pydub writes the file.

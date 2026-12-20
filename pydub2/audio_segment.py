@@ -2090,7 +2090,14 @@ class AudioSegment(object):
             fade_frames = end_frame - start_frame
             scale_step = gain_delta / (fade_frames or 1)
 
-            for i in range(int(fade_frames)):
+            frames = int(fade_frames)
+            fast = not _hooked(type(self), ("get_frame", "frame_count") + _SPAWN_HOOKS) and 0 <= start_frame < 2 ** 53 and \
+                frames < 2 ** 53 and type(self.sample_width) is type(self.channels) is int and \
+                self.frame_width == self.sample_width * self.channels and not len(self._data) % self.frame_width
+            if fast:
+                output.append(_pydub2.fade_frames(self._data, self.sample_width, self.channels, start_frame, frames,
+                                                  from_power, scale_step))
+            for i in range(0 if fast else frames):
                 volume_change = from_power + (scale_step * i)
                 sample = self.get_frame(int(start_frame + i))
                 sample = _pydub2.mul(sample, self.sample_width, volume_change)

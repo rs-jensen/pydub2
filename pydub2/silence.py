@@ -205,15 +205,16 @@ def split_to_length(audio_segment: _S, max_len: int, min_len: Optional[int] = No
     cut is where it is quietest, so in a pause when there is one. Nothing is left out, the pieces add up to the audio.
 
     max_len - the longest a piece can be, in ms
-    min_len - the shortest, half of max_len when it is left out and at most that. Only audio that is shorter itself
-        gives a shorter piece
+    min_len - the shortest, half of max_len when it is left out and at most that. No piece is under 200 ms (or half of
+        max_len), so one pause is not cut twice. Only audio that is shorter itself gives a shorter piece
     return_ranges - when True the list holds (chunk, (start, end)) like in split_on_silence
     """
     max_len = operator.index(max_len)
     min_len = max_len // 2 if min_len is None else operator.index(min_len)
     if max_len < 1 or not 0 <= min_len <= max_len // 2:
         raise ValueError("max_len has to be 1 or more and min_len from 0 to half of it")
-    rate = check_rate(audio_segment.frame_rate, "split audio")
+    min_len = max(min_len, min(200, max_len // 2))
+    rate = round(check_rate(audio_segment.frame_rate, "split audio"))
     whole = audio_segment.raw_data[:len(audio_segment.raw_data) // audio_segment.frame_width * audio_segment.frame_width]
     total, at, ranges = len(audio_segment), 0, []
     while total - at > max_len:
@@ -225,6 +226,10 @@ def split_to_length(audio_segment: _S, max_len: int, min_len: Optional[int] = No
     if total > at:
         ranges.append((at, total))
     chunks = [audio_segment[start:end] for start, end in ranges]
+    if chunks:
+        # len is rounded to whole ms, the last piece has every frame that is left
+        done = sum(len(chunk.raw_data) for chunk in chunks[:-1])
+        chunks[-1] = audio_segment._spawn(whole[done:])
     return list(zip(chunks, ranges)) if return_ranges else chunks
 
 

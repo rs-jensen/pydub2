@@ -129,7 +129,7 @@ long long quietest(const Audio &a, long long first, long long last, long long wi
     };
     // the power of each ms, from window / 2 before first to the end of the last window
     long long from = first - window / 2;
-    std::vector<double> power((size_t)(last - first + window));
+    std::vector<double> power((size_t)(last - first + window)), count(power.size());
     for (size_t i = 0; i < power.size(); i++) {
         if (i % 4096 == 0) {
             cancel();
@@ -137,6 +137,7 @@ long long quietest(const Audio &a, long long first, long long last, long long wi
         for (size_t k = at(from + (long long)i), end = at(from + (long long)i + 1); k < end; k++) {
             double v = get(a.data.data() + k * a.width, a.width);
             power[i] += v * v;
+            count[i]++;
         }
     }
     double best = INFINITY;
@@ -145,10 +146,13 @@ long long quietest(const Audio &a, long long first, long long last, long long wi
         if (ms % 4096 == 0) {
             cancel();
         }
-        double sum = 0;
+        double sum = 0, n = 0;
         for (long long i = 0; i < window; i++) {
             sum += power[(size_t)(ms - first + i)];
+            n += count[(size_t)(ms - first + i)];
         }
+        // per sample, a window that hangs over the end is not quieter for it
+        sum /= std::max(n, 1.0);
         if (sum > best) {
             run = 0;
             continue;

@@ -1503,8 +1503,9 @@ def read_tags(filepath: Any) -> Dict[str, str]:
 
 def _mp4_boxes(at, i, end):
     for _ in range(MAX_STEPS):
-        h = at(i, 16)
-        if len(h) < 8 or i + 8 > end:
+        # a size can send i past what a file offset holds
+        h = at(i, 16) if i + 8 <= end else b""
+        if len(h) < 8:
             return
         size, skip = int.from_bytes(h[:4], "big"), 8
         if size == 1:

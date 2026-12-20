@@ -60,7 +60,7 @@ def test_none_and_damage(tmp_path):
     for format in ("wav", "flac", "ogg", "opus"):
         assert pydub2.read_cover(seg.export(format=format)) is None
     for data in (b"", b"abc", id3((b"APIC", b"\0")), id3((b"APIC", b"\1image/png\0\3\xff\xfea")), b"fLaC\x86\0\0\3abc",
-                 b"\0\0\0\x08ftyp\0\0\0\x01moov", b"\0\0\0\x08ftyp\0\0\0\0moov\0\0\0\x09udta\0"):
+                 b"\0\0\0\x08ftyp\0\0\0\x01moov", b"\0\0\0\x08ftyp\0\0\0\x01free" + b"\xff" * 8, b"\0\0\0\x08ftyp\0\0\0\0moov\0\0\0\x09udta\0"):
         assert pydub2.read_cover(io.BytesIO(data)) is None
     with pytest.raises(FileNotFoundError):
         pydub2.read_cover(tmp_path / "none.mp3")
@@ -92,3 +92,20 @@ def test_m4a_round_trip(tmp_path):
         assert pydub2.read_cover(tmp_path / ("b." + format))[:3] == b"\xff\xd8\xff"
         assert pydub2.read_tags(tmp_path / ("b." + format))["title"] == "Bog"
         assert abs(len(AudioSegment.from_file(tmp_path / ("b." + format))) - 500) < 60
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("format", ["mp3", "m4a"])
+def test_any_image_ffmpeg_reads(tmp_path, format):
+    import subprocess
+    for ext in ("gif", "bmp", "tiff"):
+        img = tmp_path / ("c." + ext)
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x64", "-frames:v", "1", str(img)], check=True)
+        out = seg.export(tmp_path / "a", format=format, cover=img.read_bytes())
+        out.close()
+        assert pydub2.read_cover(tmp_path / "a")[:3] == b"\xff\xd8\xff"
+
+
+def test_image_bytes_on_a_format_without_covers():
+    with pytest.raises(AttributeError, match="only supported by MP3"):
+        seg.export(format="flac", cover=PNG)

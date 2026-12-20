@@ -139,6 +139,8 @@ static void write(const std::string &pcm, const Decoder &d, const uint8_t *data,
     biquad(a.data, a.width, a.channels, {x * 4 - 2, 2 * x, 1 - x}, {x - 0.5, -x * 0.9}, alloc);
     size_t half = a.data.size() / fw / 2 * fw;
     crossfade(a.data.substr(0, half), a.data.substr(half, half), a.width, a.channels, alloc);
+    mix({}, a.data, a.data.substr(0, half), a.width, half ? a.data.size() : 0, h & 1, x * 3, alloc);
+    fade_frames(a.data, a.width, a.channels, x * 2000, (long long)(h >> 6) % 5000, x, 0.001, alloc);
     quietest(a, (h >> 7) % 50, 50 + (h >> 9) % 5000, 1 + (h >> 11) % 300, [] {});
     int64_t r = a.rate;
     int64_t rates[] = {1, 7, 8000, 44100, 48000, 192000, r - 1, r + 1, r * 256, r * 256 + 1, r / 256, r / 256 - 1, INT_MAX};

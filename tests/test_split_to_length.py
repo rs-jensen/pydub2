@@ -44,6 +44,22 @@ def test_lengths(ms, max_len, min_len):
         assert all(len(p) >= low for p in pieces)
 
 
+def test_a_small_min_len_does_not_cut_a_pause_twice():
+    seg = AudioSegment.from_numpy(0.3 * np.random.default_rng(4).standard_normal(441000), 44100)
+    quiet = seg[:600] + AudioSegment.silent(100, 44100) + seg[700:]
+    for s in (seg, quiet):
+        ranges = [r for _, r in split_to_length(s, 1000, 0, return_ranges=True)]
+        assert all(200 <= b - a <= 1000 for a, b in ranges)
+    assert split_to_length(quiet, 1000, 0, return_ranges=True)[0][1][1] in range(600, 701)
+
+
+@pytest.mark.parametrize("frames,rate", [(220750, 44100), (66157, 22050), (44101, 44100.5), (9999, 11025)])
+def test_every_frame_is_in_a_piece(frames, rate):
+    seg = AudioSegment(np.random.default_rng(5).bytes(frames * 2), sample_width=2, channels=1, frame_rate=rate)
+    pieces = split_to_length(seg, 300)
+    assert b"".join(p.raw_data for p in pieces) == seg.raw_data
+
+
 def test_a_loud_recording_without_pauses_and_silence():
     seg = AudioSegment.silent(10000, 8000)
     assert [len(p) for p in split_to_length(seg, 4000)][0] == 3000  # the middle of what is allowed

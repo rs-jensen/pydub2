@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+// from_file reads a wav at any rate, through python's wave module, so stream has to as well
+#define DRWAV_MAX_SAMPLE_RATE 0x7FFFFFFF
 #define DR_WAV_IMPLEMENTATION
 #define DR_FLAC_IMPLEMENTATION
 #define DR_MP3_IMPLEMENTATION

@@ -443,6 +443,18 @@ NB_MODULE(_pydub2, m) {
                "per_ms: float, start: int, count: int, from_power: float, step: float, after: object, "
                "after_gain: float | None) -> bytes | None"));
 
+    m.def("fade_frames", [](nb::bytes data, long long width, long long channels, double start, long long count,
+                            double from_power, double step) {
+        std::string_view s = str(data);
+        nb::object out;
+        {
+            nb::gil_scoped_release g;
+            fade_frames(s, width, channels, start, count, from_power, step, into(out));
+        }
+        return nb::borrow<nb::bytes>(out);
+    }, nb::arg("data"), nb::arg("width"), nb::arg("channels"), nb::arg("start"), nb::arg("count"), nb::arg("from_power"),
+       nb::arg("step"));
+
     m.def("widen24", [](nb::bytes data, long long width) {
         std::string_view s = str(data);
         nb::object out;

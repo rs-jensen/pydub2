@@ -181,3 +181,27 @@ def test_fade_with_only_a_duration_raises_like_pydub(kw):
             lib.AudioSegment.silent(1000).fade(to_gain=-20, **kw)
         return e.type
     assert raised(pydub) is raised(__import__("pydub2"))
+
+
+class PerFrame(AudioSegment):
+    """Takes its frames through its own method, so a short fade runs the loop in Python."""
+
+    def get_frame(self, index):
+        return super().get_frame(index)
+
+
+@pytest.mark.parametrize("width,channels,frames,rate,extra", [(2, 2, 4410, 44100, 0), (1, 3, 900, 8000, 2), (4, 1, 3000, 22050, 0),
+                                                              (3, 6, 800, 8000, 0), (2, 1, 30, 400, 0), (2, 2, 0, 44100, 0),
+                                                              (2, 1, 5000, 11025, 1)])
+def test_short_fades_match_the_loop_and_pydub(width, channels, frames, rate, extra):
+    fast, slow = [clip(c, width, channels, frames, rate, extra) for c in (AudioSegment, PerFrame)]
+    theirs = pydub.AudioSegment(fast.raw_data, sample_width=width, frame_rate=rate, channels=channels) if width != 3 and not extra else None
+    for kw in (dict(to_gain=-120, start=0, end=float("inf")), dict(from_gain=-120, start=0, duration=20),
+               dict(to_gain=-120, end=float("inf"), duration=33.3), dict(to_gain=9, from_gain=40, start=3.7, duration=20),
+               dict(to_gain=-3, start=10 ** 6, duration=5), dict(to_gain=-3, start=-30, end=-7), dict(to_gain=-3, start=9, end=2),
+               dict(to_gain=float("nan"), start=0, duration=9), dict(to_gain=float("inf"), start=0, duration=9),
+               dict(to_gain=-6, end=5, duration=20), dict(to_gain=-6, start=1, duration=0.01)):
+        want = outcome(lambda: slow.fade(**kw))
+        assert outcome(lambda: fast.fade(**kw)) == want
+        if theirs and isinstance(want[0], bytes):
+            assert outcome(lambda: theirs.fade(**kw)) == want

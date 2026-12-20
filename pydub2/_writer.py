@@ -47,6 +47,14 @@ class _Wav:
                 self.size.to_bytes(4, "little"))
 
 
+class _Raw:
+    def write(self, f, data):
+        f.write(data)
+
+    def finish(self, f):
+        pass
+
+
 class _Core:
     # flac, ogg and opus
     def __init__(self, rate, channels, width, format, bitrate, tags):
@@ -237,6 +245,8 @@ class Writer:
         rate, channels, width, format = round(seg.frame_rate), seg.channels, seg.sample_width, self._format
         if format == "wav":
             return _Wav(rate, channels, width)
+        if format in ("raw", "pcm"):
+            return _Raw()
         if not 0 < rate < 2 ** 31:
             raise CouldntEncodeError("cant write audio at a frame rate of %d" % rate)
         bits = 0

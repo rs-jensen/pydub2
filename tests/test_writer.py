@@ -62,7 +62,7 @@ def test_the_file_is_the_one_export_writes(tmp_path, monkeypatch, format, channe
     assert os.listdir(tmp_path) == [path.name]
 
 
-@pytest.mark.parametrize("format", ["wav", "flac", "ogg", "opus", pytest.param("mp3", marks=needs_mp3)])
+@pytest.mark.parametrize("format", ["wav", "raw", "flac", "ogg", "opus", pytest.param("mp3", marks=needs_mp3)])
 @pytest.mark.parametrize("frames", [0, 1, 1151, 73728])
 def test_short_files_are_the_ones_export_writes(format, frames):
     seg = AudioSegment(bytes(frames), frame_rate=8000, channels=1, sample_width=1)

@@ -215,3 +215,11 @@ def test_tiny_chunks_end_where_from_file_does(chunk_ms):
     got = list(AudioSegment.stream(io.BytesIO(data), chunk_ms=chunk_ms, start_second=0))
     assert b"".join(c.raw_data for c in got) == want.raw_data
     assert {c.frame_count() for c in got[:-1]} == {int(chunk_ms * 44.1)}
+
+
+@pytest.mark.parametrize("rate", [768000, 1000001])
+def test_a_wav_at_a_high_rate(tmp_path, rate):
+    seg = AudioSegment(bytes(range(200)) * 40, sample_width=2, channels=1, frame_rate=rate)
+    seg.export(tmp_path / "a.wav", format="wav").close()
+    assert b"".join(c.raw_data for c in AudioSegment.stream(tmp_path / "a.wav", chunk_ms=1)) == seg.raw_data
+    assert AudioSegment.from_file(tmp_path / "a.wav") == seg
