@@ -57,7 +57,9 @@ def test_alac_is_the_same_bits(files, monkeypatch, no_imageio_ffmpeg):
     monkeypatch.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")
     for name in ("alac", "caf"):
         got = AudioSegment.from_file(files[name])
-        assert got.raw_data == AudioSegment.from_file(files["wav"]).raw_data == want[name]
+        # the samples that went in. Some ffmpeg versions add the padding of the last packet
+        assert got.raw_data == AudioSegment.from_file(files["wav"]).raw_data
+        assert want[name].startswith(got.raw_data) and len(want[name]) - len(got.raw_data) <= 4096 * 4
 
 
 def test_aac_is_within_a_step_of_ffmpeg_without_it(files, monkeypatch, no_imageio_ffmpeg):

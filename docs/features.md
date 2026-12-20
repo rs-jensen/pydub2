@@ -82,7 +82,7 @@ m4a, flac, ogg, opus, wav and aiff. A cover can be written to mp3, and to m4a, m
 
 ```python
 import pydub2
-seg.export("out.mp3", tags=pydub2.read_tags("song.wav"), cover=pydub2.read_cover("song.wav"))
+seg.export("out.mp3", format="mp3", tags=pydub2.read_tags("song.wav"), cover=pydub2.read_cover("song.wav"))
 ```
 
 Crossfade two songs without the dip in the middle that the crossfade of pydub has:

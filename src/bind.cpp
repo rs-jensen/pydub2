@@ -235,7 +235,8 @@ static nb::bytes take(Stream &s, int64_t n) {
 // (parts of an append not joined yet) and the class's _as_bytes on a set that is not bytes, like a numpy array
 static PyObject *data_get(PyObject *self, PyObject *obj, PyObject *) {
     if (!obj) {
-        return Py_NewRef(self);
+        Py_INCREF(self);
+        return self;
     }
     static PyObject *key = PyUnicode_InternFromString("_data");
 #ifndef Py_GIL_DISABLED
@@ -244,7 +245,8 @@ static PyObject *data_get(PyObject *self, PyObject *obj, PyObject *) {
     if (dp && *dp) {
         PyObject *v = PyDict_GetItemWithError(*dp, key);
         if (v) {
-            return Py_NewRef(v);
+            Py_INCREF(v);
+            return v;
         }
         if (PyErr_Occurred()) {
             return NULL;
