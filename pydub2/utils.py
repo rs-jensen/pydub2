@@ -697,7 +697,11 @@ def _run_prober(filepath, read_ahead_limit):
     output = res.stdout.decode("utf-8", 'ignore')
     stderr = res.stderr.decode("utf-8", 'ignore')
 
-    return json.loads(output), stderr
+    info = json.loads(output)
+    if "filename" in info.get("format", {}) and not pydub2.strict:
+        # the file: prefix is ours, see source
+        info["format"]["filename"] = info["format"]["filename"].removeprefix("file:")
+    return info, stderr
 
 
 # real files stay far under these, only a cover picture is big and that is skipped
@@ -1434,6 +1438,10 @@ def mediainfo(filepath: Any) -> Dict[str, Any]:
 
     if sys.platform == 'win32':
         output = output.replace("\r", "")
+
+    if not pydub2.strict:
+        # the file: prefix is ours, see source
+        output = output.replace("\nfilename=file:", "\nfilename=")
 
     for line in output.split("\n"):
         mobj = rgx.match(line)

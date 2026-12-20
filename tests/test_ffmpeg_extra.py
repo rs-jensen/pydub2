@@ -182,3 +182,18 @@ def test_converter_empty(nopath, monkeypatch):
     monkeypatch.setattr(AudioSegment, "converter", "")
     with pytest.raises(FileNotFoundError, match="^no ffmpeg at '', pydub2 needs it for m4a$"):
         AudioSegment.silent(100).export(io.BytesIO(), format="m4a")
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs ffprobe")
+@pytest.mark.parametrize("name", ["a.wav", "a=b.wav", "file:a.wav"])
+def test_mediainfo_gives_the_filename_like_pydub(tmp_path, monkeypatch, name):
+    theirs = pytest.importorskip("pydub.utils")
+    monkeypatch.chdir(tmp_path)
+    AudioSegment.silent(100).export("x.wav", format="wav").close()
+    if os.name == "nt" and ":" in name:
+        pytest.skip("no colon in a name on windows")
+    os.rename("x.wav", name)
+    path = str(tmp_path / name)
+    assert mediainfo(path) == theirs.mediainfo(path)
+    assert utils.mediainfo_json(path) == theirs.mediainfo_json(path)
+    assert mediainfo(path)["filename"] == path
