@@ -50,6 +50,10 @@ UNIX_PEAK = "import sys\nif sys.platform == 'linux':\n print(int([l for l in ope
     "else:\n import resource\n print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6)"
 
 
+# what pydub2 imports once it runs ffmpeg, so the bounds measure the audio and not the modules
+LOADED = "import pydub2, subprocess, tempfile, logging, json, shutil, re"
+
+
 def peak_mb(code):
     code = "import _pydub2\n" + code + "\n" + (WIN_PEAK if sys.platform == "win32" else UNIX_PEAK)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
@@ -713,7 +717,7 @@ def test_max_bytes_stops_a_small_file_that_decodes_to_a_lot(tmp_path, name, args
         subprocess.run([ffmpeg, "-v", "error", *args, path], check=True)
     else:
         big_wav(path)
-    base = peak_mb("import pydub2")
+    base = peak_mb(LOADED)
     # what the header asks for is 57 to 368 MB, a megabyte is allowed
     assert peak_mb(LOAD.format("pydub2.max_duration = 3600\npydub2.max_bytes = 1 << 20", path, "")) < base + 10
 
@@ -722,7 +726,7 @@ def test_max_bytes_stops_a_small_file_that_decodes_to_a_lot(tmp_path, name, args
 def test_strict_checks_the_wav_header_before_reading(tmp_path):
     path = str(tmp_path / "big.wav")
     big_wav(path)
-    base = peak_mb("import pydub2")
+    base = peak_mb(LOADED)
     for limit in ("max_duration = 10", "max_bytes = 1 << 20"):
         assert peak_mb(LOAD.format("pydub2.strict = True\npydub2." + limit, path, "")) < base + 10
 
@@ -733,7 +737,7 @@ def test_raw_respects_both_limits(tmp_path, monkeypatch):
     with open(path, "wb") as f:
         f.truncate(64 << 20)
     kw = ", format='raw', sample_width=2, frame_rate=44100, channels=2"
-    base = peak_mb("import pydub2")
+    base = peak_mb(LOADED)
     for limit in ("max_duration = 10", "max_bytes = 1 << 20"):
         assert peak_mb(LOAD.format("pydub2." + limit, str(path), kw)) < base + 10
     monkeypatch.setattr(pydub2, "max_duration", 10)
@@ -791,7 +795,7 @@ def test_no_limit_changes_nothing(secret, monkeypatch):
 def test_stream_reads_no_more_than_the_limits(tmp_path):
     path = str(tmp_path / "big.wav")
     big_wav(path)
-    base = peak_mb("import pydub2")
+    base = peak_mb(LOADED)
     code = "import pydub2\nfrom pydub2.exceptions import CouldntDecodeError\npydub2.max_bytes = 1 << 20\n" \
         "try:\n for c in pydub2.AudioSegment.stream({!r}, chunk_ms=60000): pass\nexcept CouldntDecodeError as e:\n" \
         " assert e.reason == 'too_big', e\nelse:\n raise SystemExit('loaded')".format(path)
@@ -812,7 +816,7 @@ def test_strict_reads_no_more_of_a_wav_than_the_limits(tmp_path):
     with open(empty, "wb") as f:
         f.write(b"RIFF" + struct.pack("<I", 36 + n) + fmt + b"data" + struct.pack("<I", 0))
         f.truncate(44 + n)
-    base = peak_mb("import pydub2")
+    base = peak_mb(LOADED)
     code = "import pydub2\npydub2.strict = True\npydub2.max_bytes = 1 << 20\n"
     assert peak_mb(code + "assert len(pydub2.AudioSegment.from_file({!r})) == 0".format(empty)) < base + 10
     if ffmpeg:
