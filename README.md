@@ -61,6 +61,20 @@ pydub2 reads mp3 on its own. To write mp3 without ffmpeg, add the LAME encoder. 
 intro.export("intro.mp3", format="mp3", bitrate="192k")
 ```
 
+## ModuleNotFoundError: No module named 'audioop' or 'pyaudioop'
+
+You get this when you import pydub on Python 3.13 or newer. Python 3.13 removed the `audioop` module that pydub uses. pydub then tries `pyaudioop`, which is not a package you can install.
+
+To keep using pydub, install the module again:
+
+    pip install audioop-lts
+
+Or use pydub2, which doesn't need `audioop`:
+
+    pip install pydub2
+
+and change `from pydub import AudioSegment` to `from pydub2 import AudioSegment`.
+
 ## Why pydub2
 
 I wanted to use pydub on Python 3.13 without `audioop-lts`, and on machines with no ffmpeg. pydub2 keeps the pydub 0.25.1 API and moves the slow parts to C++. On ten minutes of 16 bit stereo, `apply_gain` takes 0.065 s against 0.176 s in pydub, `fade` over the whole file 0.174 s against 1.632 s, and loading an mp3 peaks at 102 MiB against 305 MiB. A copy of pydub's own test suite runs against it. It is young, one person maintains it, and every known difference from pydub is listed in the differences page.
