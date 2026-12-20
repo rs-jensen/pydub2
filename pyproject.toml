@@ -28,6 +28,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Free Threading :: 2 - Beta",
     "Programming Language :: Python :: Implementation :: CPython",
     "Topic :: Multimedia :: Sound/Audio",
@@ -60,7 +61,7 @@ build-dir = "build/{wheel_tag}"
 sdist.exclude = [".github", "build", "compat", "mp3", "tests/pydub_suite", "tools/pe_deps.py"]
 
 [tool.cibuildwheel]
-build = "cp39-* cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-*"
+build = "cp39-* cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
 skip = "*-win32 *_i686 cp39-win_arm64 cp310-win_arm64"
 archs = ["auto64"]
 test-requires = ["pytest", "numpy", "pydub==0.25.1", "audioop-lts; python_version >= '3.13'"]
