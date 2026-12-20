@@ -9,7 +9,7 @@ import operator
 import _pydub2
 
 from .utils import check_rate, db_to_float, overrides
-from typing import TYPE_CHECKING, Any, List, Literal, Tuple, TypeVar, Union, overload
+from typing import TYPE_CHECKING, Any, List, Literal, Optional, Tuple, TypeVar, Union, overload
 
 if TYPE_CHECKING:
     from .audio_segment import AudioSegment
@@ -187,6 +187,45 @@ def split_on_speech(audio_segment: _S, keep_silence: Union[int, bool] = 100, thr
     """
     output = detect_speech(audio_segment, threshold, min_speech_len, min_silence_len)
     return _cut_ranges(audio_segment, output, keep_silence, return_ranges)
+
+
+@overload
+def split_to_length(audio_segment: _S, max_len: int, min_len: Optional[int] = ...,
+                    return_ranges: Literal[False] = ...) -> List[_S]: ...
+
+
+@overload
+def split_to_length(audio_segment: _S, max_len: int, min_len: Optional[int] = ..., *,
+                    return_ranges: Literal[True]) -> List[Tuple[_S, Tuple[int, int]]]: ...
+
+
+def split_to_length(audio_segment: _S, max_len: int, min_len: Optional[int] = None, return_ranges: bool = False) -> List[Any]:
+    """
+    Cuts the audio into pieces of min_len to max_len ms, for a model or a service that takes so much at a time. Each
+    cut is where it is quietest, so in a pause when there is one. Nothing is left out, the pieces add up to the audio.
+
+    max_len - the longest a piece can be, in ms
+    min_len - the shortest, half of max_len when it is left out and at most that. Only audio that is shorter itself
+        gives a shorter piece
+    return_ranges - when True the list holds (chunk, (start, end)) like in split_on_silence
+    """
+    max_len = operator.index(max_len)
+    min_len = max_len // 2 if min_len is None else operator.index(min_len)
+    if max_len < 1 or not 0 <= min_len <= max_len // 2:
+        raise ValueError("max_len has to be 1 or more and min_len from 0 to half of it")
+    rate = check_rate(audio_segment.frame_rate, "split audio")
+    whole = audio_segment.raw_data[:len(audio_segment.raw_data) // audio_segment.frame_width * audio_segment.frame_width]
+    total, at, ranges = len(audio_segment), 0, []
+    while total - at > max_len:
+        # the 200 ms around a cut have to be quiet, the stop in the middle of a word is shorter
+        cut = _pydub2.quietest(whole, rate, audio_segment.channels, audio_segment.sample_width,
+                               at + max(min_len, 1), min(at + max_len, total - min_len), 200)
+        ranges.append((at, cut))
+        at = cut
+    if total > at:
+        ranges.append((at, total))
+    chunks = [audio_segment[start:end] for start, end in ranges]
+    return list(zip(chunks, ranges)) if return_ranges else chunks
 
 
 def _cut_ranges(audio_segment, ranges, keep_silence, return_ranges=False):

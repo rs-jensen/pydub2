@@ -86,6 +86,30 @@ std::string wav_head(const Audio &a);
 void encode(const Audio &a, const std::string &format, int bitrate, const Tags &tags, const Cancel &cancel,
             const Alloc &alloc, const Alloc &piece = Alloc());
 
+// flac, ogg or opus written a piece at a time. The file is the same however the audio is cut up
+struct Encoder {
+    virtual ~Encoder() {}
+    void write(std::string_view data, const Cancel &cancel); // whole frames
+    void finish();
+    virtual std::string take(); // the bytes that are ready since the last call
+    virtual std::string head() { return ""; } // after finish, what the start of the file has to be replaced with
+    virtual void whole(const Alloc &alloc, const Alloc &piece); // the file at once, when take was never called
+
+protected:
+    explicit Encoder(const Audio &in) : a(in) { a.data = {}; }
+    virtual void frames(std::string_view data) = 0; // starts with step frames, or is the shorter last piece
+    virtual void end() = 0;
+    Audio a;
+    size_t step = 1;
+    std::string out;
+
+private:
+    std::string rest;
+    bool done = false;
+};
+// a.data is only looked at for its length, which may be 0
+std::unique_ptr<Encoder> encoder(const Audio &a, const std::string &format, int bitrate, const Tags &tags);
+
 // pcm.cpp
 // these do the same math as the old audioop module so the numbers match pydub
 // fused is audioops fused multiply add in the sum of squares, only the arm64 builds have it
@@ -113,6 +137,11 @@ void tostereo(std::string_view data, size_t width, double lfac, double rfac, con
 // pydubs set_channels(1) from 3 or more channels: each channel floor divided by the count, added up in the sample type
 // throws std::overflow_error where the python array would
 void downmix(std::string_view data, size_t width, size_t channels, const Alloc &alloc);
+// a and b of the same length as one, a goes out along a cosine and b in along a sine, so the power stays even
+void crossfade(std::string_view a, std::string_view b, size_t width, size_t channels, const Alloc &alloc);
+// a second order filter on each channel, a0 is 1
+void biquad(std::string_view data, size_t width, size_t channels, const std::vector<double> &b, const std::vector<double> &a,
+            const Alloc &alloc);
 void reverse(std::string_view data, size_t width, const Alloc &alloc);
 // the mean of every step-th sample from first, floored. step 1 is all of them
 int avg(std::string_view data, size_t width, size_t step = 1, size_t first = 0);
@@ -130,6 +159,9 @@ void ratecv(std::string_view data, size_t width, size_t channels, int inrate, in
 // silence.cpp
 // same walk as pydub.silence.detect_silence, thresh is in dBFS
 Ranges detect_silence(const Audio &a, int min_silence_len, double silence_thresh, int seek_step, bool fused, const Cancel &cancel);
+
+// the ms from first to last with the least power in the window ms around it, the middle of the longest stretch when many tie
+long long quietest(const Audio &a, long long first, long long last, long long window, const Cancel &cancel);
 
 // resample.cpp
 void resample(const Audio &a, int new_rate, const Cancel &cancel, const Alloc &alloc);

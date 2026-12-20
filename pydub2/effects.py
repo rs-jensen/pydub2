@@ -207,6 +207,39 @@ def pitch_shift(seg: _S, semitones: float) -> _S:
     return seg._spawn(data[:n * seg.frame_width])
 
 
+def _shelf(seg, gain_db, freq, high):
+    rate = check_rate(seg.frame_rate, "change the bass or treble")
+    if not -60 <= gain_db <= 60:
+        raise ValueError("gain_db must be between -60 and 60")
+    if not 0 < freq < rate / 2:
+        raise ValueError("freq must be between 0 and half the frame rate")
+    if gain_db == 0 or not seg._data:
+        return seg
+    # the shelf of the audio eq cookbook by Robert Bristow-Johnson with a slope of 1, turned around for the treble
+    a, w = 10 ** (gain_db / 40), 2 * math.pi * freq / rate
+    c, alpha, s = math.cos(w) * (-1 if high else 1), math.sin(w) / math.sqrt(2), -1 if high else 1
+    r = 2 * math.sqrt(a) * alpha
+    b0, b1, b2 = a * (a + 1 - (a - 1) * c + r), s * 2 * a * (a - 1 - (a + 1) * c), a * (a + 1 - (a - 1) * c - r)
+    a0, a1, a2 = a + 1 + (a - 1) * c + r, s * -2 * (a - 1 + (a + 1) * c), a + 1 + (a - 1) * c - r
+    data = seg._data[:len(seg._data) // seg.frame_width * seg.frame_width]
+    return seg._spawn(_pydub2.biquad(data, seg.sample_width, seg.channels, [b0 / a0, b1 / a0, b2 / a0], [a1 / a0, a2 / a0]))
+
+
+@register_pydub_effect
+def bass(seg: _S, gain_db: float, freq: float = 100) -> _S:
+    """
+    Turns everything below about freq Hz up by gain_db, or down when it is negative. What gets louder than full scale
+    clips, seg.apply_gain(-gain_db) first makes room.
+    """
+    return _shelf(seg, gain_db, freq, False)
+
+
+@register_pydub_effect
+def treble(seg: _S, gain_db: float, freq: float = 3000) -> _S:
+    """Turns everything above about freq Hz up by gain_db, or down when it is negative. It can clip like bass."""
+    return _shelf(seg, gain_db, freq, True)
+
+
 @register_pydub_effect
 def strip_silence(seg: _S, silence_len: int = 1000, silence_thresh: float = -16, padding: int = 100) -> _S:
     """

@@ -106,6 +106,11 @@ from pydub2 import silence
 for chunk in AudioSegment.stream("long.flac", chunk_ms=10000):  # one piece in memory at a time
     print(chunk.loudness(), silence.detect_speech(chunk))
 
+with AudioSegment.writer("louder.flac") as out:  # and written a piece at a time
+    for chunk in AudioSegment.stream("long.flac"):
+        out.write(chunk + 3)
+
+silence.split_to_length(seg, 30000)  # pieces of 30 seconds at most, cut in the pauses
 seg.time_stretch(1.25)  # faster, same pitch
 seg.pitch_shift(-3)     # three semitones down, same length
 ```

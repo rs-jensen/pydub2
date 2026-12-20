@@ -60,6 +60,7 @@ from .exceptions import (
 )
 from . import _ffmpeg
 from . import _mp3
+from ._writer import Writer
 import _pydub2
 import pydub2
 
@@ -1450,7 +1451,8 @@ class AudioSegment(object):
 
     def export(self, out_f: Optional[AudioFile] = None, format: Optional[str] = None, codec: Optional[str] = None,
                bitrate: Optional[str] = None, parameters: Optional[List[str]] = None,
-               tags: Optional[Dict[str, Any]] = None, id3v2_version: str = '4', cover: Optional[str] = None) -> IO[bytes]:
+               tags: Optional[Dict[str, Any]] = None, id3v2_version: str = '4',
+               cover: Union[str, "os.PathLike[str]", bytes, None] = None) -> IO[bytes]:
         """
         Export an AudioSegment to a file with given options
 
@@ -1482,7 +1484,7 @@ class AudioSegment(object):
             Set ID3v2 version for tags. (default: '4')
 
         cover (file)
-            Set cover for audio file from image file. (png or jpg)
+            Set cover for audio file from image file. (png or jpg) Also takes the bytes read_cover gives.
         """
         id3v2_allowed_versions = ['3', '4']
 
@@ -1491,7 +1493,7 @@ class AudioSegment(object):
             if isinstance(out_f, (basestring, os.PathLike)):
                 ext = os.path.splitext(fsdecode(out_f))[1][1:].lower()
             ext = "aiff" if ext == "aif" else ext
-            format = ext if ext in ("wav", "flac", "ogg", "opus", "mp3", "m4a", "aac", "webm", "aiff") and not pydub2.strict else "mp3"
+            format = ext if ext in ("wav", "flac", "ogg", "opus", "mp3", "m4a", "m4b", "aac", "webm", "aiff") and not pydub2.strict else "mp3"
 
         if format in ("raw", "pcm") and (codec is not None or parameters is not None):
             raise AttributeError(
@@ -1612,6 +1614,22 @@ class AudioSegment(object):
         wav = _encode(pcm, self.frame_rate, self.channels, self.sample_width, "wav")
         return _write_out(out_f, _ffmpeg.from_wav(self.converter, wav, format, codec, bitrate, parameters, tags,
                                                   id3v2_version, cover, why))
+
+    @classmethod
+    def writer(cls, out_f: AudioFile, format: Optional[str] = None, bitrate: Optional[str] = None,
+               tags: Optional[Dict[str, Any]] = None, cover: Union[str, "os.PathLike[str]", bytes, None] = None) -> Writer:
+        """
+        A file to write a segment at a time, for audio too long to hold in memory. Use it in a with block:
+
+            with AudioSegment.writer("book.mp3") as out:
+                for chunk in AudioSegment.stream("book.wav"):
+                    out.write(chunk + 3)
+
+        format is taken from the extension when left out. wav, flac, ogg, opus and mp3 are built in like in export,
+        the rest goes to ffmpeg. bitrate and tags are those of export. cover is an image for mp3, m4a, m4b and mp4, a
+        path or the bytes read_cover gives.
+        """
+        return Writer(out_f, format, bitrate, tags, cover, cls.converter)
 
     @classmethod
     def from_numpy(cls: Type[_S], array: numpy.ndarray, frame_rate: int) -> _S:
@@ -1919,10 +1937,11 @@ class AudioSegment(object):
 
         return spawn(data=_pydub2.mix(head, seg1, seg2, sample_width, pos, gain))
 
-    def append(self: _S, seg: AudioSegment, crossfade: float = 100) -> _S:
+    def append(self: _S, seg: AudioSegment, crossfade: float = 100, equal_power: bool = False) -> _S:
         """
         seg after this segment, with crossfade ms (100 by default) where the end of this one fades into the start of
-        seg. seg + other appends without a crossfade.
+        seg. seg + other appends without a crossfade. The middle of the crossfade is quieter than the rest, also in
+        pydub. equal_power=True keeps the loudness even, for two different sounds like two songs.
         """
         seg1, seg2 = AudioSegment._sync(self, seg)
 
@@ -1948,10 +1967,17 @@ class AudioSegment(object):
                 crossfade, len(seg)
             ))
 
-        xf = seg1[-crossfade:].fade(to_gain=-120, start=0, end=float('inf'))
-        xf *= seg2[:crossfade].fade(from_gain=-120, start=0, end=float('inf'))
+        if equal_power:
+            a, b = bytes(seg1._piece(-crossfade, None)), bytes(seg2._piece(None, crossfade))
+            # the two can differ by a frame, and the last one of a raw segment can be cut short
+            n = min(len(a), len(b)) // seg1.frame_width * seg1.frame_width
+            mix = a[:len(a) - n] + _pydub2.crossfade(a[len(a) - n:], b[:n], seg1.sample_width, seg1.channels) + b[n:]
+        else:
+            xf = seg1[-crossfade:].fade(to_gain=-120, start=0, end=float('inf'))
+            xf *= seg2[:crossfade].fade(from_gain=-120, start=0, end=float('inf'))
+            mix = xf._data
 
-        parts = [seg1._piece(None, -crossfade), xf._data, seg2._piece(crossfade, None)]
+        parts = [seg1._piece(None, -crossfade), mix, seg2._piece(crossfade, None)]
         # max_file_size held the result when it was read back from a temporary file, so it still does
         check_size(sum(map(len, parts)), limits())
         return seg1._spawn(data=parts)
@@ -2101,6 +2127,8 @@ class AudioSegment(object):
         def apply_gain_stereo(self: _S, left_gain: float = 0.0, right_gain: float = 0.0) -> _S: ...
         def apply_mono_filter_to_each_channel(self: _S, filter_fn: Callable[[AudioSegment], AudioSegment]
                                               ) -> _S: ...
+        def bass(self: _S, gain_db: float, freq: float = 100) -> _S: ...
+        def treble(self: _S, gain_db: float, freq: float = 3000) -> _S: ...
         def compress_dynamic_range(self: _S, threshold: float = -20.0, ratio: float = 4.0, attack: float = 5.0,
                                    release: float = 50.0) -> _S: ...
         def invert_phase(self: _S, channels: Tuple[int, int] = (1, 1)) -> _S: ...

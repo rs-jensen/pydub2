@@ -1,10 +1,10 @@
 # not run by pytest, mypy and pyright check that the usual calls give the types a user expects
-from typing import Dict, Iterator, List, Tuple, assert_type
+from typing import Dict, Iterator, List, Optional, Tuple, assert_type
 
-from pydub2 import AudioSegment, read_tags
+from pydub2 import AudioSegment, read_cover, read_tags
 from pydub2 import effects
 from pydub2.utils import make_chunks, stereo_to_ms
-from pydub2.silence import detect_nonsilent, split_on_silence, split_on_speech
+from pydub2.silence import detect_nonsilent, split_on_silence, split_on_speech, split_to_length
 
 a = AudioSegment.from_file("a.mp3")
 assert_type(a, AudioSegment)
@@ -23,6 +23,11 @@ assert_type(split_on_silence(a), List[AudioSegment])
 assert_type(detect_nonsilent(a), List[List[int]])
 assert_type(a.dBFS, float)
 assert_type(read_tags("a.mp3"), Dict[str, str])
+assert_type(read_cover("a.mp3"), Optional[bytes])
+assert_type(a.bass(3).treble(-3), AudioSegment)
+assert_type(a.append(a, 10, equal_power=True), AudioSegment)
+with AudioSegment.writer("a.mp3", bitrate="64k") as out:
+    assert_type(out.write(a), None)
 
 
 class My(AudioSegment):
@@ -46,5 +51,7 @@ assert_type(effects.normalize(a), AudioSegment)
 assert_type(split_on_silence(m), List[My])
 assert_type(split_on_silence(m, return_ranges=True), List[Tuple[My, Tuple[int, int]]])
 assert_type(split_on_speech(m), List[My])
+assert_type(split_to_length(m, 1000), List[My])
+assert_type(split_to_length(m, 1000, return_ranges=True), List[Tuple[My, Tuple[int, int]]])
 assert_type(make_chunks(m, 100), List[My])
 assert_type(stereo_to_ms(m), My)

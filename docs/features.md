@@ -53,6 +53,50 @@ for chunk in AudioSegment.stream("long.flac", chunk_ms=10000):
     print(chunk.dBFS)
 ```
 
+Write a long file piece by piece. `AudioSegment.writer` holds only the current piece in memory, so a whole audio book
+goes through in a few MB:
+
+```python
+with AudioSegment.writer("book.ogg", tags={"title": "My book"}) as out:
+    for chunk in AudioSegment.stream("long.flac"):
+        out.write(chunk + 3)
+```
+
+wav, flac, ogg, opus and mp3 are built in like in `export` and give the same file, apart from mp3 at a frame rate mp3
+does not have and mp3 tags, which are always ID3v2.3. Every other extension ffmpeg knows, like m4b, goes to ffmpeg
+through a pipe. The first piece decides the frame rate, the channels and the sample width. The file takes its place
+when the `with` block ends. An error inside the block throws it away and leaves the old file as it was. It can also
+write to a binary file object. wav, flac and mp3 need one that can seek, and an error then leaves half a file in it.
+
+Cut audio into pieces for a model or a service with a limit, like 30 seconds. Each cut is at the quietest place, so in
+a pause when there is one, and the pieces add up to the audio. `min_len` is half of `max_len` when you leave it out:
+
+```python
+from pydub2 import silence
+silence.split_to_length(seg, max_len=30000, min_len=5000)
+```
+
+Keep the tags and the cover when you change the format. `read_cover` gives the image as bytes, or `None`. It reads mp3,
+m4a, flac, ogg, opus, wav and aiff. A cover can be written to mp3, and to m4a, m4b and mp4 through ffmpeg:
+
+```python
+import pydub2
+seg.export("out.mp3", tags=pydub2.read_tags("song.wav"), cover=pydub2.read_cover("song.wav"))
+```
+
+Crossfade two songs without the dip in the middle that the crossfade of pydub has:
+
+```python
+seg.append(intro, crossfade=1000, equal_power=True)
+```
+
+Turn the bass or the treble up or down, in dB. The second number is the frequency where it starts, 100 and 3000 Hz when
+left out:
+
+```python
+seg.bass(6).treble(-3, 5000)
+```
+
 Go to and from numpy. `to_numpy()` gives an array of shape `(frames, channels)` in the segment's
 integer type. `from_numpy` takes an int8, int16 or int32 array, or floats between -1 and 1, which become 16 bit:
 

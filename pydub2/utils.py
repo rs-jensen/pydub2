@@ -1,5 +1,6 @@
 from __future__ import annotations, division
 
+import base64
 import glob
 import json
 import numbers
@@ -20,6 +21,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache, wraps
 from bisect import bisect_right
+from itertools import islice
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple, TypeVar, Union, overload
 
 import _pydub2
@@ -721,6 +723,7 @@ def _run_prober(filepath, read_ahead_limit):
 # real files stay far under these, only a cover picture is big and that is skipped
 LIMIT = 16 << 20
 MAX_TAGS = 1 << 16
+MAX_COVER = 64 << 20
 MAX_STEPS = 1 << 14
 MAX_FRAMES = 4096
 
@@ -746,9 +749,9 @@ def dict_set(items, idx, k, v, join=False, keep=False):
         items.append((k, v))
 
 
-def _vorbis_comments(at, end):
+def _vorbis_comments(at, end, pictures=False):
     # pictures are no tags for ffprobe, values that do not fit in LIMIT are skipped
-    out, idx, room = [], {}, LIMIT
+    out, idx, room = [], {}, MAX_COVER if pictures else LIMIT
     try:
         i = 4 + struct.unpack("<I", at(0, 4))[0]
         n, = struct.unpack("<I", at(i, 4))
@@ -759,7 +762,11 @@ def _vorbis_comments(at, end):
                 break
             if size <= room:
                 k, eq, v = at(i + 4, size).partition(b"=")
-                if eq and k and v and k.upper() != b"METADATA_BLOCK_PICTURE":
+                if pictures:
+                    if k.upper() == b"METADATA_BLOCK_PICTURE":
+                        room -= size
+                        out.append((k, v))
+                elif eq and k and v and k.upper() != b"METADATA_BLOCK_PICTURE":
                     room -= size
                     dict_set(out, idx, k, v, True)
             i += 4 + size
@@ -794,7 +801,7 @@ def _flac_tags(at):
     return []
 
 
-def _ogg_tags(at, skip):
+def _ogg_tags(at, skip, pictures=False):
     # the second packet is the comment header, read page by page so a big cover is never held
     packet, spans, i, size = 0, [], 0, 0
     for _ in range(MAX_STEPS):
@@ -831,7 +838,7 @@ def _ogg_tags(at, skip):
                     a, n, k = a + len(part), n - len(part), k + 1
                 return b"".join(out)
 
-            return _vorbis_comments(lambda a, n: read(skip + a, n), size - skip)
+            return _vorbis_comments(lambda a, n: read(skip + a, n), size - skip, pictures)
     return []
 
 
@@ -967,6 +974,18 @@ def _id3_str(d, i, enc):
     except UnicodeDecodeError as x:
         s = s[:x.start]
     return s.decode(codec).encode(), min(e + 2, len(d))
+
+
+def _id3_skip(d, i, enc):
+    # the index after the text at i, two bytes a letter in utf-16
+    while enc in (1, 2):
+        if i + 1 >= len(d):
+            return len(d)
+        if d[i:i + 2] == b"\0\0":
+            return i + 2
+        i += 2
+    j = d.find(b"\0", i)
+    return len(d) if j < 0 else j + 1
 
 
 def _charge(budget, *texts):
@@ -1480,6 +1499,100 @@ def read_tags(filepath: Any) -> Dict[str, str]:
     if not hasattr(filepath, "read"):
         os.stat(filepath)  # a missing file raises here, mediainfo would give {}
     return mediainfo(filepath).get("TAG", {})
+
+
+def _mp4_boxes(at, i, end):
+    for _ in range(MAX_STEPS):
+        h = at(i, 16)
+        if len(h) < 8 or i + 8 > end:
+            return
+        size, skip = int.from_bytes(h[:4], "big"), 8
+        if size == 1:
+            size, skip = int.from_bytes(h[8:16], "big"), 16
+        size = size or end - i
+        if size < skip:
+            return
+        yield h[4:8], i + skip, min(i + size, end)
+        i += size
+
+
+def _flac_picture(d):
+    try:
+        i = 8 + struct.unpack(">I", d[4:8])[0]
+        i += 20 + struct.unpack(">I", d[i:i + 4])[0]
+        n, = struct.unpack(">I", d[i:i + 4])
+        return struct.unpack(">I", d[:4])[0], d[i + 4:i + 4 + n]
+    except struct.error:
+        return 0, b""
+
+
+def _pictures(f, at, size):
+    # (type, image) of the pictures in a file, type 3 is the front cover
+    head, start = at(0, 12), 0
+    if head[:3] == b"ID3" or head[:4] in (b"RIFF", b"RF64", b"FORM") or head[:1] == b"\xff":
+        spans = []
+        if head[:4] in (b"RIFF", b"RF64"):
+            spans = [_Span(at, i, n) for cid, i, n in _wav_chunks(at) if cid in (b"id3 ", b"ID3 ")]
+        elif head[:4] == b"FORM":
+            spans = [_Span(at, i, n) for cid, i, n in aiff_chunks(at) if cid == b"ID3 "]
+        end = [0]
+        for tag in spans or [f]:
+            for name, d in islice(_id3v2_frames(tag, end, [MAX_COVER]), MAX_FRAMES):
+                if name in (b"APIC", b"PIC") and len(d) > 5:
+                    i = 4 if name == b"PIC" else d.find(b"\0", 1) + 1
+                    if i and i < len(d):
+                        yield d[i], d[_id3_skip(d, i + 1, d[0]):]
+        # a flac can have an id3 tag in front
+        start = end[0] if at(end[0], 4) == b"fLaC" else 0
+    if at(start, 4) == b"fLaC":
+        i = start + 4
+        for _ in range(MAX_STEPS):
+            h = at(i, 4)
+            n = int.from_bytes(h[1:], "big")
+            if len(h) < 4:
+                return
+            if h[0] & 127 == 6:
+                yield _flac_picture(at(i + 4, n))
+            if h[0] & 128:
+                return
+            i += 4 + n
+    elif head[:4] == b"OggS":
+        for k, v in _ogg_tags(at, 8 if b"OpusHead" in at(0, 200) else 7, True):
+            try:
+                yield _flac_picture(base64.b64decode(v))
+            except ValueError:
+                pass
+    elif head[4:8] == b"ftyp":
+        def find(names, i, end):
+            for name, a, b in _mp4_boxes(at, i, end):
+                if name == names[0]:
+                    if len(names) == 1:
+                        yield a, b
+                    else:
+                        yield from find(names[1:], a + 4 * (name == b"meta"), b)
+        for a, b in find([b"moov", b"udta", b"meta", b"ilst", b"covr", b"data"], 0, size):
+            yield 3, at(a + 8, min(b - a - 8, MAX_COVER) if b > a + 8 else 0)
+
+
+def read_cover(filepath: Any) -> Optional[bytes]:
+    """
+    The cover picture of an mp3, m4a, m4b, mp4, flac, ogg, opus, wav or aiff file as the bytes of an image, or None.
+    export and writer take it as cover.
+    """
+    if not hasattr(filepath, "read"):
+        os.stat(filepath)
+    f, _ = _open(filepath)
+    if f is None:
+        return None
+    with f:
+        size = f.seek(0, 2)
+
+        def at(i, n):
+            f.seek(i)
+            return f.read(min(n, MAX_COVER))
+
+        found = [(kind, bytes(image)) for kind, image in _pictures(f, at, size) if image]
+    return min(found, key=lambda x: x[0] != 3)[1] if found else None
 
 
 def cache_codecs(function: Callable[[], Any]) -> Callable[[], Any]:

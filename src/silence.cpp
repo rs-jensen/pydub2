@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <vector>
 
 #include "core.h"
 
@@ -115,6 +116,56 @@ Ranges detect_silence(const Audio &a, int min_silence_len, double silence_thresh
         out.push_back({cur, prev + min_silence_len});
     }
     return out;
+}
+
+long long quietest(const Audio &a, long long first, long long last, long long window, const Cancel &cancel) {
+    if (a.width < 1 || a.width > 4 || a.channels < 1 || first < 0 || last < first || window < 1) {
+        throw std::invalid_argument("bad range");
+    }
+    size_t total = a.data.size() / a.width;
+    double per_ms = a.rate / 1000.0;
+    auto at = [&](long long ms) {
+        return std::min((size_t)((double)std::max(ms, 0LL) * per_ms) * a.channels, total);
+    };
+    // the power of each ms, from window / 2 before first to the end of the last window
+    long long from = first - window / 2;
+    std::vector<double> power((size_t)(last - first + window));
+    for (size_t i = 0; i < power.size(); i++) {
+        if (i % 4096 == 0) {
+            cancel();
+        }
+        for (size_t k = at(from + (long long)i), end = at(from + (long long)i + 1); k < end; k++) {
+            double v = get(a.data.data() + k * a.width, a.width);
+            power[i] += v * v;
+        }
+    }
+    double best = INFINITY;
+    long long start = first, run = 0, best_start = first, best_run = 0;
+    for (long long ms = first; ms <= last; ms++) {
+        if (ms % 4096 == 0) {
+            cancel();
+        }
+        double sum = 0;
+        for (long long i = 0; i < window; i++) {
+            sum += power[(size_t)(ms - first + i)];
+        }
+        if (sum > best) {
+            run = 0;
+            continue;
+        }
+        if (sum < best) {
+            best = sum;
+            run = best_run = 0;
+        }
+        if (!run++) {
+            start = ms;
+        }
+        if (run > best_run) {
+            best_run = run;
+            best_start = start;
+        }
+    }
+    return best_start + best_run / 2;
 }
 
 }

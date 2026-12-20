@@ -1,0 +1,338 @@
+"""What AudioSegment.writer gives: a file written a piece at a time, so a long one is never held in memory."""
+from __future__ import annotations
+
+import os
+import secrets
+import shutil
+import subprocess
+import tempfile
+import warnings
+from math import ceil, gcd
+from typing import IO, TYPE_CHECKING, Any, Dict, Optional, Union
+
+import _pydub2
+
+from . import _ffmpeg, _mp3
+from .exceptions import CouldntEncodeError, InvalidTag, tagged
+from .logging_utils import log_conversion
+from .utils import NOWINDOW, fsdecode, timeout
+
+if TYPE_CHECKING:
+    from .audio_segment import AudioSegment
+
+
+class _Wav:
+    def __init__(self, rate, channels, width):
+        from .audio_segment import _encode
+        self.head = _encode(b"", rate, channels, width, "wav")
+        self.width, self.size = width, 0
+
+    def write(self, f, data):
+        if not self.size:
+            f.write(self.head)
+        self.size += len(data)
+        # the same limit as in export, the sizes in the header are 32 bit
+        if self.size + self.size % 2 + len(self.head) - 8 >= 2 ** 32:
+            raise CouldntEncodeError("a wav file holds 4 GB at most, flac has room for more")
+        f.write(_pydub2.bias(data, 1, 128) if self.width == 1 else data)
+
+    def finish(self, f):
+        from .audio_segment import WAVE_PADS
+        if not self.size:
+            f.write(self.head)
+        pad = self.size % 2 if WAVE_PADS else 0
+        f.write(bytes(pad))
+        f.seek(0)
+        f.write(self.head[:4] + (len(self.head) - 8 + self.size + pad).to_bytes(4, "little") + self.head[8:-4] +
+                self.size.to_bytes(4, "little"))
+
+
+class _Core:
+    # flac, ogg and opus
+    def __init__(self, rate, channels, width, format, bitrate, tags):
+        self.enc = _pydub2.Encoder(rate, channels, 3 if format == "flac" and width == 4 else width, format, bitrate, tags)
+        self.narrow = format == "flac" and width == 4
+
+    def write(self, f, data):
+        # ffmpeg writes 32 bit audio as 24 bit flac, and so does export
+        f.write(self.enc.write(_pydub2.lin2lin(data, 4, 3) if self.narrow else data))
+
+    def finish(self, f):
+        data, head = self.enc.finish()
+        f.write(data)
+        if head:
+            f.seek(0)
+            f.write(head)
+
+
+class _Resampler:
+    """
+    Gives what resampling the whole audio would. Each block is resampled with the audio around it, and all the blocks
+    start where a frame of the old rate and one of the new fall together.
+    """
+
+    def __init__(self, rate, channels, width, new):
+        self.args, self.new, self.rate, self.fw = (rate, channels, width, new), new, rate, channels * width
+        unit = rate // gcd(rate, new)
+        # libsamplerate looks at 46 frames on each side at the lower of the two rates
+        self.margin = ceil(100 * max(1, rate / new) / unit) * unit
+        self.block = ceil(max(65536, 4 * self.margin) / unit) * unit
+        self.buf, self.lead = b"", 0
+
+    def _cut(self, data, count=None):
+        a = self.lead * self.new // self.rate * self.fw
+        out = _pydub2.resample(data, *self.args)
+        return out[a:] if count is None else out[a:a + count * self.new // self.rate * self.fw]
+
+    def write(self, data):
+        buf, at, out = self.buf + data, 0, []
+        while len(buf) >= at + (self.lead + self.block + self.margin) * self.fw:
+            out.append(self._cut(buf[at:at + (self.lead + self.block + self.margin) * self.fw], self.block))
+            done = self.lead + self.block
+            self.lead = min(self.margin, done)
+            at += (done - self.lead) * self.fw
+        self.buf = buf[at:]
+        return b"".join(out)
+
+    def finish(self):
+        return self._cut(self.buf)
+
+
+class _Mp3:
+    def __init__(self, rate, channels, width, bitrate, tags, art):
+        new = _mp3.nearest(rate)
+        self.lame = _mp3.Lame(new, channels, width, bitrate, tags, None, art)
+        self.resampler = None if new == rate else _Resampler(rate, channels, width, new)
+
+    def write(self, f, data):
+        f.write(self.lame.write(self.resampler.write(data) if self.resampler else data))
+
+    def finish(self, f):
+        if self.resampler:
+            f.write(self.lame.write(self.resampler.finish()))
+        data, head = self.lame.finish()
+        f.write(data)
+        f.seek(0)
+        f.write(head)
+
+
+class _Pipe:
+    # every other format, ffmpeg gets the pcm as it comes
+    def __init__(self, converter, rate, channels, width, format, bitrate, tags, cover):
+        why = None if format != "mp3" or _mp3.available() else "mp3, or pip install pydub2-mp3,"
+        exe = _ffmpeg.find(converter)
+        if exe is None:
+            text, hint = _ffmpeg.missing(converter, why or format)
+            raise tagged(FileNotFoundError(text), format, "needs_ffmpeg", hint)
+        self.format = format
+        self.dir = tempfile.mkdtemp()
+        self.proc = None
+        try:
+            self.name = os.path.join(self.dir, "out")
+            if isinstance(cover, bytes):
+                image, cover = cover, os.path.join(self.dir, "cover")
+                with open(cover, "wb") as f:
+                    f.write(image)
+            cmd = [exe, "-y", "-v", "error", "-f", {1: "s8", 2: "s16le", 3: "s24le", 4: "s32le"}[width],
+                   "-ar", str(rate), "-ac", str(channels), "-i", "pipe:0"]
+            cmd += _ffmpeg.cover_args(cover, format) if cover is not None else []
+            cmd += ["-b:a", str(bitrate)] if bitrate is not None else []
+            for k, v in (tags or {}).items():
+                cmd += ["-metadata", "%s=%s" % (k, v)]
+            cmd += ["-f", _ffmpeg.MUXERS.get(format, format), self.name]
+            log_conversion(cmd)
+            # into a file, a pipe nobody reads fills up and stops ffmpeg
+            self.err = open(os.path.join(self.dir, "err"), "w+b")
+            self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self.err,
+                                         creationflags=NOWINDOW)
+        except BaseException:
+            self.abort()
+            raise
+
+    def fail(self):
+        self.proc.wait()
+        self.err.seek(0)
+        text = self.err.read().decode(errors="ignore").strip()
+        raise tagged(CouldntEncodeError("ffmpeg cant write this: " + (text or "code %d" % self.proc.returncode)),
+                     self.format, "cant_encode")
+
+    def write(self, f, data):
+        try:
+            self.proc.stdin.write(data)
+        except (BrokenPipeError, OSError):
+            self.fail()
+
+    def finish(self, f):
+        try:
+            self.proc.stdin.close()
+        except (BrokenPipeError, OSError):
+            self.fail()
+        try:
+            code = self.proc.wait(timeout())
+        except subprocess.TimeoutExpired:
+            raise tagged(CouldntEncodeError("cant encode this file: ffmpeg took longer than ffmpeg_timeout"), self.format, "timeout")
+        if code:
+            self.fail()
+        with open(self.name, "rb") as done:
+            shutil.copyfileobj(done, f, 1 << 20)
+        self.abort()
+
+    def abort(self):
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                self.proc.kill()
+            self.proc.wait()
+            try:
+                self.proc.stdin.close()
+            except OSError:
+                pass
+            self.err.close()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+class Writer:
+    """
+    Writes a file a piece at a time, made by AudioSegment.writer. Leaving the with block finishes the file. An error
+    inside it throws the new file away, and one that was there before stays as it was.
+    """
+
+    def __init__(self, out_f: Any, format: Optional[str] = None, bitrate: Any = None, tags: Optional[Dict[str, Any]] = None,
+                 cover: Any = None, converter: Any = "ffmpeg") -> None:
+        self._f: Optional[IO[bytes]] = None
+        self._part: Optional[str] = None
+        self._sink: Any = None
+        self._like: Optional[AudioSegment] = None
+        self._converter = converter
+        path = None if hasattr(out_f, "write") else fsdecode(out_f)
+        if format is None:
+            format = os.path.splitext(path or "")[1][1:].lower()
+            if not format:
+                raise ValueError("no extension to take the format from, give writer a format")
+        if tags is not None and not isinstance(tags, dict):
+            raise InvalidTag("Tags must be a dictionary.")
+        self._format = {"aif": "aiff", "wave": "wav"}.get(format, format)
+        if cover is not None and self._format not in _ffmpeg.COVERS:
+            raise ValueError("a cover can go in %s, not in %s" % (", ".join(_ffmpeg.COVERS), self._format))
+        if cover is not None and not isinstance(cover, bytes):
+            with open(cover, "rb") as image:
+                cover = image.read()
+        self._bitrate, self._tags, self._cover = bitrate, tags, cover
+        if path is None:
+            self._f = out_f
+        elif os.path.exists(path) and not os.path.isfile(path):
+            self._f = open(path, "wb")  # a device or a named pipe, there is nothing to put in its place
+        else:
+            # next to the target, so it can take its place at the end. A link stays a link
+            self._path = os.path.realpath(path)
+            part = "%s.%s.part" % (self._path, secrets.token_hex(4))
+            self._f = open(part, "xb")
+            self._part = part
+        self._own = path is not None
+        if self._format in ("wav", "flac", "mp3") and not self._f.seekable():
+            self._drop()
+            raise ValueError("%s needs a file that can seek, its header is written last" % self._format)
+
+    def _open_sink(self, seg):
+        from .audio_segment import _bits_per_second, _vorbis_tags
+        rate, channels, width, format = round(seg.frame_rate), seg.channels, seg.sample_width, self._format
+        if format == "wav":
+            return _Wav(rate, channels, width)
+        if not 0 < rate < 2 ** 31:
+            raise CouldntEncodeError("cant write audio at a frame rate of %d" % rate)
+        bits = 0
+        if format in ("flac", "ogg", "opus", "mp3") and self._bitrate is not None:
+            bits = _bits_per_second(self._bitrate, format, channels, self._converter)
+        if format == "flac" or format == "ogg" and bits is not None or \
+                format == "opus" and bits is not None and 100 <= rate <= 768000:
+            tags = [] if self._tags is None else _vorbis_tags(self._tags, format)
+            return _Core(rate, channels, width, format, 0 if format == "flac" else bits, tags)
+        if format == "mp3" and bits is not None and _mp3.available() and channels <= 2 and \
+                rate <= 256 * _mp3.nearest(rate) and _mp3.nearest(rate) <= 256 * rate:
+            try:
+                return _Mp3(rate, channels, width, self._bitrate, self._tags, self._cover)
+            except _mp3.BadCover:
+                pass
+        return _Pipe(self._converter, rate, channels, width, format, self._bitrate, self._tags, self._cover)
+
+    def write(self, seg: AudioSegment) -> None:
+        """
+        seg after what is written so far. The first one decides the frame rate, the channels and the sample width of
+        the file, the others are converted to it.
+        """
+        from .audio_segment import AudioSegment
+        if self._f is None:
+            raise ValueError("this writer is closed")
+        if not isinstance(seg, AudioSegment):
+            raise TypeError("write takes an AudioSegment, not %s" % type(seg).__name__)
+        fw = seg.channels * seg.sample_width
+        data = seg._data[:len(seg._data) // fw * fw]
+        if not data:
+            # AudioSegment.empty() is what loops start with, so it only decides when there is nothing else
+            self._like = self._like or seg
+            return
+        try:
+            if self._sink is None:
+                self._sink, self._like = self._open_sink(seg), seg[:0]
+            like: Any = self._like
+            if (seg.channels, seg.frame_rate, seg.sample_width) != (like.channels, like.frame_rate, like.sample_width):
+                seg = seg.set_channels(like.channels).set_frame_rate(like.frame_rate).set_sample_width(like.sample_width)
+                data = seg._data
+            self._sink.write(self._f, data)
+        except BaseException as e:
+            self._drop()
+            if type(e) is RuntimeError:
+                raise tagged(CouldntEncodeError(str(e)), self._format, "cant_encode")
+            raise
+
+    def close(self) -> None:
+        """Finishes the file and puts it in place. Nothing happens the second time."""
+        if self._f is None:
+            return
+        try:
+            if self._sink is None:
+                if self._like is None:
+                    raise ValueError("no audio was written")
+                self._sink = self._open_sink(self._like)
+            self._sink.finish(self._f)
+            if self._own:
+                self._f.close()
+            else:
+                # ready to read, like export leaves it
+                self._f.seek(0) if self._f.seekable() else self._f.flush()
+            if self._part is not None:
+                if os.path.exists(self._path):
+                    shutil.copymode(self._path, self._part)
+                os.replace(self._part, self._path)
+                self._part = None
+            self._f = None
+        except BaseException as e:
+            self._drop()
+            if type(e) is RuntimeError:
+                raise tagged(CouldntEncodeError(str(e)), self._format, "cant_encode")
+            raise
+
+    def _drop(self):
+        f, self._f = self._f, None
+        try:
+            if isinstance(self._sink, _Pipe):
+                self._sink.abort()
+            if self._own and f is not None:
+                f.close()
+        finally:
+            if self._part is not None:
+                os.unlink(self._part)
+                self._part = None
+
+    def __enter__(self) -> Writer:
+        return self
+
+    def __exit__(self, kind: Any, value: Any, trace: Any) -> None:
+        if kind is None:
+            self.close()
+        elif self._f is not None:
+            self._drop()
+
+    def __del__(self) -> None:
+        if getattr(self, "_f", None) is not None:
+            warnings.warn("a writer was dropped before close(), its file is thrown away", ResourceWarning, source=self)
+            self._drop()

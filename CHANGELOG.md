@@ -7,6 +7,12 @@ What changed in each release.
 ### Added
 
 - Wheels for Python 3.15 and the free threaded 3.15 build.
+- `AudioSegment.writer(path)` writes a file a segment at a time in constant memory, the other half of `stream`. wav, flac, ogg, opus and mp3 are built in, the rest goes to ffmpeg through a pipe. An error leaves the file that was there as it was.
+- `silence.split_to_length(seg, max_len, min_len)` cuts audio into pieces of a limited length at the quietest places, and nothing is left out.
+- `append(seg, crossfade, equal_power=True)` keeps the loudness even through the crossfade.
+- `seg.bass(gain_db, freq)` and `seg.treble(gain_db, freq)`.
+- `pydub2.read_cover(path)` gives the cover picture of a file, and `export` takes those bytes as `cover`. m4a, m4b and mp4 can get a cover too, where pydub only allows mp3.
+- `export("book.m4b")` without a `format` writes m4b, where it wrote mp3 data.
 
 ### Fixed
 

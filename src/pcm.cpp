@@ -511,6 +511,47 @@ void downmix(std::string_view data, size_t width, size_t channels, const Alloc &
     }
 }
 
+static int clip(double v, size_t width) {
+    double full = (double)(1LL << (8 * width - 1));
+    return (int)std::llround(std::min(full - 1, std::max(-full, v)));
+}
+
+void crossfade(std::string_view a, std::string_view b, size_t width, size_t channels, const Alloc &alloc) {
+    check(a, width, channels);
+    if (a.size() != b.size()) {
+        throw std::invalid_argument("Lengths should be the same");
+    }
+    size_t frames = a.size() / width / channels;
+    char *out = alloc(a.size());
+    for (size_t f = 0, i = 0; f < frames; f++) {
+        double t = ((double)f + 0.5) / (double)frames * 1.5707963267948966, down = std::cos(t), up = std::sin(t);
+        for (size_t c = 0; c < channels; c++, i += width) {
+            put(out + i, width, clip(get(a.data() + i, width) * down + get(b.data() + i, width) * up, width));
+        }
+    }
+}
+
+void biquad(std::string_view data, size_t width, size_t channels, const std::vector<double> &b, const std::vector<double> &a,
+            const Alloc &alloc) {
+    check(data, width, channels);
+    if (b.size() != 3 || a.size() != 2) {
+        throw std::invalid_argument("bad filter");
+    }
+    char *out = alloc(data.size());
+    for (size_t c = 0; c < channels; c++) {
+        double s1 = 0, s2 = 0;
+        for (size_t i = c * width; i < data.size(); i += channels * width) {
+            double x = get(data.data() + i, width), y = b[0] * x + s1;
+            s1 = b[1] * x - a[0] * y + s2;
+            s2 = b[2] * x - a[1] * y;
+            // the tail in silence gets too small for normal doubles, and those are slow
+            s1 = std::fabs(s1) < 1e-30 ? 0 : s1;
+            s2 = std::fabs(s2) < 1e-30 ? 0 : s2;
+            put(out + i, width, clip(y, width));
+        }
+    }
+}
+
 void reverse(std::string_view data, size_t width, const Alloc &alloc) {
     check(data, width);
     char *out = alloc(data.size());

@@ -21,6 +21,23 @@ from .utils import run as run_command
 _seen = ContextVar("seen", default=None)
 
 
+# the names ffmpeg has for the formats people write as an extension
+MUXERS = {"m4a": "ipod", "m4b": "ipod", "aac": "adts", "wma": "asf", "mka": "matroska"}
+# what a cover can go into
+COVERS = ("mp3", "m4a", "m4b", "mp4")
+
+
+def image_type(data):
+    for magic, ext in ((b"\xff\xd8\xff", ".jpg"), (b"\x89PNG\r\n\x1a\n", ".png")):
+        if data[:len(magic)] == magic:
+            return ext
+
+
+def cover_args(cover, format):
+    args = ["-protocol_whitelist", "file", "-i", "file:" + cover, "-map", "0", "-map", "1", "-c:v", "mjpeg"]
+    return args + ([] if format == "mp3" else ["-disposition:v", "attached_pic"])
+
+
 def name_of(converter):
     # None is what which("ffmpeg") gives when there is none, it means the usual lookup
     return "ffmpeg" if converter is None else os.fspath(converter)
@@ -160,16 +177,24 @@ def _to_wav(converter, path, data, format, codec, parameters, start_second, dura
 
 def from_wav(converter, wav, format, codec=None, bitrate=None, parameters=None, tags=None,
              id3v2_version="4", cover=None, why=None):
+    ext = image_type(cover) if isinstance(cover, bytes) and not pydub2.strict and format in COVERS else None
+    if ext:
+        with tempfile.TemporaryDirectory() as d:
+            name = os.path.join(d, "cover" + ext)
+            with open(name, "wb") as f:
+                f.write(cover)
+            return from_wav(converter, wav, format, codec, bitrate, parameters, tags, id3v2_version, name, why)
     codec = codec or {"ogg": "libvorbis"}.get(format)
-    muxer = format if pydub2.strict else {"m4a": "ipod", "aac": "adts", "wma": "asf"}.get(format, format)
+    muxer = format if pydub2.strict else MUXERS.get(format, format)
     args = ["-f", "wav", "-i", "pipe:0"]
     if cover is not None:
         if isinstance(cover, os.PathLike):
             cover = os.fspath(cover)
-        if not cover.lower().endswith((".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff")) or format != "mp3":
+        if not cover.lower().endswith((".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff")) or \
+                format not in (("mp3",) if pydub2.strict else COVERS):
             raise AttributeError("Currently cover images are only supported by MP3 files. "
                                  "The allowed image formats are: .tif, .jpg, .bmp, .jpeg and .png.")
-        args += ["-protocol_whitelist", "file", "-i", "file:" + cover, "-map", "0", "-map", "1", "-c:v", "mjpeg"]
+        args += cover_args(cover, format)
     if codec:
         args += ["-acodec", codec]
     if bitrate is not None:

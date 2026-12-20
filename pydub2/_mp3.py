@@ -76,6 +76,11 @@ def rate_of(text):
     return round(num)
 
 
+def nearest(rate):
+    # ffmpeg picks the nearest rate lame can do
+    return min(RATES, key=lambda r: abs(r - rate))
+
+
 def info_frame(rate, channels, frames, music, delay, padding):
     # lame skips its tag when the cbr frame is too small for it, so make one in a frame that fits
     ver, rates, kbps = next(m for m in MPEG if rate in m[1])
@@ -124,16 +129,18 @@ def encode(data, rate, channels, width, bitrate=None, tags=None, id3v2_version="
     art = None
     if cover is not None:
         # lame takes jpeg, png and gif. The other image types pydub allows go to ffmpeg, which says what is missing
-        if not isinstance(cover, (str, os.PathLike)) or not os.fspath(cover).lower().endswith((".jpg", ".jpeg", ".png")):
+        if isinstance(cover, bytes) and _ffmpeg.image_type(cover):
+            art = cover
+        elif not isinstance(cover, (str, os.PathLike)) or not os.fspath(cover).lower().endswith((".jpg", ".jpeg", ".png")):
             return None
-        try:
-            with open(cover, "rb") as f:
-                art = f.read()
-        except OSError:
-            # a cover that cannot be read goes the ffmpeg way too, as before
-            return None
-    # ffmpeg picks the nearest rate lame can do
-    out_rate = min(RATES, key=lambda r: abs(r - out_rate))
+        else:
+            try:
+                with open(cover, "rb") as f:
+                    art = f.read()
+            except OSError:
+                # a cover that cannot be read goes the ffmpeg way too, as before
+                return None
+    out_rate = nearest(out_rate)
     # the resampler here stops at a ratio of 256
     if out_rate > 256 * rate or rate > 256 * out_rate:
         return None
@@ -148,22 +155,56 @@ def encode(data, rate, channels, width, bitrate=None, tags=None, id3v2_version="
         data = _pydub2.resample(data, rate, channels, width, out_rate)
         rate = out_rate
 
-    with serial():
-        return _lame(data, rate, channels, width, bitrate, tags, quality, art)
-
-
-def _lame(data, rate, channels, width, bitrate, tags, quality, art):
-    import ctypes
-    lame = lib()
-    with setup:
-        gfp = ctypes.c_void_p(lame.lame_init())
-    if not gfp:
-        raise MemoryError("cant start lame")
     try:
-        lame.lame_set_num_channels(gfp, channels)
-        lame.lame_set_in_samplerate(gfp, rate)
-        lame.lame_set_out_samplerate(gfp, rate)
-        lame.lame_set_mode(gfp, 1 if channels == 2 else 3)
+        lame = Lame(rate, channels, width, bitrate, tags, quality, art)
+    except BadCover:
+        return None
+    mp3 = lame.write(data)
+    end, head = lame.finish()
+    mp3 += end
+    return head + memoryview(mp3)[len(head):]
+
+
+class BadCover(Exception):
+    pass
+
+
+class Lame:
+    """An mp3 a piece at a time. The head from finish replaces as many bytes at the start of the file."""
+
+    def __init__(self, rate, channels, width, bitrate, tags, quality, art):
+        import ctypes
+        self.lame, self.rate, self.channels, self.width = lib(), rate, channels, width
+        self.gfp, self.rest, self.music, self.started = None, b"", 0, False
+        self.step = 1152 * 64
+        self.buf = ctypes.create_string_buffer(self.step * 5 // 4 + 7200)
+        with serial():
+            with setup:
+                gfp = ctypes.c_void_p(self.lame.lame_init())
+            if not gfp:
+                raise MemoryError("cant start lame")
+            self.gfp = gfp
+            try:
+                self.start(bitrate, tags, quality, art)
+            except BaseException:
+                self.close()
+                raise
+
+    def __del__(self):
+        self.close()
+
+    def close(self):
+        gfp, self.gfp = getattr(self, "gfp", None), None
+        if gfp:
+            self.lame.lame_close(gfp)
+
+    def start(self, bitrate, tags, quality, art):
+        import ctypes
+        lame, gfp = self.lame, self.gfp
+        lame.lame_set_num_channels(gfp, self.channels)
+        lame.lame_set_in_samplerate(gfp, self.rate)
+        lame.lame_set_out_samplerate(gfp, self.rate)
+        lame.lame_set_mode(gfp, 1 if self.channels == 2 else 3)
         if quality is not None:
             lame.lame_set_VBR(gfp, 4)
             lame.lame_set_VBR_quality(gfp, ctypes.c_float(quality))
@@ -176,7 +217,7 @@ def _lame(data, rate, channels, width, bitrate, tags, quality, art):
         lame.id3tag_v2_only(gfp)
         # lame checks the first bytes, a file that is no jpeg, png or gif goes to ffmpeg
         if art is not None and lame.id3tag_set_albumart(gfp, art, ctypes.c_size_t(len(art))) != 0:
-            return None
+            raise BadCover
         for k, v in (tags or {}).items():
             k = str(k)
             if "\0" in k or "\0" in str(v):
@@ -197,47 +238,71 @@ def _lame(data, rate, channels, width, bitrate, tags, quality, art):
         n = lame.lame_get_id3v2_tag(gfp, None, ctypes.c_size_t(0))
         id3 = ctypes.create_string_buffer(n)
         lame.lame_get_id3v2_tag(gfp, id3, ctypes.c_size_t(n))
+        self.id3 = id3.raw
 
-        fw = width * channels
-        frames = len(data) // fw
-        base = ctypes.cast(ctypes.c_char_p(data), ctypes.c_void_p).value
-        step = 1152 * 64
-        buf = ctypes.create_string_buffer(step * 5 // 4 + 7200)
-        out = []
-        for i in range(0, frames, step):
-            k = min(step, frames - i)
-            if width == 4:
-                p = ctypes.c_void_p(base + i * fw)
-            else:
-                # 32 bit a block at a time, the whole audio would take twice its size again
-                pcm = _pydub2.lin2lin(data[i * fw:(i + k) * fw], width, 4)
-                p = ctypes.c_char_p(pcm)
-            if channels == 2:
-                got = lame.lame_encode_buffer_interleaved_int(gfp, p, k, buf, len(buf))
-            else:
-                got = lame.lame_encode_buffer_int(gfp, p, None, k, buf, len(buf))
-            if got < 0:
-                raise CouldntEncodeError("lame failed with code %d" % got)
-            out.append(buf.raw[:got])
-        got = lame.lame_encode_flush(gfp, buf, len(buf))
+    def encode(self, data, at, k):
+        import ctypes
+        lame, fw = self.lame, self.width * self.channels
+        if self.width == 4:
+            p = ctypes.c_void_p(ctypes.cast(ctypes.c_char_p(data), ctypes.c_void_p).value + at * fw)
+        else:
+            # 32 bit a block at a time, the whole audio would take twice its size again
+            pcm = _pydub2.lin2lin(data[at * fw:(at + k) * fw], self.width, 4)
+            p = ctypes.c_char_p(pcm)
+        if self.channels == 2:
+            got = lame.lame_encode_buffer_interleaved_int(self.gfp, p, k, self.buf, len(self.buf))
+        else:
+            got = lame.lame_encode_buffer_int(self.gfp, p, None, k, self.buf, len(self.buf))
+        return self.took(got)
+
+    def took(self, got):
         if got < 0:
             raise CouldntEncodeError("lame failed with code %d" % got)
-        out.append(buf.raw[:got])
-        music = sum(map(len, out))
+        self.music += got
+        return self.buf.raw[:got]
 
+    def tag(self):
+        # lame's own info frame, or one made here when its cbr frame is too small for it
+        import ctypes
+        n = self.lame.lame_get_lametag_frame(self.gfp, self.buf, ctypes.c_size_t(len(self.buf)))
+        if n:
+            return self.buf.raw[:n], n
+        lame, gfp = self.lame, self.gfp
+        return info_frame(self.rate, self.channels, lame.lame_get_frameNum(gfp), self.music,
+                          lame.lame_get_encoder_delay(gfp), lame.lame_get_encoder_padding(gfp)), 0
+
+    def top(self):
         # the first frame is a placeholder for the lame tag, it only knows the gapless info at the end
-        n = lame.lame_get_lametag_frame(gfp, buf, ctypes.c_size_t(len(buf)))
-        if n == 0:
-            first = info_frame(rate, channels, lame.lame_get_frameNum(gfp), music,
-                               lame.lame_get_encoder_delay(gfp), lame.lame_get_encoder_padding(gfp))
-        else:
-            first = buf.raw[:n]
-            while n and out:
-                if len(out[0]) <= n:
-                    n -= len(out.pop(0))
-                else:
-                    out[0] = out[0][n:]
-                    n = 0
-        return b"".join([id3.raw, first] + out)
-    finally:
-        lame.lame_close(gfp)
+        if self.started:
+            return b""
+        self.started = True
+        first, held = self.tag()
+        return self.id3 + bytes(0 if held else len(first))
+
+    def write(self, data):
+        step = self.step * self.width * self.channels
+        out = []
+        with serial():
+            at = 0
+            if self.rest:
+                at = min(step - len(self.rest), len(data))
+                self.rest += data[:at]
+                if len(self.rest) < step:
+                    return b""
+                out.append(self.encode(self.rest, 0, self.step))
+                self.rest = b""
+            fw = self.width * self.channels
+            while len(data) - at >= step:
+                out.append(self.encode(data, at // fw, self.step))
+                at += step
+            self.rest = data[at:]
+            return b"".join([self.top()] + out) if out else b""
+
+    def finish(self):
+        with serial():
+            out = [self.encode(self.rest, 0, len(self.rest) // self.width // self.channels)] if self.rest else []
+            out.append(self.took(self.lame.lame_encode_flush(self.gfp, self.buf, len(self.buf))))
+            out.insert(0, self.top())
+            head = self.id3 + self.tag()[0]
+            self.close()
+        return b"".join(out), head

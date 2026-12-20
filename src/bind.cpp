@@ -160,6 +160,20 @@ struct Stream {
     std::mutex lock{}; // seek and read from two threads
 };
 
+struct Writer {
+    std::unique_ptr<Encoder> e;
+    size_t frame; // bytes
+    std::mutex lock{};
+};
+
+static Tags pairs(const std::vector<std::pair<nb::bytes, nb::bytes>> &tags) {
+    Tags t;
+    for (auto &p : tags) {
+        t.push_back({std::string(p.first.c_str(), p.first.size()), std::string(p.second.c_str(), p.second.size())});
+    }
+    return t;
+}
+
 // n frames or all that is left, decoded straight into the bytes python gets
 // the header can lie about frames, so unless d.exact it is only used for n frames and the whole file comes in pieces
 static nb::bytes take(Stream &s, int64_t n) {
@@ -250,6 +264,42 @@ NB_MODULE(_pydub2, m) {
         })
         .def("read", &take, nb::arg("n") = -1);
 
+    nb::class_<Writer>(m, "Encoder")
+        .def("__init__", [](Writer *w, int rate, int channels, int width, std::string format, int bitrate,
+                            std::vector<std::pair<nb::bytes, nb::bytes>> tags) {
+            Audio a = audio(nb::bytes("", 0), rate, channels, width);
+            new (w) Writer{encoder(a, format, bitrate, pairs(tags)), a.channels * a.width};
+        }, nb::arg("rate"), nb::arg("channels"), nb::arg("width"), nb::arg("format"), nb::arg("bitrate") = 0,
+           nb::arg("tags") = nb::list(),
+           nb::sig("def __init__(self, rate: int, channels: int, width: int, format: str, bitrate: int = 0, "
+                   "tags: collections.abc.Sequence[tuple[bytes, bytes]] = []) -> None"))
+        .def("write", [](Writer &w, nb::bytes data) {
+            if (data.size() % w.frame) {
+                throw std::invalid_argument("data is not a whole number of frames");
+            }
+            std::string s;
+            {
+                std::string_view d = str(data);
+                Cancel cancel = interrupt();
+                nb::gil_scoped_release g;
+                std::lock_guard<std::mutex> hold(w.lock);
+                w.e->write(d, cancel);
+                s = w.e->take();
+            }
+            return nb::bytes(s.data(), s.size());
+        })
+        .def("finish", [](Writer &w) {
+            std::string s, head;
+            {
+                nb::gil_scoped_release g;
+                std::lock_guard<std::mutex> hold(w.lock);
+                w.e->finish();
+                s = w.e->take();
+                head = w.e->head();
+            }
+            return nb::make_tuple(nb::bytes(s.data(), s.size()), nb::bytes(head.data(), head.size()));
+        }, nb::sig("def finish(self) -> tuple[bytes, bytes]"));
+
     m.def("decode", [](nb::bytes data) {
         std::unique_ptr<Decoder> d;
         {
@@ -265,10 +315,7 @@ NB_MODULE(_pydub2, m) {
     m.def("encode", [](nb::bytes data, int rate, int channels, int width, std::string format, int bitrate,
                        std::vector<std::pair<nb::bytes, nb::bytes>> tags, bool parts) {
         Audio a = audio(data, rate, channels, width);
-        Tags t;
-        for (auto &p : tags) {
-            t.push_back({std::string(p.first.c_str(), p.first.size()), std::string(p.second.c_str(), p.second.size())});
-        }
+        Tags t = pairs(tags);
         nb::object out;
         nb::list list;
         {
@@ -472,6 +519,26 @@ NB_MODULE(_pydub2, m) {
         return nb::borrow<nb::bytes>(out);
     }, nb::arg("data"), nb::arg("width"), nb::arg("channels"));
 
+    m.def("crossfade", [](nb::bytes a, nb::bytes b, long long width, long long channels) {
+        std::string_view x = str(a), y = str(b);
+        nb::object out;
+        {
+            nb::gil_scoped_release g;
+            crossfade(x, y, width, channels, into(out));
+        }
+        return nb::borrow<nb::bytes>(out);
+    }, nb::arg("a"), nb::arg("b"), nb::arg("width"), nb::arg("channels"));
+
+    m.def("biquad", [](nb::bytes data, long long width, long long channels, std::vector<double> b, std::vector<double> a) {
+        std::string_view s = str(data);
+        nb::object out;
+        {
+            nb::gil_scoped_release g;
+            biquad(s, width, channels, b, a, into(out));
+        }
+        return nb::borrow<nb::bytes>(out);
+    }, nb::arg("data"), nb::arg("width"), nb::arg("channels"), nb::arg("b"), nb::arg("a"));
+
     m.def("reverse", [](nb::bytes data, long long width) {
         std::string_view s = str(data);
         nb::object out;
@@ -533,6 +600,13 @@ NB_MODULE(_pydub2, m) {
         return ranges(r);
     }, nb::arg("data"), nb::arg("rate"), nb::arg("channels"), nb::arg("width"), nb::arg("min_silence_len"),
        nb::arg("silence_thresh"), nb::arg("seek_step"));
+
+    m.def("quietest", [](nb::bytes data, int rate, int channels, int width, long long first, long long last, long long window) {
+        Audio a = audio(data, rate, channels, width);
+        nb::gil_scoped_release g;
+        return quietest(a, first, last, window, interrupt());
+    }, nb::arg("data"), nb::arg("rate"), nb::arg("channels"), nb::arg("width"), nb::arg("first"), nb::arg("last"),
+       nb::arg("window"));
 
     m.def("resample", [](nb::bytes data, int rate, int channels, int width, int new_rate) {
         Audio a = audio(data, rate, channels, width);
