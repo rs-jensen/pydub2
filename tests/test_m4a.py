@@ -52,14 +52,10 @@ def test_with_ffmpeg_it_reads_them(files):
         assert AudioSegment.from_file(files[name]).raw_data == ffmpeg_reads(files[name]).raw_data
 
 
-def test_alac_is_the_same_bits(files, monkeypatch, no_imageio_ffmpeg):
-    want = {name: ffmpeg_reads(files[name]).raw_data for name in ("alac", "caf")}
-    monkeypatch.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")
+def test_alac_is_the_samples_that_went_in(files, no_ffmpeg):
+    # ffmpeg 7 gives the same, ffmpeg 8 on macOS shifts and pads them
     for name in ("alac", "caf"):
-        got = AudioSegment.from_file(files[name])
-        # the samples that went in. Some ffmpeg versions add the padding of the last packet
-        assert got.raw_data == AudioSegment.from_file(files["wav"]).raw_data
-        assert want[name].startswith(got.raw_data) and len(want[name]) - len(got.raw_data) <= 4096 * 4
+        assert AudioSegment.from_file(files[name]).raw_data == AudioSegment.from_file(files["wav"]).raw_data
 
 
 def test_aac_is_within_a_step_of_ffmpeg_without_it(files, monkeypatch, no_imageio_ffmpeg):

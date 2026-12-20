@@ -286,7 +286,8 @@ def test_unwritable_output_raises_what_pydub_raises(tmp_path, fmt, target):
 
 def test_import_leaves_the_slow_modules_for_later():
     # import pydub2 takes less time than import pydub because of this
-    code = "import sys; import pydub2; print(sorted(m for m in %r if m in sys.modules))" % (
-        ["subprocess", "tempfile", "logging", "json", "re", "wave", "shutil", "base64", "zlib", "decimal", "glob", "hashlib"],)
+    # typing imports re itself before Python 3.12
+    slow = ["subprocess", "tempfile", "logging", "json", "wave", "shutil", "base64", "zlib", "decimal", "glob", "hashlib"]
+    code = "import sys; import pydub2; print(sorted(m for m in %r if m in sys.modules))" % (slow + ["re"] * (sys.version_info >= (3, 12)),)
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=dict(os.environ, PYTHONWARNINGS="ignore"))
     assert out.stdout.strip() == "[]", out.stderr
