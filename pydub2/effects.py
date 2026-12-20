@@ -4,6 +4,7 @@ import sys
 import math
 import array
 from .utils import (
+    _audioop_for,
     db_to_float,
     ratio_to_db,
     register_pydub_effect,
@@ -446,3 +447,7 @@ def apply_gain_stereo(seg: _S, left_gain: float = 0.0, right_gain: float = 0.0) 
     return seg._spawn(data=output,
                 overrides={'channels': 2,
                            'frame_width': 2 * seg.sample_width})
+
+
+if not TYPE_CHECKING:
+    __getattr__ = _audioop_for(__name__)

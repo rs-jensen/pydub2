@@ -32,6 +32,7 @@ except:
     izip = zip
 
 from .utils import (
+    _audioop_for,
     check_rate,
     _fd_or_path_or_tempfile,
     db_to_float,
@@ -69,7 +70,23 @@ if sys.version_info >= (3, 0):
 
 
 # a subclass that has its own version of one of these builds its sums like pydub, through _spawn
-_SPAWN_HOOKS = ("__new__", "__init__", "__setattr__", "__getattr__", "_spawn")
+_SPAWN_HOOKS = ("__new__", "__init__", "__setattr__", "_data", "_spawn")
+
+
+def _hooked(cls, names=_SPAWN_HOOKS):
+    # a subclass with its own version of one of these, so the shortcuts past it are off
+    return cls is not AudioSegment and any(getattr(cls, n) is not getattr(AudioSegment, n) for n in names)
+
+
+def _as_bytes(data):
+    # a numpy array or an mmap, the core takes bytes only
+    if isinstance(data, (basestring, bytes)):
+        return data
+    try:
+        return bytes(memoryview(data))
+    except TypeError:
+        return data
+
 
 # what from_file, stream and export take: a path or a binary file object
 AudioFile = Union[str, bytes, "os.PathLike[str]", "os.PathLike[bytes]", IO[bytes]]
@@ -299,7 +316,7 @@ def _opus_samples(packet):
     # at 48 kHz, from the toc byte (RFC 6716, 3.1)
     toc = packet[0]
     config = toc >> 3
-    size = (480 << (config & 3)) if config < 12 else (480 << (config & 1)) if config < 16 else (120 << (config & 3))
+    size = (480, 960, 1920, 2880)[config & 3] if config < 12 else (480 << (config & 1)) if config < 16 else (120 << (config & 3))
     return size * (1 if toc & 3 == 0 else 2 if toc & 3 < 3 else packet[1] & 63)
 
 
@@ -629,6 +646,8 @@ class AudioSegment(object):
 
         if isinstance(data, (bytearray, memoryview)):
             data = bytes(data)
+        elif not isinstance(data, (basestring, bytes)) and (any(audio_params) or not hasattr(data, "read")):
+            data = _as_bytes(data)
 
         # prevent partial specification of arguments
         if any(audio_params) and None in audio_params:
@@ -687,13 +706,20 @@ class AudioSegment(object):
 
         super(AudioSegment, self).__init__(*args, **kwargs)
 
-    def __getattr__(self, name: str) -> Any:
+    @property
+    def _data(self) -> Any:
         d = self.__dict__
-        # another thread can have joined since the lookup failed
-        if name != "_data" or not ("_parts" in d or "_data" in d):
-            # gives pydub's message, and a property that raised AttributeError says why
-            return object.__getattribute__(self, name)
-        return self._join()
+        if "_data" in d:
+            return d["_data"]
+        # another thread can have joined since the line above
+        if "_parts" in d or "_data" in d:
+            return self._join()
+        raise AttributeError("'%s' object has no attribute '_data'" % type(self).__name__)
+
+    @_data.setter
+    def _data(self, data: Any) -> None:
+        # code written for pydub puts numpy arrays here
+        self.__dict__["_data"] = _as_bytes(data)
 
     def _join(self):
         # no lock: a second thread or a signal handler may join too, and gets equal bytes
@@ -701,7 +727,11 @@ class AudioSegment(object):
         parts = d.get("_parts")
         if parts is None:
             return d["_data"]
-        d["_data"] = data = b"".join(parts)
+        datas = []
+        while parts:
+            parts, data = parts
+            datas.append(data)
+        d["_data"] = data = b"".join(reversed(datas))
         d.pop("_parts", None)
         return data
 
@@ -814,8 +844,7 @@ class AudioSegment(object):
         """self[start:end], sharing the samples with self when none have to be cut off or made up."""
         data = self._piece(start, end)
         cls = type(self)
-        if not isinstance(data, memoryview) or cls is not AudioSegment and (hasattr(cls, "_data") or any(
-                getattr(cls, n) is not getattr(AudioSegment, n) for n in _SPAWN_HOOKS)):
+        if not isinstance(data, memoryview) or _hooked(cls):
             return self._spawn(bytes(data))
         out = cls.__new__(cls)
         out.__dict__.update(sample_width=self.sample_width, frame_rate=self.frame_rate, channels=self.channels,
@@ -1340,20 +1369,26 @@ class AudioSegment(object):
         step = int(chunk_ms * (d.rate / 1000.0))
         if step < 1:
             raise ValueError("chunk_ms is too small")
+        # read in whole chunks of over a ms, because the end can change by almost that much
+        block = step * -(-(d.rate // 1000 + 1) // step)
         if start:
             run(d.seek, start)
         cap = frame_cap(d.rate, fw, lim)
 
+        def split(d, data):
+            for i in range(0, len(data), step * fw):
+                yield cls._segment(d, data[i:i + step * fw])
+
         def chunks(d):
             try:
                 yield  # primed by next(gen) below
-                k = step if n < 0 else min(step, n)
+                k = block if n < 0 else min(block, n)
                 # one frame past the limits at most, like read_capped
                 prev = run(d.read, k if cap < 0 else min(k, cap))
                 got = len(prev) // fw
                 check_duration(got, d.rate, fw, lim)
                 while True:
-                    k = step if n < 0 else min(step, n - got)
+                    k = block if n < 0 else min(block, n - got)
                     if cap >= 0:
                         k = min(k, cap - got)
                     cur = run(d.read, k) if k > 0 else b""
@@ -1361,16 +1396,14 @@ class AudioSegment(object):
                     try:
                         check_duration(got, d.rate, fw, lim)
                     except CouldntDecodeError:
-                        yield cls._segment(d, prev)
+                        yield from split(d, prev)
                         raise
                     if k <= 0 or len(cur) < k * fw:
                         break
-                    yield cls._segment(d, prev)
+                    yield from split(d, prev)
                     prev = cur
-                # only the end can change, by under a ms, so it stays inside the last two chunks
-                tail = _fit(prev + cur, got, final(got), fw, d.rate)
-                for i in range(0, len(tail), step * fw):
-                    yield cls._segment(d, tail[i:i + step * fw])
+                # only the end can change, by under a ms, so it stays inside the last two blocks
+                yield from split(d, _fit(prev + cur, got, final(got), fw, d.rate))
             finally:
                 # early python 3.12 releases close a generator outside a try without clearing its locals
                 del d
@@ -1489,7 +1522,7 @@ class AudioSegment(object):
         # wav ignores tags and bitrate in pydub too
         native = own and parameters is None and (
                 format == "wav" or (format in ("flac", "ogg", "opus") and cover is None and not pydub2.strict)) and \
-                not (format == "opus" and self.frame_rate < 100)
+                not (format == "opus" and not 100 <= self.frame_rate <= 768000)
         rate = 0
         if native and bitrate is not None and format != "wav":
             rate = _bits_per_second(bitrate, format, self.channels, self.converter)
@@ -1500,7 +1533,7 @@ class AudioSegment(object):
             return _write_out(out_f, _aiff_head(pcm, round(self.frame_rate), self.channels), _aiff_big_endian(pcm))
         # webm takes what the opus encoder gives. shortcut: tags go to ffmpeg, the matroska tags are not written here
         if format == "webm" and codec in (None, "libopus") and parameters is None and tags is None and cover is None and \
-                not pydub2.strict and self.frame_rate >= 100:
+                not pydub2.strict and 100 <= self.frame_rate <= 768000:
             rate = 0 if bitrate is None else _bits_per_second(bitrate, "opus", self.channels, self.converter)
             if rate is not None:
                 ogg = _encode(pcm, self.frame_rate, self.channels, self.sample_width, "opus", rate, [])
@@ -1574,6 +1607,8 @@ class AudioSegment(object):
                 why = format + " with these parameters"
             elif format == "opus" and self.frame_rate < 100:
                 why = "opus below 100 Hz"
+            elif format == "opus" and self.frame_rate > 768000:
+                why = "opus above 768 kHz"
         wav = _encode(pcm, self.frame_rate, self.channels, self.sample_width, "wav")
         return _write_out(out_f, _ffmpeg.from_wav(self.converter, wav, format, codec, bitrate, parameters, tags,
                                                   id3v2_version, cover, why))
@@ -1584,6 +1619,8 @@ class AudioSegment(object):
         import numpy as np
         array = np.asarray(array)
         if array.dtype.kind == "f":
+            # float16 has no 32767, it rounds it to 32768 and that wraps around
+            array = array.astype(np.promote_types(array.dtype, np.float32), copy=False)
             array = np.rint(np.clip(array, -1, 1) * 32767).astype(np.int16)
         if array.dtype not in (np.int8, np.int16, np.int32) or array.ndim not in (1, 2):
             raise ValueError("need a 1d or 2d array of int8, int16, int32, float32 or float64")
@@ -1891,17 +1928,16 @@ class AudioSegment(object):
 
         if not crossfade:
             cls = type(seg1)
-            if cls is not AudioSegment and (hasattr(cls, "_data") or any(
-                    getattr(cls, n) is not getattr(AudioSegment, n) for n in _SPAWN_HOOKS)):
+            if _hooked(cls):
                 return seg1._spawn(seg1._data + seg2._data)
-            # joined on first read of _data, so seg += chunk in a loop stays linear
+            # joined on first read of _data, so seg += chunk in a loop stays linear. _parts is (the parts before, the last one)
             d = seg1.__dict__
             parts = None if "_data" in d else d.get("_parts")
             if not parts:
-                parts = [seg1._data]
+                parts = (None, seg1._data)
             out = cls.__new__(cls)  # type: ignore[call-overload]
             out.__dict__.update(sample_width=seg1.sample_width, frame_rate=seg1.frame_rate, channels=seg1.channels,
-                                _parts=parts + [seg2._data], frame_width=seg1.frame_width)
+                                _parts=(parts, seg2._data), frame_width=seg1.frame_width)
             return out
         elif crossfade > len(self):
             raise ValueError("Crossfade is longer than the original AudioSegment ({}ms > {}ms)".format(
@@ -1926,9 +1962,7 @@ class AudioSegment(object):
         if (type(start) is not int or type(duration) is not int or start < 0 or self.frame_rate < 500
                 or type(self.sample_width) is not int or type(self.channels) is not int
                 or self.frame_width != self.sample_width * self.channels or len(self._data) % self.frame_width
-                or cls is not AudioSegment and (hasattr(cls, "_data") or any(
-                    getattr(cls, n) is not getattr(AudioSegment, n)
-                    for n in ("__getitem__", "_parse_position", "frame_count", "__len__", "_piece") + _SPAWN_HOOKS))):
+                or _hooked(cls, ("__getitem__", "_parse_position", "frame_count", "__len__", "_piece") + _SPAWN_HOOKS)):
             return None
         try:
             to_power = db_to_float(to_gain)
@@ -2096,3 +2130,7 @@ class AudioSegment(object):
 
 
 from . import effects
+
+
+if not TYPE_CHECKING:
+    __getattr__ = _audioop_for(__name__)

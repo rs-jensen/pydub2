@@ -8,6 +8,19 @@ What changed in each release.
 
 - Wheels for Python 3.15 and the free threaded 3.15 build.
 
+### Fixed
+
+- `mediainfo` and `mediainfo_json` give the `filename` like pydub, without a `file:` in front. `mediainfo` of a file with `=` in its name had no `filename` at all.
+- `from_numpy` with a float16 array gives full scale for 1.0, where it wrapped around to -32768.
+- `AudioSegment(array, ...)` and `_spawn` with a numpy array or an `mmap` keep it as bytes. `export`, `set_channels`, `rms` and more raised `TypeError` for such a segment, where pydub writes the file.
+- opus and webm export above 768 kHz go to ffmpeg like in pydub, instead of raising `CouldntEncodeError`.
+- `stream` with `start_second` or `duration` and a `chunk_ms` under about 0.5 ends where `from_file` does, it gave up to a ms too much.
+- `seg += chunk` in a loop takes the same time per chunk however long it gets. Every append copied the list of all chunks before it.
+- Changing the frame rate of a short segment with many channels no longer takes hundreds of MB, the buffers follow the length.
+- Setting `seg._data` to a numpy array, like audalign does, works as in pydub. `max`, `rms`, `export` and more raised `TypeError`.
+- mp3 export without `tags` starts with an ID3 tag that names the encoder, like ffmpeg's. Readers like mutagen's `ID3(path)` raised on a file without one.
+- `from pydub2.audio_segment import audioop` gives Python's `audioop`, also from `utils` and `effects`. From Python 3.13 it needs `audioop-lts`.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

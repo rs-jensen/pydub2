@@ -163,7 +163,7 @@ def test_numpy_round_trip():
     assert pydub2.AudioSegment.from_numpy(arr.astype(np.int8), 8000).sample_width == 1
 
 
-@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
 def test_numpy_float(dtype):
     seg = pydub2.AudioSegment.from_numpy(np.array([0, 0.5, -1, 3, -3], dtype=dtype), 8000)
     assert seg.sample_width == 2

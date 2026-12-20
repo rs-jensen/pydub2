@@ -170,25 +170,25 @@ def _lame(data, rate, channels, width, bitrate, tags, quality, art):
         elif bitrate:
             lame.lame_set_brate(gfp, min(rate_of(bitrate) // 1000, 2 ** 31 - 1))
         lame.lame_set_write_id3tag_automatic(gfp, 0)
-        if tags or art is not None:
-            lame.id3tag_init(gfp)
-            lame.id3tag_add_v2(gfp)
-            lame.id3tag_v2_only(gfp)
-            # lame checks the first bytes, a file that is no jpeg, png or gif goes to ffmpeg
-            if art is not None and lame.id3tag_set_albumart(gfp, art, ctypes.c_size_t(len(art))) != 0:
-                return None
-            for k, v in (tags or {}).items():
-                k = str(k)
-                if "\0" in k or "\0" in str(v):
-                    raise ValueError("embedded null byte")
-                frame = FRAMES.get(k.lower(), "TXXX")
-                text = str(v) if frame != "TXXX" else "%s=%s" % (k, v)
-                # a byte that came in as a lone surrogate, like Python does for a file name
-                text = text.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
-                if text.isascii():
-                    lame.id3tag_set_textinfo_latin1(gfp, frame.encode(), text.encode())
-                else:
-                    lame.id3tag_set_textinfo_utf16(gfp, frame.encode(), ("\ufeff" + text + "\0").encode("utf-16-le"))
+        # also without tags, like ffmpeg: lame then names itself in it, and readers like mutagen fail on an mp3 with no tag
+        lame.id3tag_init(gfp)
+        lame.id3tag_add_v2(gfp)
+        lame.id3tag_v2_only(gfp)
+        # lame checks the first bytes, a file that is no jpeg, png or gif goes to ffmpeg
+        if art is not None and lame.id3tag_set_albumart(gfp, art, ctypes.c_size_t(len(art))) != 0:
+            return None
+        for k, v in (tags or {}).items():
+            k = str(k)
+            if "\0" in k or "\0" in str(v):
+                raise ValueError("embedded null byte")
+            frame = FRAMES.get(k.lower(), "TXXX")
+            text = str(v) if frame != "TXXX" else "%s=%s" % (k, v)
+            # a byte that came in as a lone surrogate, like Python does for a file name
+            text = text.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+            if text.isascii():
+                lame.id3tag_set_textinfo_latin1(gfp, frame.encode(), text.encode())
+            else:
+                lame.id3tag_set_textinfo_utf16(gfp, frame.encode(), ("\ufeff" + text + "\0").encode("utf-16-le"))
         with setup:
             failed = lame.lame_init_params(gfp) < 0
         if failed:

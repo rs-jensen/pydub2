@@ -206,3 +206,12 @@ def test_the_file_is_let_go_with_the_generator(tmp_path, how):
         gc.enable()
     # on windows a file that is still open cant be removed
     os.remove(path)
+
+
+@pytest.mark.parametrize("chunk_ms", [0.03, 0.1, 0.5, 1])
+def test_tiny_chunks_end_where_from_file_does(chunk_ms):
+    data = AudioSegment(os.urandom(2 * 1030), sample_width=2, frame_rate=44100, channels=1).export(format="flac").read()
+    want = AudioSegment.from_file(io.BytesIO(data), "flac", start_second=0)
+    got = list(AudioSegment.stream(io.BytesIO(data), chunk_ms=chunk_ms, start_second=0))
+    assert b"".join(c.raw_data for c in got) == want.raw_data
+    assert {c.frame_count() for c in got[:-1]} == {int(chunk_ms * 44.1)}

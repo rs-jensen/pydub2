@@ -196,7 +196,15 @@ def test_length_survives_low_bitrates(rate, channels, bitrate, monkeypatch):
 def test_empty():
     # only the info frame, ffmpeg cant read its own empty mp3 either
     out = AudioSegment.silent(0, frame_rate=44100).export(format="mp3").read()
-    assert out[:2] == b"\xff\xfb" and b"Info" in out
+    assert out[:3] == b"ID3" and b"Info" in out
+
+
+@has_mp3
+def test_export_without_tags_names_the_encoder():
+    # mutagen's ID3(path) raises on a file without a tag, and ffmpeg always writes one
+    for kw in ({}, {"tags": {}}, {"bitrate": "64k"}):
+        out = ours(chirp(secs=0.2), **kw)
+        assert out[:5] == b"ID3\3\0" and b"TSSE" in out[:100] and b"LAME" in out[:100]
 
 
 @has_mp3

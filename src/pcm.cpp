@@ -26,23 +26,6 @@ static void check(std::string_view data, size_t width, size_t frame = 1) {
     }
 }
 
-static int get(const char *p, size_t width) {
-    if (width == 1) {
-        return (int8_t)*p;
-    }
-    if (width == 2) {
-        int16_t v;
-        memcpy(&v, p, 2);
-        return v;
-    }
-    if (width == 3) {
-        return (uint8_t)p[0] | (uint8_t)p[1] << 8 | (int8_t)p[2] * 65536;
-    }
-    int32_t v;
-    memcpy(&v, p, 4);
-    return v;
-}
-
 static void put(char *p, size_t width, int v) {
     if (width == 1) {
         *p = (char)v;

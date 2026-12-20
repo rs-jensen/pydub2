@@ -1,4 +1,6 @@
 import array
+import io
+import mmap
 
 import numpy as np
 import pytest
@@ -76,3 +78,49 @@ def test_from_mono_audiosegments_like_pydub(frames, width):
     got = [outcome(lambda lib=lib: lib.AudioSegment.from_mono_audiosegments(*[seg(lib, width, 1, n) for n in frames]))
            for lib in (pydub2, pydub)]
     assert got[0] == got[1]
+
+
+def mapped():
+    m = mmap.mmap(-1, 800)
+    m[:] = RAW.tobytes()
+    return m
+
+
+@pytest.mark.parametrize("make", [DATA["int16"], mapped])
+def test_array_exports_like_pydub(make):
+    wavs = []
+    for lib in (pydub2, pydub):
+        s = lib.AudioSegment(make(), **KW)
+        wavs.append(s.export(io.BytesIO(), format="wav").read())
+    assert wavs[0] == wavs[1]
+    s = pydub2.AudioSegment(make(), **KW)
+    assert s.raw_data == RAW.tobytes() and len(s) == 50
+    assert s.set_channels(2).rms == s.rms == pydub.AudioSegment(RAW.tobytes(), **KW).rms
+
+
+@pytest.mark.parametrize("make", [DATA["int16"], DATA["array h"], DATA["bytearray"], mapped])
+def test_data_set_to_an_array_like_pydub(make):
+    # audalign does this
+    got = []
+    for lib in (pydub2, pydub):
+        s = lib.AudioSegment(bytes(800), **KW)
+        s._data = make()
+        got.append((s.max, s.rms, s.max_dBFS, s.export(io.BytesIO(), format="wav").read()))
+    assert got[0] == got[1]
+
+
+def test_data_set_on_a_sum_wins_over_its_parts():
+    s = pydub2.AudioSegment(bytes(800), **KW)
+    s += s
+    s._data = RAW.tobytes()
+    assert s.raw_data == RAW.tobytes() and (s + s).raw_data == RAW.tobytes() * 2
+
+
+def test_audioop_from_the_modules():
+    audioop = pytest.importorskip("audioop")
+    from pydub2.audio_segment import audioop as a
+    from pydub2.effects import audioop as b
+    from pydub2.utils import audioop as c
+    assert a is b is c is audioop
+    with pytest.raises(ImportError, match="nothing"):
+        from pydub2.utils import nothing  # noqa: F401
