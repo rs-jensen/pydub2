@@ -44,6 +44,9 @@ void resample_each(const Audio &a, int new_rate, const Cancel &cancel, const Pie
     // about a million frames in or out at a time
     long long step = d.src_ratio > 1 ? std::max<long long>(4096, (long long)((1 << 20) / d.src_ratio)) : 1 << 20;
     long long room = (long long)(step * d.src_ratio) + 4096, made = 0;
+    // a short sound gets short buffers, with many channels the full ones are hundreds of MB
+    step = std::min(step, n);
+    room = std::min(room, out_n);
     std::vector<float> in((size_t)(step * ch)), out((size_t)(room * ch));
     std::string bytes;
     long long lo = -full, hi = full - 1;

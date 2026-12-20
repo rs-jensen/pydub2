@@ -12,6 +12,7 @@ What changed in each release.
 - opus and webm export above 768 kHz go to ffmpeg like in pydub, instead of raising `CouldntEncodeError`.
 - `stream` with `start_second` or `duration` and a `chunk_ms` under about 0.5 ends where `from_file` does, it gave up to a ms too much.
 - `seg += chunk` in a loop takes the same time per chunk however long it gets. Every append copied the list of all chunks before it.
+- Changing the frame rate of a short segment with many channels no longer takes hundreds of MB, the buffers follow the length.
 
 ## [0.2.0] - 2026-12-19
 
