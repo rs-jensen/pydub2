@@ -10,6 +10,7 @@ import pytest
 import _pydub2
 import pydub2
 from pydub2 import AudioSegment
+from pydub2.audio_segment import _opus_samples
 from pydub2.exceptions import CouldntDecodeError
 
 ff = "ffmpeg"
@@ -332,3 +333,9 @@ def test_export_above_768_khz_goes_to_ffmpeg(monkeypatch, fmt):
     monkeypatch.setattr(AudioSegment, "converter", "/no/ffmpeg")
     with pytest.raises(FileNotFoundError):
         seg.export(format=fmt, codec="libopus")
+
+
+def test_opus_packet_lengths():
+    # the frame sizes of RFC 6716 table 2, in samples at 48 kHz
+    silk, hybrid, celt = [480, 960, 1920, 2880], [480, 960], [120, 240, 480, 960]
+    assert [_opus_samples(bytes([c << 3])) for c in range(32)] == silk * 3 + hybrid * 2 + celt * 4

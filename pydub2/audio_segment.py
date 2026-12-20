@@ -299,7 +299,7 @@ def _opus_samples(packet):
     # at 48 kHz, from the toc byte (RFC 6716, 3.1)
     toc = packet[0]
     config = toc >> 3
-    size = (480 << (config & 3)) if config < 12 else (480 << (config & 1)) if config < 16 else (120 << (config & 3))
+    size = (480, 960, 1920, 2880)[config & 3] if config < 12 else (480 << (config & 1)) if config < 16 else (120 << (config & 3))
     return size * (1 if toc & 3 == 0 else 2 if toc & 3 < 3 else packet[1] & 63)
 
 
