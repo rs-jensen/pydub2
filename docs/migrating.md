@@ -106,7 +106,7 @@ A path given to `from_file` is decoded straight from disk, so loading takes abou
 
 `export("x.m4a")` and `export("x.aac")` work when ffmpeg is installed. In pydub 0.25.1 both raise `CouldntEncodeError`.
 
-Where pydub raises `audioop.error` or `wave.Error`, for example `set_sample_width(5)` or `set_frame_rate(0)`, pydub2 raises `ValueError`.
+Where pydub raises `audioop.error` or `wave.Error`, for example `set_sample_width(5)` or `set_frame_rate(0)`, pydub2 raises an error that is a `ValueError`, a `wave.Error` and an `audioop.error` (when audioop can be imported), so an existing `except` keeps working.
 
 A URL passed as a file name is not fetched. pydub hands it to ffmpeg. pydub2 looks for a file with that name.
 
@@ -124,7 +124,7 @@ It costs two things. ffmpeg and ffprobe have to be installed, and without them t
 
 Turn it off when you have looked at the differences and are happy with them. A good order is to switch the import with strict on, run your tests, then turn strict off and run them again.
 
-Strict mode does not cover the new functions (`stream`, `detect_speech`, `from_numpy`), the error class where pydub raises `audioop.error` (pydub2 raises `ValueError`), and calls that hang in pydub.
+Strict mode does not cover the new functions (`stream`, `detect_speech`, `from_numpy`) and calls that hang in pydub.
 
 The limits for untrusted files stay on in strict mode. URLs, playlists and the demuxer list are refused as before, so a playlist that pydub would load still raises, and `max_duration`, `max_bytes`, `max_file_size` and `ffmpeg_timeout` still apply. Only the `file:` prefix is dropped, so a file whose name has a colon in it, like `http:x.mp3`, fails to load, as in pydub. Set the switch once at startup and do not flip it from several threads.
 

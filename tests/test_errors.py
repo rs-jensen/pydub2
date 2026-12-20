@@ -461,3 +461,20 @@ def test_ogg_bitrate_libvorbis_cannot_use_like_pydub(bitrate):
 def test_bad_sample_width_says_what_audioop_says(width):
     with pytest.raises(ValueError, match=r"^Size should be 1, 2, 3 or 4$"):
         pydub2.AudioSegment.silent(10).set_sample_width(width)
+
+
+def test_pydubs_audioop_and_wave_errors_still_catch():
+    import pickle
+    import warnings
+    import wave
+    import pydub2
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        audioop = pytest.importorskip("audioop")
+    seg = pydub2.AudioSegment.silent(10)
+    for call in (lambda: seg.set_sample_width(5), lambda: seg.set_frame_rate(0),
+                 lambda: pydub2.AudioSegment(b"\0\0" * 3, sample_width=2, channels=3, frame_rate=8000).get_dc_offset()):
+        with pytest.raises(audioop.error) as e:
+            call()
+        assert isinstance(e.value, ValueError) and isinstance(e.value, wave.Error)
+        assert type(pickle.loads(pickle.dumps(e.value))) is type(e.value)

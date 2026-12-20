@@ -109,7 +109,7 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 
 ## Errors
 
-- Where pydub raises `audioop.error` or `wave.Error`, pydub2 raises `ValueError`. That covers `set_sample_width(5)`, `set_frame_rate(0)`, a rate of 0 or below in an export and `get_dc_offset` on 3 channels with an odd number of frames.
+- Where pydub raises `audioop.error` or `wave.Error`, pydub2 raises `pydub2.exceptions.AudioopError`. It is a `ValueError`, a `wave.Error` and, when `audioop` or `audioop-lts` can be imported, an `audioop.error`, so `except` with any of the three catches it. That covers `set_sample_width(5)`, `set_frame_rate(0)`, a rate of 0 or below in an export and `get_dc_offset` on 3 channels with an odd number of frames.
 - `remove_dc_offset` with an offset that does not fit the sample width raises `ValueError` where pydub raises `OverflowError`.
 - A negative width, channel count or rate goes the same way. `set_sample_width(-1)`, `set_frame_rate(-5)` and a wav export with width -1 are `ValueError`. `set_channels(0)` is `ValueError` in both.
 - On a new `AudioSegment` a width, channel count or rate of 0 or below raises the same class as pydub (`ZeroDivisionError`, or `ValueError` from `len`).

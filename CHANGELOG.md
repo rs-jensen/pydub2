@@ -16,6 +16,8 @@ What changed in each release.
 
 ### Changed
 
+- `import pydub2` takes less time than `import pydub`: subprocess, tempfile, logging, json and the other slow standard modules are imported when they are first used.
+- What pydub raises as `audioop.error` or `wave.Error` is now `pydub2.exceptions.AudioopError`, which is all three of `ValueError`, `wave.Error` and `audioop.error`, so `except audioop.error` keeps working.
 - Fades up to 100 ms and crossfades are 15 to 20 times as fast, `speedup` takes a hundredth of the time it takes in pydub, and `overlay` a tenth of what it took here. The samples are the same.
 
 ### Fixed

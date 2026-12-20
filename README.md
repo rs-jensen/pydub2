@@ -127,7 +127,7 @@ import pydub2
 pydub2.strict = True  # or PYDUB2_STRICT=1 in the environment
 ```
 
-Where pydub raises `audioop.error` or `wave.Error`, pydub2 raises `ValueError`. A few calls that hang or crash in pydub work here. All of it is in [docs/differences.md](https://github.com/rs-jensen/pydub2/blob/main/docs/differences.md). To see which lines of your own project are affected, run this. It reads your files and never runs them:
+Where pydub raises `audioop.error` or `wave.Error`, pydub2's error is also a `ValueError`. A few calls that hang or crash in pydub work here. All of it is in [docs/differences.md](https://github.com/rs-jensen/pydub2/blob/main/docs/differences.md). To see which lines of your own project are affected, run this. It reads your files and never runs them:
 
     python -m pydub2 doctor --scan .
 

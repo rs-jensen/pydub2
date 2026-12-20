@@ -374,10 +374,6 @@ def look(tree):
                     add(node, "change", "AudioSegment.%s does nothing, in pydub too, set AudioSegment.converter" % t.attr)
                 elif t.attr in ("get_prober_name", "get_encoder_name", "get_player_name") and base.endswith("utils"):
                     add(node, "note", "pydub2 asks %s only for mediainfo and in strict mode, the patch works on pydub2.utils" % t.attr)
-        elif isinstance(node, ast.ExceptHandler) and node.type is not None:
-            for t in ast.walk(node.type):
-                if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and dotted(t) in ("audioop.error", "wave.Error"):
-                    add(node, "change", "pydub2 raises ValueError where pydub raised " + dotted(t))
         elif isinstance(node, ast.Call):
             name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
             if name in ("from_file", "from_mp3", "from_ogg", "from_wav", "from_flv", "export"):

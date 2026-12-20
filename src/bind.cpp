@@ -230,6 +230,22 @@ static nb::bytes take(Stream &s, int64_t n) {
 }
 
 NB_MODULE(_pydub2, m) {
+    // pydub raises audioop.error or wave.Error for most of what the core refuses, pydub2.exceptions has a ValueError
+    // that is both, made when it is first raised so audioop is not imported before it is needed
+    nb::register_exception_translator([](const std::exception_ptr &p, void *) {
+        try {
+            std::rethrow_exception(p);
+        } catch (const std::invalid_argument &e) {
+            PyObject *cls = PyExc_ValueError;
+            nb::object made;
+            try {
+                made = nb::module_::import_("pydub2.exceptions").attr("_value_error")();
+                cls = made.ptr();
+            } catch (nb::python_error &) {
+            }
+            PyErr_SetString(cls, e.what());
+        }
+    });
     main_thread = nb::cast<unsigned long>(nb::module_::import_("threading").attr("main_thread")().attr("ident"));
 
     nb::class_<Stream>(m, "Decoder")

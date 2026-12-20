@@ -189,9 +189,11 @@ def test_scan(capsys, tmp_path):
     got = {(f["line"], f["kind"]) for f in r["findings"]}
     assert {(1, "import"), (2, "import"), (3, "import"), (3, "note"), (4, "note"), (6, "note"), (7, "change"),
             (8, "note"), (10, "ffmpeg"), (11, "strict"), (12, "strict"), (13, "ffmpeg"), (13, "strict"),
-            (14, "change"), (15, "note"), (18, "change"), (20, "change")} <= got
+            (14, "change"), (15, "note"), (20, "change")} <= got
+    # pydub2's ValueError is an audioop.error too, so the except is fine
+    assert (18, "change") not in got
     assert all(f["file"].endswith("app.py") for f in r["findings"])
-    assert r["need_change"] == r["imports"] + 4 and r["imports"] == 3
+    assert r["need_change"] == r["imports"] + 3 and r["imports"] == 3
     code, out = run(capsys, "--scan", str(tmp_path))
     assert code == 0 and "app.py:7: AudioSegment.ffprobe does nothing" in out
     assert out.splitlines()[-3] == "1 of 4 python files use pydub, 2 could not be read and are not counted"
