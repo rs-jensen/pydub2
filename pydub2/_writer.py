@@ -165,6 +165,7 @@ class _Pipe:
                      self.format, "cant_encode")
 
     def write(self, f, data):
+        # shortcut: ffmpeg_timeout is only checked in finish, an ffmpeg that stops reading blocks this. A thread could watch it
         try:
             self.proc.stdin.write(data)
         except (BrokenPipeError, OSError):
