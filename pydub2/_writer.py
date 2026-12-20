@@ -236,7 +236,9 @@ class Writer:
             self._f = open(part, "xb")
             self._part = part
         self._own = path is not None
-        if self._format in ("wav", "flac", "mp3") and not self._f.seekable():
+        # an http response or a socket file may have no more than write
+        self._seeks = bool(getattr(self._f, "seekable", lambda: hasattr(self._f, "seek"))())
+        if self._format in ("wav", "flac", "mp3") and not self._seeks:
             self._drop()
             raise ValueError("%s needs a file that can seek, its header is written last" % self._format)
 
@@ -306,9 +308,8 @@ class Writer:
             self._sink.finish(self._f)
             if self._own:
                 self._f.close()
-            else:
-                # ready to read, like export leaves it
-                self._f.seek(0) if self._f.seekable() else self._f.flush()
+            elif self._seeks:
+                self._f.seek(0)  # ready to read, like export leaves it
             if self._part is not None:
                 if os.path.exists(self._path):
                     shutil.copymode(self._path, self._part)

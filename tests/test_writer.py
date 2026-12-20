@@ -157,6 +157,26 @@ def test_links_and_pipes(tmp_path):
     assert got[0][:4] == b"OggS"
 
 
+def test_an_object_with_only_write_gets_it_as_it_comes():
+    class Response:
+        def __init__(self):
+            self.parts = []
+
+        def write(self, data):
+            if data:
+                self.parts.append(bytes(data))
+
+    for format in ("ogg", "opus"):
+        r = Response()
+        with AudioSegment.writer(r, format) as out:
+            out.write(sound(5000))
+            assert sum(map(len, r.parts)) > 10000
+            out.write(sound(5000))
+        assert len(AudioSegment.from_file(io.BytesIO(b"".join(r.parts)))) == 10000
+    with pytest.raises(ValueError, match="seek"):
+        AudioSegment.writer(Response(), "mp3")
+
+
 def test_wrong_use(tmp_path):
     class Pipe(io.BytesIO):
         def seekable(self):
