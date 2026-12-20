@@ -6,7 +6,7 @@
 [![License](https://img.shields.io/pypi/l/pydub2)](https://github.com/rs-jensen/pydub2/blob/main/LICENSE)
 [![Downloads](https://img.shields.io/pypi/dm/pydub2)](https://pypi.org/project/pydub2/)
 
-pydub2 is an audio library for Python with the API of pydub 0.25.1 and a C++ core. It reads and writes wav, flac, ogg, opus and mp3 without ffmpeg, and aiff and opus in webm load without it too. It works on Python 3.13 and 3.14, where the `audioop` module that pydub needs is gone.
+pydub2 is an audio library for Python with the API of pydub 0.25.1 and a C++ core. It reads and writes wav, flac, ogg, opus and mp3 without ffmpeg, and aiff and opus in webm load without it too. It works on Python 3.13 and newer, where the `audioop` module that pydub needs is gone.
 
 It is an independent project. The API and most of the Python code come from [pydub](https://github.com/jiaaro/pydub) by James Robert, see the end of this page.
 
@@ -81,7 +81,7 @@ I wanted to use pydub on Python 3.13 without `audioop-lts`, and on machines with
 
 ## Why you might want it
 
-- It works on Python 3.13 and 3.14 as it is. pydub 0.25.1 fails to import there unless you also install `audioop-lts`.
+- It works on Python 3.13, 3.14 and 3.15 as it is. pydub 0.25.1 fails to import there unless you also install `audioop-lts`.
 - wav, flac, ogg, opus, mp3 and aiff need no ffmpeg and no ffprobe, and neither does opus in webm, which is what browsers record. m4a, aac, wma and video files still go to ffmpeg, and `pip install "pydub2[ffmpeg]"` fetches one from PyPI if you have none.
 - A file is decoded straight from disk into the result, so loading needs about the size of the decoded audio and little more.
 - The sample loops are in C++, so the slow parts of pydub are a lot faster.
@@ -141,7 +141,7 @@ If you find a difference from pydub that is not on the differences page, please 
 
 ## Platforms
 
-There are wheels for CPython 3.9 to 3.14 and for the free threaded 3.14t, on:
+There are wheels for CPython 3.9 to 3.15 and for the free threaded 3.14t and 3.15t, on:
 
 - Linux x86-64 and arm64, glibc and musl (Alpine)
 - macOS, Intel and Apple silicon
