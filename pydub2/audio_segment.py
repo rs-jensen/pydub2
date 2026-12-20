@@ -1346,20 +1346,26 @@ class AudioSegment(object):
         step = int(chunk_ms * (d.rate / 1000.0))
         if step < 1:
             raise ValueError("chunk_ms is too small")
+        # read in whole chunks of over a ms, because the end can change by almost that much
+        block = step * -(-(d.rate // 1000 + 1) // step)
         if start:
             run(d.seek, start)
         cap = frame_cap(d.rate, fw, lim)
 
+        def split(d, data):
+            for i in range(0, len(data), step * fw):
+                yield cls._segment(d, data[i:i + step * fw])
+
         def chunks(d):
             try:
                 yield  # primed by next(gen) below
-                k = step if n < 0 else min(step, n)
+                k = block if n < 0 else min(block, n)
                 # one frame past the limits at most, like read_capped
                 prev = run(d.read, k if cap < 0 else min(k, cap))
                 got = len(prev) // fw
                 check_duration(got, d.rate, fw, lim)
                 while True:
-                    k = step if n < 0 else min(step, n - got)
+                    k = block if n < 0 else min(block, n - got)
                     if cap >= 0:
                         k = min(k, cap - got)
                     cur = run(d.read, k) if k > 0 else b""
@@ -1367,16 +1373,14 @@ class AudioSegment(object):
                     try:
                         check_duration(got, d.rate, fw, lim)
                     except CouldntDecodeError:
-                        yield cls._segment(d, prev)
+                        yield from split(d, prev)
                         raise
                     if k <= 0 or len(cur) < k * fw:
                         break
-                    yield cls._segment(d, prev)
+                    yield from split(d, prev)
                     prev = cur
-                # only the end can change, by under a ms, so it stays inside the last two chunks
-                tail = _fit(prev + cur, got, final(got), fw, d.rate)
-                for i in range(0, len(tail), step * fw):
-                    yield cls._segment(d, tail[i:i + step * fw])
+                # only the end can change, by under a ms, so it stays inside the last two blocks
+                yield from split(d, _fit(prev + cur, got, final(got), fw, d.rate))
             finally:
                 # early python 3.12 releases close a generator outside a try without clearing its locals
                 del d
