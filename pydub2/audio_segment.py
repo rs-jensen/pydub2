@@ -32,6 +32,7 @@ except:
     izip = zip
 
 from .utils import (
+    _audioop_for,
     check_rate,
     _fd_or_path_or_tempfile,
     db_to_float,
@@ -69,13 +70,23 @@ if sys.version_info >= (3, 0):
 
 
 # a subclass that has its own version of one of these builds its sums like pydub, through _spawn
-_SPAWN_HOOKS = ("__new__", "__init__", "__setattr__", "__getattr__", "_spawn")
+_SPAWN_HOOKS = ("__new__", "__init__", "__setattr__", "_data", "_spawn")
 
 
 def _hooked(cls, names=_SPAWN_HOOKS):
     # a subclass with its own version of one of these, so the shortcuts past it are off
-    return cls is not AudioSegment and (hasattr(cls, "_data") or any(
-        getattr(cls, n) is not getattr(AudioSegment, n) for n in names))
+    return cls is not AudioSegment and any(getattr(cls, n) is not getattr(AudioSegment, n) for n in names)
+
+
+def _as_bytes(data):
+    # a numpy array or an mmap, the core takes bytes only
+    if isinstance(data, (basestring, bytes)):
+        return data
+    try:
+        return bytes(memoryview(data))
+    except TypeError:
+        return data
+
 
 # what from_file, stream and export take: a path or a binary file object
 AudioFile = Union[str, bytes, "os.PathLike[str]", "os.PathLike[bytes]", IO[bytes]]
@@ -636,11 +647,7 @@ class AudioSegment(object):
         if isinstance(data, (bytearray, memoryview)):
             data = bytes(data)
         elif not isinstance(data, (basestring, bytes)) and (any(audio_params) or not hasattr(data, "read")):
-            # a numpy array or an mmap, the core takes bytes only
-            try:
-                data = bytes(memoryview(data))
-            except TypeError:
-                pass
+            data = _as_bytes(data)
 
         # prevent partial specification of arguments
         if any(audio_params) and None in audio_params:
@@ -699,13 +706,20 @@ class AudioSegment(object):
 
         super(AudioSegment, self).__init__(*args, **kwargs)
 
-    def __getattr__(self, name: str) -> Any:
+    @property
+    def _data(self) -> Any:
         d = self.__dict__
-        # another thread can have joined since the lookup failed
-        if name != "_data" or not ("_parts" in d or "_data" in d):
-            # gives pydub's message, and a property that raised AttributeError says why
-            return object.__getattribute__(self, name)
-        return self._join()
+        if "_data" in d:
+            return d["_data"]
+        # another thread can have joined since the line above
+        if "_parts" in d or "_data" in d:
+            return self._join()
+        raise AttributeError("'%s' object has no attribute '_data'" % type(self).__name__)
+
+    @_data.setter
+    def _data(self, data: Any) -> None:
+        # code written for pydub puts numpy arrays here
+        self.__dict__["_data"] = _as_bytes(data)
 
     def _join(self):
         # no lock: a second thread or a signal handler may join too, and gets equal bytes
@@ -2116,3 +2130,7 @@ class AudioSegment(object):
 
 
 from . import effects
+
+
+if not TYPE_CHECKING:
+    __getattr__ = _audioop_for(__name__)

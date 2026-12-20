@@ -29,6 +29,20 @@ from .exceptions import CouldntDecodeError, tagged
 if TYPE_CHECKING:
     from .audio_segment import AudioSegment
 
+
+def _audioop_for(module):
+    # pydub's modules have an audioop name and some projects import it from there. it needs audioop-lts from Python 3.13
+    def get(name):
+        if name == "audioop":
+            import audioop
+            return audioop
+        raise AttributeError("module %r has no attribute %r" % (module, name))
+    return get
+
+
+if not TYPE_CHECKING:
+    __getattr__ = _audioop_for(__name__)
+
 # a subclass of AudioSegment gets its own type back
 _S = TypeVar("_S", bound="AudioSegment")
 
