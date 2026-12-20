@@ -2,11 +2,14 @@ import contextlib
 import functools
 import operator
 import os
-import re
 import struct
 import threading
 
 import _pydub2
+
+from ._lazy import Lazy
+
+re = Lazy("re")
 
 from . import _ffmpeg
 from .exceptions import CouldntEncodeError
@@ -54,15 +57,15 @@ def serial():
 
 # the suffixes of ffmpeg's number parser, as powers of ten
 UNITS = dict(zip("yzafpnumcdhkKMGTPEZY", (-24, -21, -18, -15, -12, -9, -6, -3, -2, -1, 2, 3, 3, 6, 9, 12, 15, 18, 21, 24)))
-NUMBER = re.compile(r"([+-]*)(0[xX][0-9a-fA-F]+|\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)"
-                    r"(?:([yzafpnumcdhkKMGTPEZY])(i)?)?(B)?", re.ASCII)
+NUMBER = (r"([+-]*)(0[xX][0-9a-fA-F]+|\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)"
+                    r"(?:([yzafpnumcdhkKMGTPEZY])(i)?)?(B)?")
 
 
 def rate_of(text):
     """A number like ffmpeg reads an int option, from 0 to 2**63. Raises ValueError for the rest, also what only its expressions give."""
     if isinstance(text, bytes):
         text = os.fsdecode(text)
-    m = NUMBER.fullmatch(re.sub("[ \t\n\v\f\r]", "", str(text)))
+    m = re.fullmatch(NUMBER, re.sub("[ \t\n\v\f\r]", "", str(text)), re.ASCII)
     if not m or m[4] and UNITS[m[3]] < 3:
         raise ValueError("bad number %r" % (text,))
     num = int(m[2], 16) if m[2][:2] in ("0x", "0X") else float(m[2])

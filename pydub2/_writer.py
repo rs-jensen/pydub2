@@ -2,15 +2,13 @@
 from __future__ import annotations
 
 import os
-import secrets
-import shutil
-import subprocess
-import tempfile
 import warnings
 from math import ceil, gcd
 from typing import IO, TYPE_CHECKING, Any, Dict, Optional, Union
 
 import _pydub2
+from ._lazy import Lazy
+shutil, subprocess, tempfile = (Lazy(n) for n in ("shutil", "subprocess", "tempfile"))
 
 from . import _ffmpeg, _mp3
 from .exceptions import CouldntEncodeError, InvalidTag, tagged
@@ -37,10 +35,10 @@ class _Wav:
         f.write(_pydub2.bias(data, 1, 128) if self.width == 1 else data)
 
     def finish(self, f):
-        from .audio_segment import WAVE_PADS
+        from .audio_segment import wave_pads_odd_data
         if not self.size:
             f.write(self.head)
-        pad = self.size % 2 if WAVE_PADS else 0
+        pad = self.size % 2 if wave_pads_odd_data() else 0
         f.write(bytes(pad))
         f.seek(0)
         f.write(self.head[:4] + (len(self.head) - 8 + self.size + pad).to_bytes(4, "little") + self.head[8:-4] +
@@ -233,7 +231,7 @@ class Writer:
         else:
             # next to the target, so it can take its place at the end. A link stays a link
             self._path = os.path.realpath(path)
-            part = "%s.%s.part" % (self._path, secrets.token_hex(4))
+            part = "%s.%s.part" % (self._path, os.urandom(4).hex())
             self._f = open(part, "xb")
             self._part = part
         self._own = path is not None

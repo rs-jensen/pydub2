@@ -6,6 +6,7 @@ import random
 import shutil
 import struct
 import subprocess
+import sys
 from array import array
 
 import pytest
@@ -281,3 +282,11 @@ def test_unwritable_output_raises_what_pydub_raises(tmp_path, fmt, target):
         path.chmod(0o600) if path.exists() else None
     # nothing was written
     assert [(p.name, p.read_bytes()) for p in folder.iterdir()] == ([("x", b"keep")] if path.exists() else [])
+
+
+def test_import_leaves_the_slow_modules_for_later():
+    # import pydub2 takes less time than import pydub because of this
+    code = "import sys; import pydub2; print(sorted(m for m in %r if m in sys.modules))" % (
+        ["subprocess", "tempfile", "logging", "json", "re", "wave", "shutil", "base64", "zlib", "decimal", "glob", "hashlib"],)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=dict(os.environ, PYTHONWARNINGS="ignore"))
+    assert out.stdout.strip() == "[]", out.stderr

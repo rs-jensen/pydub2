@@ -1,18 +1,14 @@
 from __future__ import annotations, division
 
 import array
+import functools
 import numbers
 import operator
 import os
-from tempfile import TemporaryFile, NamedTemporaryFile
-import subprocess
 import sys
 import struct
-import wave
 from .utils import FLOAT_TAGS, dict_set, fsdecode, get_encoder_name, mediainfo_json, needs_ffmpeg, sniff, aifc_tag
 from .logging_utils import log_conversion, log_subprocess_output
-import base64
-from decimal import Decimal
 from collections import namedtuple
 
 try:
@@ -63,6 +59,11 @@ from . import _mp3
 from ._writer import Writer
 import _pydub2
 import pydub2
+from ._lazy import Lazy
+
+# imported on first use, pydub has them here
+base64, subprocess, tempfile, wave = (Lazy(n) for n in ("base64", "subprocess", "tempfile", "wave"))
+
 
 if sys.version_info >= (3, 0):
     basestring = str
@@ -282,6 +283,7 @@ def classproperty(func):
     return ClassPropertyDescriptor(func)
 
 
+@functools.lru_cache(None)
 def wave_pads_odd_data():
     buf = BytesIO()
     w = wave.open(buf, "wb")
@@ -293,8 +295,6 @@ def wave_pads_odd_data():
     return len(buf.getvalue()) % 2 == 0
 
 
-# the wave module pydub writes with counts the pad byte of odd data from python 3.15 on, the core always does
-WAVE_PADS = wave_pads_odd_data()
 
 
 def riff_without_pad(wav):
@@ -527,6 +527,7 @@ def _own_wav(head, flen, read_at):
 def _ffmpeg_frames(x, rate):
     # ffmpeg reads str(x) to the microsecond and rounds to the nearest frame
     try:
+        from decimal import Decimal
         us = int(Decimal(_ffmpeg.seconds(x)) * 1000000)
     except (ArithmeticError, ValueError):
         return None
@@ -1361,7 +1362,9 @@ class AudioSegment(object):
             else:
                 with open(filename, "rb") as f:
                     own = _pydub_wav(f.read(65536))
-        start_second, duration = [float(v) if isinstance(v, Decimal) else v for v in (start_second, duration)]
+        # a Decimal can only exist once decimal is imported, so it is not imported here
+        dec = sys.modules.get("decimal")
+        start_second, duration = [float(v) if dec and isinstance(v, dec.Decimal) else v for v in (start_second, duration)]
         span = _span(d, own, start_second, duration) if _ffmpeg_time(start_second) and _ffmpeg_time(duration) else None
         if not span:
             raise ValueError("start_second and duration have to be plain numbers, 0 or more and under 1e12")
@@ -1568,7 +1571,7 @@ class AudioSegment(object):
                 raise
             if parts:
                 return _write_out(out_f, *out)
-            if format == "wav" and out[40] & 1 and not WAVE_PADS:
+            if format == "wav" and out[40] & 1 and not wave_pads_odd_data():
                 out = riff_without_pad(out[:-1])
             return _write_out(out_f, out)
 
@@ -2168,4 +2171,10 @@ from . import effects
 
 
 if not TYPE_CHECKING:
-    __getattr__ = _audioop_for(__name__)
+    _audioop = _audioop_for(__name__, [("tempfile", ("TemporaryFile", "NamedTemporaryFile"))])
+
+    def __getattr__(name):
+        if name == "WAVE_PADS":
+            # the wave module pydub writes with counts the pad byte of odd data from python 3.15 on, the core always does
+            return wave_pads_odd_data()
+        return _audioop(name)

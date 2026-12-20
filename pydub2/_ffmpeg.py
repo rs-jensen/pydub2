@@ -1,16 +1,13 @@
-import json
 import numbers
 import os
-import re
-import shutil
 import struct
 import sys
-import tempfile
 from contextvars import ContextVar
-from decimal import Decimal
 from io import BytesIO
 
 import pydub2
+from ._lazy import Lazy
+json, re, shutil, tempfile = (Lazy(n) for n in ("json", "re", "shutil", "tempfile"))
 from .exceptions import CouldntDecodeError, CouldntEncodeError, tagged
 from .logging_utils import log_conversion
 from .utils import _using, both_demuxers, check_duration, extra_ffmpeg, get_prober_name, limits, mediainfo_json, source, timeout, which
@@ -88,6 +85,7 @@ def seconds(v):
             text = str(float(v))
         except OverflowError:
             return text
+    from decimal import Decimal
     return format(Decimal(text), "f") if "e-" in text and text[0] != "-" else text
 
 

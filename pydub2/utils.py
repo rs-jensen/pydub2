@@ -1,21 +1,14 @@
 from __future__ import annotations, division
 
-import base64
-import glob
-import json
 import numbers
+import importlib
 import os
-import re
 import signal
 import struct
 import sys
-import subprocess
 import threading
-import zlib
-from subprocess import Popen, PIPE
 from math import log, ceil, inf
 from io import BytesIO
-from tempfile import TemporaryFile
 from warnings import warn
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -26,24 +19,30 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tupl
 
 import _pydub2
 import pydub2
+from ._lazy import Lazy
+base64, json, re, subprocess, tempfile, zlib = (Lazy(n) for n in ("base64", "json", "re", "subprocess", "tempfile", "zlib"))
 from .exceptions import CouldntDecodeError, tagged
 
 if TYPE_CHECKING:
     from .audio_segment import AudioSegment
 
 
-def _audioop_for(module):
-    # pydub's modules have an audioop name and some projects import it from there. it needs audioop-lts from Python 3.13
+def _audioop_for(module, lazy=()):
+    # pydub's modules have an audioop name and some projects import it from there. it needs audioop-lts from Python 3.13.
+    # lazy names the attributes of slow modules that pydub has in this module, they are imported when asked for
     def get(name):
         if name == "audioop":
             import audioop
             return audioop
+        for where, names in lazy:
+            if name in names:
+                return getattr(importlib.import_module(where), name)
         raise AttributeError("module %r has no attribute %r" % (module, name))
     return get
 
 
 if not TYPE_CHECKING:
-    __getattr__ = _audioop_for(__name__)
+    __getattr__ = _audioop_for(__name__, [("subprocess", ("Popen", "PIPE")), ("tempfile", ("TemporaryFile",))])
 
 # a subclass of AudioSegment gets its own type back
 _S = TypeVar("_S", bound="AudioSegment")
@@ -95,6 +94,7 @@ def get_min_max_value(bit_depth: int) -> Tuple[int, int]:
 def _fd_or_path_or_tempfile(fd, mode='w+b', tempfile=True):
     close_fd = False
     if fd is None and tempfile:
+        from tempfile import TemporaryFile  # the argument tempfile hides the module
         fd = TemporaryFile(mode=mode)
         close_fd = True
 
@@ -229,6 +229,7 @@ def extra_ffmpeg():
         return None
     exe = os.environ.get("IMAGEIO_FFMPEG_EXE")
     if not exe:
+        import glob
         found = glob.glob(os.path.join(os.path.dirname(imageio_ffmpeg.__file__), "binaries", "ffmpeg-*"))
         exe = found[0] if found else None
     return which(exe) if exe and os.path.isabs(exe) else None
@@ -353,7 +354,7 @@ def run(command, data=None, **kwargs):
             return subprocess.run(command, input=data, capture_output=True, creationflags=NOWINDOW,
                                   timeout=t, **kwargs)
         # a group of its own, so a timeout or Ctrl-C also stops what a wrapper script around ffmpeg started
-        with Popen(command, stdin=None if data is None else PIPE, stdout=PIPE, stderr=PIPE, start_new_session=True,
+        with subprocess.Popen(command, stdin=None if data is None else subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
                    **kwargs) as p:
             try:
                 out, err = p.communicate(data, timeout=t)
