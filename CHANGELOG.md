@@ -4,6 +4,10 @@ What changed in each release.
 
 ## [Unreleased]
 
+### Added
+
+- Wheels for Python 3.15 and the free threaded 3.15 build.
+
 ### Fixed
 
 - `mediainfo` and `mediainfo_json` give the `filename` like pydub, without a `file:` in front. `mediainfo` of a file with `=` in its name had no `filename` at all.
