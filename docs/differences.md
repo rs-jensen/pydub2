@@ -90,7 +90,7 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 - Sizes are within a few percent of ffmpeg's. opus at 16 kHz is within 7%. flac is within 3 percent for speech, music and noise, sometimes smaller and sometimes larger. Pure sine tones differ more: one test file came out 15 percent smaller and another 33 percent larger. We write no padding block, ffmpeg writes 8 kB.
 - opus: the OpusHead input rate is the real rate, where ffmpeg writes the rate it resampled to (48000 for 44100). The tags name libopusenc where ffmpeg's say Lavf and Lavc.
 - opus with 3 or 4 channels is written. ffmpeg's libopus has no channel layout for them, so pydub raises `CouldntEncodeError`.
-- opus below 100 Hz goes to ffmpeg, because libopusenc corrupts memory when it resamples up from so low. ffmpeg encodes down to 1 Hz. Without ffmpeg it raises `FileNotFoundError`.
+- opus below 100 Hz goes to ffmpeg, because libopusenc corrupts memory when it resamples up from so low. ffmpeg encodes down to 1 Hz. Opus above 768 kHz goes to ffmpeg too, where libopusenc takes minutes. Without ffmpeg it raises `FileNotFoundError`.
 - opus above 768 kHz raises `CouldntEncodeError`, because libopusenc's resampler takes minutes at such rates. ffmpeg encodes any rate.
 - vorbis tags name libVorbis. The ogg pages are cut where ffmpeg cuts them, and the last granule is the input length. ffmpeg keeps the end padding of some files, so they read back up to 32 ms too long. pydub2 reads the same length, as pydub does.
 - ogg of empty audio reads back as empty audio. ffmpeg writes no audio page at all, and pydub cannot read its own file back.

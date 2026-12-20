@@ -323,3 +323,12 @@ def test_stream_checks_the_size_before_it_parses(tmp_path, monkeypatch):
     monkeypatch.setattr(_pydub2, "Decoder", lambda *a: pytest.fail("parsed"))
     with pytest.raises(CouldntDecodeError, match="larger than max_file_size"):
         AudioSegment.stream(str(path))
+
+
+@pytest.mark.parametrize("fmt", ["opus", "webm"])
+def test_export_above_768_khz_goes_to_ffmpeg(monkeypatch, fmt):
+    seg = AudioSegment(bytes(2 * 100000), sample_width=2, frame_rate=1000000, channels=1)
+    assert abs(len(AudioSegment.from_file(seg.export(format=fmt, codec="libopus"), fmt)) - 100) < 30
+    monkeypatch.setattr(AudioSegment, "converter", "/no/ffmpeg")
+    with pytest.raises(FileNotFoundError):
+        seg.export(format=fmt, codec="libopus")

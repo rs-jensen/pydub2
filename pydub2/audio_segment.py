@@ -1495,7 +1495,7 @@ class AudioSegment(object):
         # wav ignores tags and bitrate in pydub too
         native = own and parameters is None and (
                 format == "wav" or (format in ("flac", "ogg", "opus") and cover is None and not pydub2.strict)) and \
-                not (format == "opus" and self.frame_rate < 100)
+                not (format == "opus" and not 100 <= self.frame_rate <= 768000)
         rate = 0
         if native and bitrate is not None and format != "wav":
             rate = _bits_per_second(bitrate, format, self.channels, self.converter)
@@ -1506,7 +1506,7 @@ class AudioSegment(object):
             return _write_out(out_f, _aiff_head(pcm, round(self.frame_rate), self.channels), _aiff_big_endian(pcm))
         # webm takes what the opus encoder gives. shortcut: tags go to ffmpeg, the matroska tags are not written here
         if format == "webm" and codec in (None, "libopus") and parameters is None and tags is None and cover is None and \
-                not pydub2.strict and self.frame_rate >= 100:
+                not pydub2.strict and 100 <= self.frame_rate <= 768000:
             rate = 0 if bitrate is None else _bits_per_second(bitrate, "opus", self.channels, self.converter)
             if rate is not None:
                 ogg = _encode(pcm, self.frame_rate, self.channels, self.sample_width, "opus", rate, [])
@@ -1580,6 +1580,8 @@ class AudioSegment(object):
                 why = format + " with these parameters"
             elif format == "opus" and self.frame_rate < 100:
                 why = "opus below 100 Hz"
+            elif format == "opus" and self.frame_rate > 768000:
+                why = "opus above 768 kHz"
         wav = _encode(pcm, self.frame_rate, self.channels, self.sample_width, "wav")
         return _write_out(out_f, _ffmpeg.from_wav(self.converter, wav, format, codec, bitrate, parameters, tags,
                                                   id3v2_version, cover, why))

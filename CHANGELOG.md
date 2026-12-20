@@ -9,6 +9,7 @@ What changed in each release.
 - `mediainfo` and `mediainfo_json` give the `filename` like pydub, without a `file:` in front. `mediainfo` of a file with `=` in its name had no `filename` at all.
 - `from_numpy` with a float16 array gives full scale for 1.0, where it wrapped around to -32768.
 - `AudioSegment(array, ...)` and `_spawn` with a numpy array or an `mmap` keep it as bytes. `export`, `set_channels`, `rms` and more raised `TypeError` for such a segment, where pydub writes the file.
+- opus and webm export above 768 kHz go to ffmpeg like in pydub, instead of raising `CouldntEncodeError`.
 
 ## [0.2.0] - 2026-12-19
 
