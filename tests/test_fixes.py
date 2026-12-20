@@ -314,10 +314,14 @@ def test_extensible_pcm_wav_with_a_chunk_without_pad_byte_from_a_path(tmp_path, 
 
 
 @needs_ff
-def test_float_wav_at_a_rate_the_decoder_refuses_from_ffmpeg_is_not_read_as_pcm():
-    wav, pcm = wav_bytes(rate=1332770)
-    with pytest.raises(pydub2.exceptions.CouldntDecodeError):
-        pydub2.AudioSegment.from_file(io.BytesIO(wav), parameters=["-acodec", "pcm_f32le"])
+def test_float_wav_from_ffmpeg_at_a_high_rate_is_read_like_at_a_low_one():
+    # the float wav ffmpeg gives back is decoded as float, also above the 384 kHz where dr_wav stopped by default
+    got = []
+    for rate in (8000, 1332770):
+        wav, pcm = wav_bytes(rate=rate)
+        seg = pydub2.AudioSegment.from_file(io.BytesIO(wav), parameters=["-acodec", "pcm_f32le"])
+        got.append((seg.raw_data, seg.sample_width))
+    assert got[0] == got[1]
 
 
 @needs_ff
