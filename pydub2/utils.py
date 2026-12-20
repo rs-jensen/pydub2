@@ -57,7 +57,7 @@ NOWINDOW = 0
 if sys.platform == "win32":
     import ctypes
     if not ctypes.windll.kernel32.GetConsoleWindow():
-        NOWINDOW = subprocess.CREATE_NO_WINDOW
+        NOWINDOW = 0x08000000  # subprocess.CREATE_NO_WINDOW, without importing subprocess yet
 
 FRAME_WIDTHS = {
     8: 1,
