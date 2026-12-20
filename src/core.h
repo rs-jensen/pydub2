@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -28,6 +29,24 @@ struct Audio {
     size_t channels = 0;
     size_t width = 0; // bytes per sample, 1 to 4 and 8 for a 64 bit wav
 };
+
+// one sample of 1 to 4 bytes
+inline int get(const char *p, size_t width) {
+    if (width == 1) {
+        return (int8_t)*p;
+    }
+    if (width == 2) {
+        int16_t v;
+        memcpy(&v, p, 2);
+        return v;
+    }
+    if (width == 3) {
+        return (uint8_t)p[0] | (uint8_t)p[1] << 8 | (int8_t)p[2] * 65536;
+    }
+    int32_t v;
+    memcpy(&v, p, 4);
+    return v;
+}
 
 typedef std::vector<std::pair<int, int>> Ranges; // [start, end) in ms
 

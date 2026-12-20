@@ -71,6 +71,12 @@ if sys.version_info >= (3, 0):
 # a subclass that has its own version of one of these builds its sums like pydub, through _spawn
 _SPAWN_HOOKS = ("__new__", "__init__", "__setattr__", "__getattr__", "_spawn")
 
+
+def _hooked(cls, names=_SPAWN_HOOKS):
+    # a subclass with its own version of one of these, so the shortcuts past it are off
+    return cls is not AudioSegment and (hasattr(cls, "_data") or any(
+        getattr(cls, n) is not getattr(AudioSegment, n) for n in names))
+
 # what from_file, stream and export take: a path or a binary file object
 AudioFile = Union[str, bytes, "os.PathLike[str]", "os.PathLike[bytes]", IO[bytes]]
 # a subclass gets its own type back from the constructors and the methods that make a new segment
@@ -824,8 +830,7 @@ class AudioSegment(object):
         """self[start:end], sharing the samples with self when none have to be cut off or made up."""
         data = self._piece(start, end)
         cls = type(self)
-        if not isinstance(data, memoryview) or cls is not AudioSegment and (hasattr(cls, "_data") or any(
-                getattr(cls, n) is not getattr(AudioSegment, n) for n in _SPAWN_HOOKS)):
+        if not isinstance(data, memoryview) or _hooked(cls):
             return self._spawn(bytes(data))
         out = cls.__new__(cls)
         out.__dict__.update(sample_width=self.sample_width, frame_rate=self.frame_rate, channels=self.channels,
@@ -1909,8 +1914,7 @@ class AudioSegment(object):
 
         if not crossfade:
             cls = type(seg1)
-            if cls is not AudioSegment and (hasattr(cls, "_data") or any(
-                    getattr(cls, n) is not getattr(AudioSegment, n) for n in _SPAWN_HOOKS)):
+            if _hooked(cls):
                 return seg1._spawn(seg1._data + seg2._data)
             # joined on first read of _data, so seg += chunk in a loop stays linear. _parts is (the parts before, the last one)
             d = seg1.__dict__
@@ -1944,9 +1948,7 @@ class AudioSegment(object):
         if (type(start) is not int or type(duration) is not int or start < 0 or self.frame_rate < 500
                 or type(self.sample_width) is not int or type(self.channels) is not int
                 or self.frame_width != self.sample_width * self.channels or len(self._data) % self.frame_width
-                or cls is not AudioSegment and (hasattr(cls, "_data") or any(
-                    getattr(cls, n) is not getattr(AudioSegment, n)
-                    for n in ("__getitem__", "_parse_position", "frame_count", "__len__", "_piece") + _SPAWN_HOOKS))):
+                or _hooked(cls, ("__getitem__", "_parse_position", "frame_count", "__len__", "_piece") + _SPAWN_HOOKS)):
             return None
         try:
             to_power = db_to_float(to_gain)

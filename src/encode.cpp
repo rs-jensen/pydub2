@@ -20,31 +20,13 @@
 
 namespace pydub2 {
 
-static int32_t sample(const Audio &a, size_t i) {
-    const char *p = a.data.data() + i * a.width;
-    if (a.width == 1) {
-        return (int8_t)*p;
-    }
-    if (a.width == 2) {
-        int16_t s;
-        memcpy(&s, p, 2);
-        return s;
-    }
-    if (a.width == 3) {
-        return (uint8_t)p[0] | (uint8_t)p[1] << 8 | (int8_t)p[2] * 65536;
-    }
-    int32_t s;
-    memcpy(&s, p, 4);
-    return s;
-}
-
 // frames first to first + n as floats in wav order, a piece at a time so the whole file is never held as floats
 static void floats(const Audio &a, size_t first, size_t n, std::vector<float> &out) {
     float scale = 1.0f / (float)(1u << (a.width * 8 - 1));
     size_t from = first * a.channels;
     out.resize(n * a.channels);
     for (size_t i = 0; i < out.size(); i++) {
-        out[i] = (float)sample(a, from + i) * scale;
+        out[i] = (float)get(a.data.data() + (from + i) * a.width, a.width) * scale;
     }
 }
 
@@ -270,7 +252,7 @@ static void flac(const Audio &a, const Tags &tags, const Cancel &cancel, const A
             cancel();
             size_t n = std::min(frames - f, (size_t)block);
             for (size_t i = 0; i < n * a.channels; i++) {
-                int32_t v = sample(a, f * a.channels + i);
+                int32_t v = get(a.data.data() + (f * a.channels + i) * a.width, a.width);
                 buf[i] = a.width == 1 ? v * 256 : a.width == 4 ? v >> 8 : v;
             }
             ok = FLAC__stream_encoder_process_interleaved(enc, buf.data(), (uint32_t)n);

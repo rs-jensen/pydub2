@@ -8,21 +8,6 @@
 
 namespace pydub2 {
 
-static int64_t sample(const char *p, size_t width) {
-    if (width == 1) {
-        return (int8_t)p[0];
-    }
-    if (width == 2) {
-        return (int16_t)((uint8_t)p[0] | (uint8_t)p[1] << 8);
-    }
-    if (width == 3) {
-        return (uint8_t)p[0] | (uint8_t)p[1] << 8 | (int8_t)p[2] * 65536;
-    }
-    int32_t v;
-    memcpy(&v, p, 4);
-    return v;
-}
-
 Ranges detect_silence(const Audio &a, int min_silence_len, double silence_thresh, int seek_step, bool fused, const Cancel &cancel) {
     if (a.width < 1 || a.width > 4) {
         throw std::invalid_argument("bad sample width");
@@ -73,13 +58,13 @@ Ranges detect_silence(const Audio &a, int min_silence_len, double silence_thresh
         size_t s = (size_t)((double)i * per_ms), e = (size_t)((double)j * per_ms);
         size_t n = (e - s) * a.channels;
         for (size_t end = std::min(e * a.channels, total); front < end; front++) {
-            int64_t v = sample(p + front * w, w);
+            int64_t v = get(p + front * w, w);
             uint64_t q = (uint64_t)(v * v);
             l += q;
             h += l < q;
         }
         for (size_t start = std::min(s * a.channels, total); back < start; back++) {
-            int64_t v = sample(p + back * w, w);
+            int64_t v = get(p + back * w, w);
             uint64_t q = (uint64_t)(v * v);
             h -= l < q;
             l -= q;
