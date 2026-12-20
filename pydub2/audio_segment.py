@@ -1590,6 +1590,8 @@ class AudioSegment(object):
         import numpy as np
         array = np.asarray(array)
         if array.dtype.kind == "f":
+            # float16 has no 32767, it rounds it to 32768 and that wraps around
+            array = array.astype(np.promote_types(array.dtype, np.float32), copy=False)
             array = np.rint(np.clip(array, -1, 1) * 32767).astype(np.int16)
         if array.dtype not in (np.int8, np.int16, np.int32) or array.ndim not in (1, 2):
             raise ValueError("need a 1d or 2d array of int8, int16, int32, float32 or float64")
