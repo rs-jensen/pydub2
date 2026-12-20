@@ -157,17 +157,29 @@ Give it a few files of each format you use. A different length is worth a bug re
 
 ## Troubleshooting
 
-`ModuleNotFoundError: No module named 'pyaudioop'` on Python 3.13 or newer. That is pydub 0.25.1, which needs the removed `audioop` module. pydub2 does not need audioop, so there is nothing to install. `import pydub2` works on 3.13 and newer as it is.
+### ModuleNotFoundError: No module named 'pyaudioop'
 
-`RuntimeWarning: Couldn't find ffmpeg or avconv - defaulting to ffmpeg, but may not work` when you import pydub. pydub2 prints nothing at import. If a call really needs ffmpeg and cannot find it, you get `FileNotFoundError: ffmpeg not found, pydub2 needs it for ...` at that call, with no warning. Install ffmpeg, run `pip install "pydub2[ffmpeg]"` to get one with pip, or use a format pydub2 handles itself. The extra is only used when no ffmpeg is on `PATH` and `AudioSegment.converter` is not set. `imageio-ffmpeg` has no wheel for Alpine Linux.
+This comes from pydub 0.25.1 on Python 3.13 or newer, where the `audioop` module is gone. `pip install audioop-lts` fixes it if you want to keep pydub. pydub2 does not need audioop, so there is nothing to install. `import pydub2` works on 3.13 and newer as it is.
 
-`FileNotFoundError: [Errno 2] No such file or directory: 'ffprobe'`. In pydub this happens for every file that is not wav. pydub2 does not run ffprobe to read a file, so reading wav, flac, ogg, opus and mp3 works without it, and m4a and the like work with only ffmpeg installed. `utils.mediainfo` and `mediainfo_json` fall back to `ffmpeg -i` for formats pydub2 cannot read itself, and return only the codec, the stream index, the sample format and the sample size keys.
+### RuntimeWarning: Couldn't find ffmpeg or avconv - defaulting to ffmpeg, but may not work
 
-`FileNotFoundError` when exporting mp3 or m4a. For mp3, install `"pydub2[mp3]"` or ffmpeg. For m4a and aac you need ffmpeg. The error message says which one.
+pydub gives this when you import it. pydub2 prints nothing at import. If a call really needs ffmpeg and cannot find it, you get `FileNotFoundError: ffmpeg not found, pydub2 needs it for ...` at that call, with no warning. Install ffmpeg, run `pip install "pydub2[ffmpeg]"` to get one with pip, or use a format pydub2 handles itself. The extra is only used when no ffmpeg is on `PATH` and `AudioSegment.converter` is not set. `imageio-ffmpeg` has no wheel for Alpine Linux.
 
-`CouldntDecodeError: Decoding failed. ffmpeg returned error code ...`. pydub2 raises the same exception with the same text, and adds the last line ffmpeg said at the end. When ffmpeg is not installed and the file is one of the five formats pydub2 reads itself, you get `CouldntDecodeError: cant read this file`.
+### FileNotFoundError: [Errno 2] No such file or directory: 'ffprobe'
 
-Static noise after exporting an array. If you build an `AudioSegment` from float32 bytes with `sample_width=4`, both pydub and pydub2 read them as 32 bit integers and you get noise. Use `from_numpy`, which takes floats between -1 and 1 as floats:
+In pydub this happens for every file that is not wav. pydub2 does not run ffprobe to read a file, so reading wav, flac, ogg, opus and mp3 works without it, and m4a and the like work with only ffmpeg installed. `utils.mediainfo` and `mediainfo_json` fall back to `ffmpeg -i` for formats pydub2 cannot read itself, and return only the codec, the stream index, the sample format and the sample size keys.
+
+### FileNotFoundError when exporting mp3 or m4a
+
+For mp3, install `"pydub2[mp3]"` or ffmpeg. For m4a and aac you need ffmpeg. The error message says which one.
+
+### CouldntDecodeError: Decoding failed. ffmpeg returned error code
+
+pydub2 raises the same exception with the same text, and adds the last line ffmpeg said at the end. When ffmpeg is not installed and the file is one of the five formats pydub2 reads itself, you get `CouldntDecodeError: cant read this file`.
+
+### Static noise after exporting an array
+
+If you build an `AudioSegment` from float32 bytes with `sample_width=4`, both pydub and pydub2 read them as 32 bit integers and you get noise. Use `from_numpy`, which takes floats between -1 and 1 as floats:
 
 ```python
 import numpy as np
@@ -178,5 +190,7 @@ x = (0.5 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
 seg = AudioSegment.from_numpy(x, 44100)
 print(round(seg.dBFS, 1))
 ```
+
+### Playback
 
 `play()` still needs simpleaudio, PyAudio or ffplay. It is pydub's code and I have not changed how it works.
