@@ -707,7 +707,11 @@ class AudioSegment(object):
         parts = d.get("_parts")
         if parts is None:
             return d["_data"]
-        d["_data"] = data = b"".join(parts)
+        datas = []
+        while parts:
+            parts, data = parts
+            datas.append(data)
+        d["_data"] = data = b"".join(reversed(datas))
         d.pop("_parts", None)
         return data
 
@@ -1908,14 +1912,14 @@ class AudioSegment(object):
             if cls is not AudioSegment and (hasattr(cls, "_data") or any(
                     getattr(cls, n) is not getattr(AudioSegment, n) for n in _SPAWN_HOOKS)):
                 return seg1._spawn(seg1._data + seg2._data)
-            # joined on first read of _data, so seg += chunk in a loop stays linear
+            # joined on first read of _data, so seg += chunk in a loop stays linear. _parts is (the parts before, the last one)
             d = seg1.__dict__
             parts = None if "_data" in d else d.get("_parts")
             if not parts:
-                parts = [seg1._data]
+                parts = (None, seg1._data)
             out = cls.__new__(cls)  # type: ignore[call-overload]
             out.__dict__.update(sample_width=seg1.sample_width, frame_rate=seg1.frame_rate, channels=seg1.channels,
-                                _parts=parts + [seg2._data], frame_width=seg1.frame_width)
+                                _parts=(parts, seg2._data), frame_width=seg1.frame_width)
             return out
         elif crossfade > len(self):
             raise ValueError("Crossfade is longer than the original AudioSegment ({}ms > {}ms)".format(

@@ -11,6 +11,7 @@ What changed in each release.
 - `AudioSegment(array, ...)` and `_spawn` with a numpy array or an `mmap` keep it as bytes. `export`, `set_channels`, `rms` and more raised `TypeError` for such a segment, where pydub writes the file.
 - opus and webm export above 768 kHz go to ffmpeg like in pydub, instead of raising `CouldntEncodeError`.
 - `stream` with `start_second` or `duration` and a `chunk_ms` under about 0.5 ends where `from_file` does, it gave up to a ms too much.
+- `seg += chunk` in a loop takes the same time per chunk however long it gets. Every append copied the list of all chunks before it.
 
 ## [0.2.0] - 2026-12-19
 

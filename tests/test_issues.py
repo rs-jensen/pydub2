@@ -386,6 +386,20 @@ def test_append_loop_does_not_keep_the_parts():
     assert append_loop_peak(pydub2) < 1.2 * append_loop_peak(pydub)
 
 
+def test_append_loop_shares_the_parts():
+    # a copied list of parts holds 8 bytes per earlier chunk in every segment, 32 MB here
+    chunk = pydub2.AudioSegment(b"\1\0", sample_width=2, frame_rate=8000, channels=1)
+    tracemalloc.start()
+    try:
+        segs = [chunk]
+        for _ in range(3000):
+            segs.append(segs[-1] + chunk)
+        assert tracemalloc.get_traced_memory()[1] < 8 << 20
+    finally:
+        tracemalloc.stop()
+    assert segs[-1].raw_data == b"\1\0" * 3001 and segs[1500].raw_data == b"\1\0" * 1501
+
+
 JOINS = [lambda a, b: a + b, lambda a, b: sum([a, b]), lambda a, b: a.append(b, crossfade=0)]
 
 
