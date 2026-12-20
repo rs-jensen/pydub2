@@ -4,6 +4,10 @@ What changed in each release.
 
 ## [Unreleased]
 
+### Fixed
+
+- `AudioSegment(array, ...)` and `_spawn` with a numpy array or an `mmap` keep it as bytes. `export`, `set_channels`, `rms` and more raised `TypeError` for such a segment, where pydub writes the file.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

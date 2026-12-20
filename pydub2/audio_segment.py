@@ -629,6 +629,12 @@ class AudioSegment(object):
 
         if isinstance(data, (bytearray, memoryview)):
             data = bytes(data)
+        elif not isinstance(data, (basestring, bytes)) and (any(audio_params) or not hasattr(data, "read")):
+            # a numpy array or an mmap, the core takes bytes only
+            try:
+                data = bytes(memoryview(data))
+            except TypeError:
+                pass
 
         # prevent partial specification of arguments
         if any(audio_params) and None in audio_params:
