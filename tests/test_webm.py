@@ -58,7 +58,9 @@ def webm(head, packets, unknown=True, discard=None, tracks=None, laced=False, vi
     if video:
         tracks = [(2, 1, b"V_VP8", b"")] + tracks
     size = UNKNOWN if unknown else None
-    entries = b"".join(el(b"\xae", uint(b"\xd7", n) + uint(b"\x83", t) + el(b"\x86", c) + el(b"\x63\xa2", p))
+    entries = b"".join(el(b"\xae", uint(b"\xd7", n) + uint(b"\x83", t) + el(b"\x86", c) + el(b"\x63\xa2", p) +
+                                  # ffmpeg 7.1 to 8.0 refuses the file when a video track has no size
+                                  (el(b"\xe0", uint(b"\xb0", 64) + uint(b"\xba", 64)) if t == 1 else b""))
                        for n, t, c, p in tracks)
     blocks = b""
     for i, p in enumerate(packets):
@@ -103,7 +105,7 @@ def same_as_libopus(tmp_path, data, pcm, drop=0):
 
 
 # DiscardPadding cuts the end of a packet, below 0 it cuts the start, and ffmpeg ignores one longer than the packet.
-# ffmpeg 9 ignores one on the first packet, 6.1 then also drops the pre-skip
+# ffmpeg ignores one on the first packet, and before 9.0 its empty skip there also replaced the pre-skip
 @pytest.mark.parametrize("where", [0, 1, 2, -1])
 @pytest.mark.parametrize("ns", [1, 499999, 520834, 20000000, 2 ** 31 - 1, -1000000, -20000000, -2 ** 31])
 def test_discard_padding_like_ffmpeg(tmp_path, where, ns):
@@ -113,7 +115,7 @@ def test_discard_padding_like_ffmpeg(tmp_path, where, ns):
     drop = 0
     if where == 0:
         assert pcm == _pydub2.decode(webm(head, packets))[0]
-        drop = 2 * struct.unpack_from("<H", head, 10)[0] if FF_MAJOR == 6 else 0
+        drop = 2 * struct.unpack_from("<H", head, 10)[0] if 0 < FF_MAJOR < 9 else 0
     same_as_libopus(tmp_path, data, pcm, drop)
 
 
