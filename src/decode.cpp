@@ -1919,8 +1919,8 @@ static bool read_at(Input *in, uint64_t at, uint8_t *out, size_t n) {
     return seek_to(in, at) && in_read(in, out, n) == n;
 }
 
-// the first edit of the first sound track: the priming frames to leave out and the length, as ffmpeg reads them
-static bool mp4_edit(Input *in, int rate, uint64_t *skip, uint64_t *len) {
+// the first edit of the first sound track: the seconds of priming to leave out and the length, as ffmpeg reads them
+static bool mp4_edit(Input *in, double *skip, double *len) {
     uint8_t h[24];
     uint64_t at = 0, m;
     Box moov, mvhd, trak;
@@ -1965,8 +1965,8 @@ static bool mp4_edit(Input *in, int rate, uint64_t *skip, uint64_t *len) {
             if (mt < 0) {
                 continue;
             }
-            *skip = (uint64_t)llround((double)mt * rate / scale);
-            *len = (uint64_t)llround((double)dur * rate / movie);
+            *skip = (double)mt / scale;
+            *len = (double)dur / movie;
             return true;
         }
         return false;
@@ -1989,12 +1989,15 @@ struct Windows : Dec {
     }
 
     void init() {
+        // the boxes are read before Media Foundation reads the file on threads of its own
+        double skip = 0, len = 0;
+        bool edit = !adts && mp4_edit(&in, &skip, &len);
+        seek_to(&in, 0);
         MfIo io{&in, in_read, seek_cb, in.len};
         r = mf_open(io, adts);
         mf_info(r, &rate, &channels, &width, &frames);
-        uint64_t skip = 0, len = 0;
-        if (!adts && mp4_edit(&in, rate, &skip, &len)) {
-            mf_trim(r, skip, len);
+        if (edit) {
+            mf_trim(r, (uint64_t)llround(skip * rate), (uint64_t)llround(len * rate));
             mf_info(r, &rate, &channels, &width, &frames);
         }
         // the duration comes from the header, which a damaged file can make up
