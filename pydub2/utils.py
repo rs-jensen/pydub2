@@ -957,6 +957,10 @@ def _syncsafe(b):
     return sum((x & 127) << 7 * (3 - i) for i, x in enumerate(b))
 
 
+def syncsafe(n):
+    return bytes(n >> k & 127 for k in (21, 14, 7, 0))
+
+
 def _put(items, idx, k, v):
     # like av_dict_set with DONT_OVERWRITE, the first one stays
     if k.lower() not in idx:
@@ -1079,9 +1083,10 @@ def _inflate(d, dlen):
     return (out if z.eof else b""), len(out)
 
 
-def _id3v2_frames(f, end, budget):
+def _id3v2_frames(f, end, budget, whole=False):
     # (frame id, data) of the frames of all id3v2 tags at the start, one tag after the other like ffmpeg does
     # a frame it cant use gets empty data, so it still counts for the cap
+    # whole undoes the unsynchronisation of 2.2 and 2.3 before the frames are cut, as the standard has it and ffmpeg does not
     pos = 0
     for _ in range(MAX_STEPS):
         end[0] = pos
@@ -1094,6 +1099,8 @@ def _id3v2_frames(f, end, budget):
         pos += 10 + size
         b = f.read(min(size, budget[0]))
         budget[0] -= len(b)
+        if whole and ver < 4 and flags & 128:
+            b, flags = b.replace(b"\xff\x00", b"\xff"), flags & 127
         w, i = (6, 0) if ver == 2 else (10, 0)
         if ver not in (2, 3, 4) or ver == 2 and flags & 64:
             continue
@@ -1616,6 +1623,122 @@ def read_cover(filepath: Any) -> Optional[bytes]:
 
         found = [(kind, bytes(image)) for kind, image in _pictures(f, at, size) if image]
     return min(found, key=lambda x: x[0] != 3)[1] if found else None
+
+
+def _id3_chapters(f):
+    end = [0]
+    for name, d in islice(_id3v2_frames(f, end, [MAX_COVER], True), MAX_FRAMES):
+        i = d.find(b"\0") + 1
+        if name != b"CHAP" or not i or len(d) < i + 16:
+            continue
+        start, stop = struct.unpack_from(">II", d, i)
+        # the frames in a chapter are laid out like those of the tag it is in, so they are read as a tag of that version
+        f.seek(end[0] + 3)
+        inner = b"ID3" + f.read(1) + bytes(2) + syncsafe(len(d) - i - 16) + d[i + 16:]
+        texts = (_id3_str(x, 1, x[0])[0] for k, x in islice(_id3v2_frames(BytesIO(inner), [0], [len(inner)]), 100) if k == b"TIT2" and x)
+        yield start, stop, (next(texts, None) or b"").decode(errors="replace")
+
+
+def _mp4_box(at, names, i, end):
+    # where the first box at a path of names starts and ends, (0, 0) when there is none
+    for name in names:
+        i, end = next(((a, b) for n, a, b in _mp4_boxes(at, i, end) if n == name), (0, 0))
+    return i, end
+
+
+def _mp4_clock(at, box):
+    # units a second and the duration of an mvhd or mdhd box
+    d = at(box[0], 32).ljust(32, b"\0")
+    return struct.unpack_from(">IQ", d, 20) if d[0] else struct.unpack_from(">II", d, 12)
+
+
+def _chapter_track(at, size, trak):
+    # a text track, each sample is the title of a chapter and lasts as long as it
+    mdia = _mp4_box(at, [b"mdia"], *trak)
+    if at(_mp4_box(at, [b"hdlr"], *mdia)[0] + 8, 4) not in (b"text", b"sbtl"):
+        return
+    scale = _mp4_clock(at, _mp4_box(at, [b"mdhd"], *mdia))[0]
+    stbl = _mp4_box(at, [b"minf", b"stbl"], *mdia)
+
+    def rows(name, fmt, skip=8):
+        a, b = _mp4_box(at, [name], *stbl)
+        w = struct.calcsize(fmt)
+        d = at(a + skip, min(max(b - a - skip, 0), MAX_FRAMES * w))
+        return list(struct.iter_unpack(fmt, d[:len(d) // w * w]))
+
+    def places(sizes, chunks, runs):
+        i = 0
+        for n, (pos,) in enumerate(chunks, 1):
+            while len(runs) > 1 and runs[1][0] <= n:
+                del runs[0]
+            for n in sizes[i:i + runs[0][1]] if runs else ():
+                yield pos, n
+                pos += n
+                i += 1
+
+    one = rows(b"stsz", ">II", 4)[:1]
+    sizes = [one[0][0]] * min(one[0][1], MAX_FRAMES) if one and one[0][0] else [n for n, in rows(b"stsz", ">I", 12)]
+    lengths = (delta for count, delta in rows(b"stts", ">II") for _ in range(count))
+    t, budget = 0, LIMIT
+    for (pos, n), delta in zip(places(sizes, rows(b"stco", ">I") or rows(b"co64", ">Q"), rows(b"stsc", ">III")), lengths):
+        d = at(pos, min(n, 65537)) if pos < size else b""
+        d = d[2:2 + int.from_bytes(d[:2], "big")]
+        budget -= len(d)
+        if not scale or budget < 0:
+            return
+        title = d.decode("utf-16" if d[:2] in (b"\xfe\xff", b"\xff\xfe") else "utf-8", "replace").split("\0")[0]
+        yield (t * 1000 + scale // 2) // scale, ((t + delta) * 1000 + scale // 2) // scale, title
+        t += delta
+
+
+def _mp4_chapters(at, size):
+    moov = _mp4_box(at, [b"moov"], 0, size)
+    traks, refs = {}, []
+    for name, a, b in islice(_mp4_boxes(at, *moov), 256):
+        if name == b"trak":
+            d = at(_mp4_box(at, [b"tkhd"], a, b)[0], 24)
+            traks[d[20:24] if d[:1] == b"\1" else d[12:16]] = a, b
+            i, end = _mp4_box(at, [b"tref", b"chap"], a, b)
+            d = at(i, min(end - i, 256))
+            refs += [d[k:k + 4] for k in range(0, len(d), 4)]
+    for ref in dict.fromkeys(refs):
+        found = list(_chapter_track(at, size, traks[ref])) if ref in traks else []
+        if found:
+            return found
+    # the list of Nero has only starts, and ffmpeg puts no more than 255 chapters in it
+    i, end = _mp4_box(at, [b"udta", b"chpl"], *moov)
+    d = at(i, min(end - i, LIMIT))
+    count, i = (int.from_bytes(d[5:9], "big"), 9) if d[:1] > b"\0" else (int.from_bytes(d[4:5], "big"), 5)
+    starts = []
+    while len(starts) < min(count, MAX_FRAMES) and i + 9 <= len(d):
+        title = d[i + 9:i + 9 + d[i + 8]].split(b"\0")[0].decode(errors="replace")
+        starts.append(((int.from_bytes(d[i:i + 8], "big") + 5000) // 10000, title))
+        i += 9 + d[i + 8]
+    starts.sort(key=lambda x: x[0])
+    scale, length = _mp4_clock(at, _mp4_box(at, [b"mvhd"], *moov))
+    ends = [start for start, _ in starts[1:]] + [(length * 1000 + scale // 2) // scale if scale else 0]
+    return [(start, max(start, end), title) for (start, title), end in zip(starts, ends)]
+
+
+def read_chapters(filepath: Any) -> List[Tuple[int, int, str]]:
+    """
+    The chapters of an mp3, m4a, m4b or mp4 file as a list of (start_ms, end_ms, title) in order of start, [] when there
+    are none. A chapter without a title has "". export and writer take the list as chapters.
+    """
+    if not hasattr(filepath, "read"):
+        os.stat(filepath)
+    f, _ = _open(filepath)
+    if f is None:
+        return []
+    with f:
+        size = f.seek(0, 2)
+
+        def at(i, n):
+            seek_to(f, i)
+            return f.read(min(n, MAX_COVER))
+
+        found = _mp4_chapters(at, size) if at(4, 4) == b"ftyp" else _id3_chapters(f)
+        return sorted((x for x in found if x[0] <= x[1]), key=lambda x: x[0])
 
 
 def cache_codecs(function: Callable[[], Any]) -> Callable[[], Any]:
