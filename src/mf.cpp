@@ -128,6 +128,8 @@ struct MfReader {
     std::string held;    // decoded and converted, from held_at on not given out yet
     size_t held_at = 0;
     int64_t at = 0;      // the frame number of held[held_at], from the sample times
+    int64_t shift = 0;   // the time of the first sample, in frames
+    bool started = false;
     uint64_t from = 0;   // frames before this one are dropped: the priming samples and what a seek reads early
     bool end = false;
 
@@ -169,7 +171,12 @@ struct MfReader {
         size_t count = n / 4;
         held.assign(count * width, 0);
         held_at = 0;
-        at = frame_of(t);
+        // the first sample time is frame 0: Media Foundation can start the times before 0 (an m4a gave -1010 frames)
+        if (!started) {
+            shift = frame_of(t);
+            started = true;
+        }
+        at = frame_of(t) - shift;
         char *o = &held[0];
         for (size_t i = 0; i < count; i++) {
             // same rounding and clipping as ffmpegs float to s16
@@ -312,6 +319,8 @@ MfReader *mf_open(const MfIo &io, bool adts) {
         d->frames = (uint64_t)llround((double)v.uhVal.QuadPart * rate / 1e7);
     }
     PropVariantClear(&v);
+    // the first packet sets where the sample times start, before any seek can move them
+    d->fill();
     return d.release();
 }
 
