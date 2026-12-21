@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pydub2-compat"
-version = "0.2.0"
+version = "0.2.1"
 description = "Makes import pydub use pydub2, even when the real pydub is installed"
 readme = "README.md"
 license = "MIT"
