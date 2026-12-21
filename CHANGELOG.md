@@ -32,6 +32,7 @@ What changed in each release.
 - A caf or m4a whose packet table claims far more audio than the file holds no longer makes the reader ask for room for all of it. Found by fuzzing.
 - `AudioSegment(data=...)` reads a wav with a chunk of odd size and its pad byte before the data, where it raised `CouldntDecodeError` like pydub.
 - `set_channels(1)` of 3 or more channels at negative full scale gives full scale, where it raised `OverflowError` like pydub.
+- `fade(to_gain=-6)` without `start` or `end`, or with only one of them, fades from the start or to the end of the segment as the docstring says, where it raised `TypeError` like pydub.
 
 ## [0.2.1] - 2026-12-21
 

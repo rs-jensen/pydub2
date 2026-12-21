@@ -2067,6 +2067,11 @@ class AudioSegment(object):
         if duration is not None and duration < 0:
             raise InvalidDuration("duration must be a positive integer")
 
+        if duration is None:
+            # the documented defaults, pydub raises TypeError when one of the two is left out
+            start = 0 if start is None else start
+            end = len(self) if end is None else end
+
         if duration:
             if start is not None:
                 end = start + duration

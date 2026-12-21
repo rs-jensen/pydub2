@@ -205,3 +205,12 @@ def test_short_fades_match_the_loop_and_pydub(width, channels, frames, rate, ext
         assert outcome(lambda: fast.fade(**kw)) == want
         if theirs and isinstance(want[0], bytes):
             assert outcome(lambda: theirs.fade(**kw)) == want
+
+
+@pytest.mark.parametrize("ms", [50, 1000])
+@pytest.mark.parametrize("given", [{}, dict(start=10), dict(end=40)])
+def test_fade_without_a_position_takes_the_whole_segment(ms, given):
+    # pydub raises TypeError here
+    seg = clip(AudioSegment, 2, 1, ms * 8, 8000)
+    want = seg.fade(to_gain=-6, **dict(dict(start=0, end=len(seg)), **given))
+    assert seg.fade(to_gain=-6, **given).raw_data == want.raw_data
