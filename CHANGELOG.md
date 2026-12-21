@@ -19,6 +19,7 @@ What changed in each release.
 
 ### Changed
 
+- An export through ffmpeg no longer holds a second copy of the audio: the samples go to ffmpeg in a file as they are, like in pydub. 10 minutes of stereo to mp3 peaked at 232 MB and now 132 MB.
 - `import pydub2` in a fresh process takes less time than `import pydub` (15 against 22 ms on an M2 Pro): subprocess, tempfile, logging, json and the other slow standard modules are imported when they are first used. In a program that has already imported those, pydub2 takes 3 to 4 ms more than pydub, which is the loading of its C++ core.
 - What pydub raises as `audioop.error` or `wave.Error` is now `pydub2.exceptions.AudioopError`, which is all three of `ValueError`, `wave.Error` and `audioop.error`, so `except audioop.error` keeps working.
 - The generators (`Sine`, `Square`, `Pulse`, `Sawtooth`, `Triangle`, `WhiteNoise`) make their samples in C++, ten times as fast as in pydub, with the same samples and the same random numbers used.

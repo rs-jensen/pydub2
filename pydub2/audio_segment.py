@@ -1623,7 +1623,14 @@ class AudioSegment(object):
                 why = "opus below 100 Hz"
             elif format == "opus" and self.frame_rate > 768000:
                 why = "opus above 768 kHz"
-        wav = _encode(pcm, self.frame_rate, self.channels, self.sample_width, "wav")
+        if self.sample_width in (2, 4) and round(self.frame_rate) < 2 ** 31:
+            # head and samples go to ffmpeg in a file as they are, without a copy of the samples in a wav
+            try:
+                wav = (_pydub2.wav_head(pcm, round(self.frame_rate), self.channels, self.sample_width), pcm)
+            except RuntimeError as e:
+                raise tagged(CouldntEncodeError(str(e)), "wav", "cant_encode")
+        else:
+            wav = _encode(pcm, self.frame_rate, self.channels, self.sample_width, "wav")
         return _write_out(out_f, _ffmpeg.from_wav(self.converter, wav, format, codec, bitrate, parameters, tags,
                                                   id3v2_version, cover, why))
 

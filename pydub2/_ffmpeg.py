@@ -212,10 +212,12 @@ def from_wav(converter, wav, format, codec=None, bitrate=None, parameters=None, 
     d = tempfile.mkdtemp()
     try:
         name = os.path.join(d, "out")
-        if isinstance(wav, bytes) and len(wav) < 1 << 20:
-            # ffmpeg starts about 2 ms sooner on a small file than on a pipe, a big one it reads while it encodes
+        # ffmpeg starts about 2 ms sooner on a small file than on a pipe, a big one it reads while it encodes.
+        # head and samples apart always go in a file, as one bytes they would be a copy of the audio
+        if isinstance(wav, tuple) or len(wav) < 1 << 20:
             with open(os.path.join(d, "in.wav"), "wb") as f:
-                f.write(wav)
+                for part in wav if isinstance(wav, tuple) else (wav,):
+                    f.write(part)
             args[args.index("pipe:0")], wav = os.path.join(d, "in.wav"), None
         try:
             p = run(converter, args + ["-f", muxer, name], wav, format)
