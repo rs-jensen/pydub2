@@ -31,11 +31,6 @@ static bool fused() {
         return f;
     }
     f = 0;
-#if defined(__i386__)
-    // 32 bit x86 has fma only in software, thousands of times slower, the plain sum is taken without asking
-    fused_state = 0;
-    return false;
-#endif
 #if defined(__aarch64__) && defined(__APPLE__)
     f = 1;
 #elif defined(__aarch64__)
@@ -57,11 +52,10 @@ static bool fused() {
             memcpy(&probe[i * 4], &v, 4);
         }
         long long got = nb::cast<long long>(d["probe"](nb::bytes(probe.data(), probe.size())));
-        // when both agree the plain one is taken, a cpu without fma does it in software, far slower
-        if (got == rms(probe, 4, false)) {
-            f = 0;
-        } else if (got == rms(probe, 4, true)) {
+        if (got == rms(probe, 4, true)) {
             f = 1;
+        } else if (got == rms(probe, 4, false)) {
+            f = 0;
         }
     } catch (nb::python_error &) {
     }
