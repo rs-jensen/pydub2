@@ -11,6 +11,11 @@ from pydub2.exceptions import CouldntDecodeError
 
 OPTIONAL = {"libmp3lame", "libvorbis", "libopus", "libfdk_aac", "libshine", "aac"}
 HAVE_FFMPEG = shutil.which("ffmpeg") is not None
+try:
+    import numpy  # noqa: F401
+    NO_NUMPY = False
+except ImportError:
+    NO_NUMPY = True
 
 
 @pytest.fixture
@@ -26,6 +31,8 @@ def encoders(ffmpeg):
 
 
 def why(e):
+    if e.errisinstance(ImportError) and getattr(e.value, "name", None) == "numpy":
+        return "no numpy"
     msg = str(e.value)
     cmd = getattr(e.value, "cmd", None)
     if not HAVE_FFMPEG and e.errisinstance(FileNotFoundError) and ("ffmpeg" in msg or "ffprobe" in msg):
@@ -46,6 +53,13 @@ def why(e):
                 name = cmd[cmd.index(flag) + 1]
                 if name in OPTIONAL and name not in encoders(cmd[0]):
                     return "ffmpeg lacks " + name
+
+
+def pytest_ignore_collect(collection_path):
+    # 32 bit Linux has no numpy wheels, the files that import it at the top are left out there
+    path = collection_path / "conftest.py" if collection_path.is_dir() else collection_path
+    if NO_NUMPY and path.suffix == ".py" and path.exists():
+        return re.search(r"^(import|from) numpy\b", path.read_text(encoding="utf-8"), re.M) is not None or None
 
 
 @pytest.hookimpl(hookwrapper=True)

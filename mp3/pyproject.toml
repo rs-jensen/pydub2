@@ -46,8 +46,7 @@ wheel.py-api = "py3"
 
 [tool.cibuildwheel]
 build = "cp313-*"
-archs = ["auto64"]
-skip = "*-win32 *_i686"
+archs = ["auto"]
 
 [tool.cibuildwheel.macos]
 environment = { MACOSX_DEPLOYMENT_TARGET = "10.15" }
