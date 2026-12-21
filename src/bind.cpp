@@ -31,6 +31,11 @@ static bool fused() {
         return f;
     }
     f = 0;
+#if defined(__i386__)
+    // 32 bit x86 has fma only in software, thousands of times slower, the plain sum is taken without asking
+    fused_state = 0;
+    return false;
+#endif
 #if defined(__aarch64__) && defined(__APPLE__)
     f = 1;
 #elif defined(__aarch64__)
