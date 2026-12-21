@@ -369,3 +369,10 @@ def test_stream_start_as_a_decimal(value):
     plain = list(pydub2.AudioSegment.stream(io.BytesIO(wav), start_second=float(value)))
     got = list(pydub2.AudioSegment.stream(io.BytesIO(wav), start_second=value))
     assert [c.raw_data for c in got] == [c.raw_data for c in plain] != []
+
+
+@pytest.mark.parametrize("size", [1, 3])
+def test_wav_chunk_with_pad_byte_in_the_constructor(size):
+    wav, pcm = wav_bytes(b"junk" + struct.pack("<I", size) + b"x" * size + b"\0")
+    assert pydub2.AudioSegment(data=wav).raw_data == pcm
+    assert pydub2.AudioSegment(io.BytesIO(wav)).raw_data == pcm
