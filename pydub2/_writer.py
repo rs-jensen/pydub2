@@ -144,7 +144,7 @@ class _Pipe:
             cmd = [exe, "-y", "-v", "error", "-f", {1: "s8", 2: "s16le", 3: "s24le", 4: "s32le"}[width],
                    "-ar", str(rate), "-ac", str(channels), "-i", "pipe:0"]
             cmd += _ffmpeg.cover_args(cover, format) if cover is not None else []
-            cmd += ["-b:a", str(bitrate)] if bitrate is not None else []
+            cmd += ["-b:a", os.fsdecode(bitrate) if isinstance(bitrate, bytes) else str(bitrate)] if bitrate is not None else []
             for k, v in (tags or {}).items():
                 cmd += ["-metadata", "%s=%s" % (k, v)]
             cmd += ["-f", _ffmpeg.MUXERS.get(format, format), self.name]

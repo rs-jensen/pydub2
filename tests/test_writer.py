@@ -364,3 +364,10 @@ def test_stopping_an_ffmpeg_that_has_just_ended(tmp_path, monkeypatch):
             out._sink.proc.stdin.close()
             1 / 0
     assert os.listdir(tmp_path) == []
+
+
+@needs_ffmpeg
+def test_a_bitrate_in_bytes_for_ffmpeg(tmp_path):
+    with AudioSegment.writer(tmp_path / "a.m4a", bitrate=b"64k") as out:
+        out.write(sound(100))
+    assert os.path.getsize(tmp_path / "a.m4a")
