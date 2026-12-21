@@ -157,7 +157,7 @@ These calls hang or crash in pydub and work in pydub2:
 
 - `fade` with no `duration` and only one or neither of `start` and `end`. The missing one is the start or the end of the segment.
 - `overlay(empty, loop=True)`, and `append` with a crossfade under 1 ms.
-- `low_pass_filter` and `high_pass_filter` on empty audio.
+- `low_pass_filter`, `high_pass_filter` and `band_pass_filter` on empty audio, also with `scipy_effects`.
 - `mediainfo` of a file object, files whose name starts with `-`, and `format="wma"`.
 - `eq` and the other `scipy_effects` channel modes.
 - A 24 bit `AudioSegment` with no data (`IndexError` in pydub).
