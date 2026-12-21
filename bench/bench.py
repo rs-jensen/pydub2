@@ -116,6 +116,11 @@ def gen(data):
                         args = args + ["-b:a", "96k"]
                     if not os.path.exists(f"{base}.{ext}"):
                         ff("-i", f"{base}.wav", *args, f"{base}.{ext}")
+    # an hour for the long file rows, and m4a for reading it without ffmpeg on macOS
+    if not os.path.exists(f"{data}/speech_60m_s44.mp3"):
+        ff("-stream_loop", "5", "-i", f"{data}/speech_10m_s44.mp3", "-c", "copy", f"{data}/speech_60m_s44.mp3")
+    if not os.path.exists(f"{data}/speech_10m_s44.m4a"):
+        ff("-i", f"{data}/speech_10m_s44.wav", "-c:a", "aac", "-b:a", "128k", f"{data}/speech_10m_s44.m4a")
 
 
 
@@ -454,6 +459,32 @@ def op_vad(lib, a):
         R["check"] = {"n": len(r), "sum": sum(d["end"] - d["start"] for d in r) / 16000}
 
 
+def op_long(lib, a):
+    # an hour of mp3 to ogg: pydub holds the whole hour, pydub2 a minute at a time with stream and writer
+    A = sub(lib, "audio_segment").AudioSegment
+    out = os.path.join(tempfile.mkdtemp(), "out.ogg")
+    if lib == "pydub2":
+        def go():
+            with A.writer(out) as w:
+                for c in A.stream(P(a[0]), chunk_ms=60000):
+                    w.write(c)
+    else:
+        def go():
+            A.from_file(P(a[0])).export(out, format="ogg").close()
+    timed(go)
+    R["check"] = {"bytes": os.path.getsize(out) > 0}
+
+
+def op_m4a(lib, a):
+    # pydub2 without ffmpeg, which macOS can do with its own decoders, pydub through ffmpeg
+    A = sub(lib, "audio_segment").AudioSegment
+    if lib == "pydub2":
+        if sys.platform != "darwin":
+            raise Unsupported
+        A.converter = "/nonexistent/ffmpeg"
+    R["check"] = chk(timed(lambda: A.from_file(P(a[0]))))
+
+
 OPS = {k[3:]: v for k, v in globals().items() if k.startswith("op_")}
 
 
@@ -497,9 +528,12 @@ def cases(quick):
         c.append(("dsp", [what, "speech_10m_s44.wav"], PYDUBS))
     for what in ("detect", "split"):
         c.append(("silence", [what, "speech_10m_s44.wav"], PYDUBS))
+    c.append(("dsp", ["speedup", "speech_10m_s44.wav"], PYDUBS))
+    c.append(("long", ["speech_60m_s44.mp3"], PYDUBS))
+    c.append(("m4a", ["speech_10m_s44.m4a"], PYDUBS))
     for f in ("speech_10m_m16",) if quick else ("speech_60s_m16", "speech_10m_m16"):
         c.append(("vad", [f + ".wav"], ["pydub2"] if quick else ["pydub2", "silero"]))
-    order = ["none", "import", "dsp", "silence", "vad", "gradio_in", "gradio_in_fast", "gradio_out", "resample", "export", "load10", "load"]
+    order = ["none", "import", "long", "m4a", "dsp", "silence", "vad", "gradio_in", "gradio_in_fast", "gradio_out", "resample", "export", "load10", "load"]
     return sorted([(o, a, [l for l in ls if l not in skip]) for o, a, ls in c], key=lambda x: order.index(x[0]))
 
 
