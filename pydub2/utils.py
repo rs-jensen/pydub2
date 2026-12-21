@@ -350,11 +350,13 @@ def timeout():
 def run(command, data=None, **kwargs):
     t = timeout()
     try:
+        # ffmpeg takes an inherited stdin for key presses, and on Windows can hang next to a thread that reads it
+        stdin = subprocess.DEVNULL if data is None else None
         if os.name != "posix":
             return subprocess.run(command, input=data, capture_output=True, creationflags=NOWINDOW,
-                                  timeout=t, **kwargs)
+                                  stdin=stdin, timeout=t, **kwargs)
         # a group of its own, so a timeout or Ctrl-C also stops what a wrapper script around ffmpeg started
-        with subprocess.Popen(command, stdin=None if data is None else subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+        with subprocess.Popen(command, stdin=stdin or subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
                    **kwargs) as p:
             try:
                 out, err = p.communicate(data, timeout=t)

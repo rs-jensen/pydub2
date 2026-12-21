@@ -130,6 +130,7 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 - Data on a pipe goes through ffmpeg's `cache:` protocol like in pydub, so mp4 with the moov atom at the end works.
 - No warning at import when ffmpeg is missing.
 - ffmpeg is started without a console window on Windows. Output of ffprobe and ffmpeg that is not utf-8 is decoded with errors ignored.
+- ffmpeg and ffprobe get no stdin unless the audio goes to them that way. In pydub they inherit the program's.
 - ffmpeg, ffprobe and ffplay are looked up on `PATH`, never in the current directory. An ffmpeg next to avconv wins over avconv.
 - ffprobe and ffplay are also looked for in the folder of `AudioSegment.converter` when it has one and `PATH` has none.
 - `from_file` and `export` use the `converter` of the class they are called on, so a subclass of `AudioSegment` can have its own. `converter` can be a `pathlib.Path`. It can also be `None`, which `utils.which("ffmpeg")` gives when it finds nothing, and then ffmpeg is looked up as if `converter` was not set. In pydub every ffmpeg call then fails with `TypeError` or `FileNotFoundError`.

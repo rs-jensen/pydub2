@@ -36,6 +36,7 @@ What changed in each release.
 - `low_pass_filter`, `high_pass_filter` and `band_pass_filter` of `scipy_effects` give empty audio back, where they raised `ValueError` like pydub.
 - `detect_leading_silence` with a `chunk_size` of 0 or less raises `ValueError`. It was an `assert` like in pydub, so `python -O` looped for ever.
 - 24 bit flac or alac in mka or m4a whose track is marked as default loads with all 24 bits, where it was cut to 16. pydub raises `Unknown encoder 'pcm_s0le'` on such a file.
+- ffmpeg and ffprobe no longer inherit the stdin of the program. ffmpeg takes what it finds there for key presses, and on Windows it can hang next to a thread that reads stdin, as in pydub.
 
 ## [0.2.1] - 2026-12-21
 
