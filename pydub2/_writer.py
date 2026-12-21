@@ -254,7 +254,9 @@ class Writer:
         else:
             # next to the target, so it can take its place at the end. A link stays a link
             self._path = os.path.realpath(path)
-            part = "%s.%s.part" % (self._path, os.urandom(4).hex())
+            folder, name = os.path.split(self._path)
+            # cut, a name near the longest there can be has no room for the ending
+            part = os.path.join(folder, "%s.%s.part" % (name[:50], os.urandom(4).hex()))
             self._f = open(part, "xb")
             self._part = part
         self._own = path is not None

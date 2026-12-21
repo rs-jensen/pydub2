@@ -301,3 +301,10 @@ def test_a_file_object_is_written_from_the_start(tmp_path):
     with open(tmp_path / "a.wav", "ab") as f:
         with pytest.raises(ValueError, match="seek"):
             AudioSegment.writer(f, "wav")
+
+
+def test_a_name_as_long_as_it_can_be(tmp_path):
+    path = tmp_path / ("n" * (251 if os.name == "posix" else 100) + ".wav")
+    with AudioSegment.writer(path) as out:
+        out.write(sound(100))
+    assert os.listdir(tmp_path) == [path.name]
