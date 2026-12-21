@@ -53,6 +53,9 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
       - uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        env:
+          # 32 bit Linux runs on the x86-64 runner, auto leaves it out
+          CIBW_ARCHS_LINUX: ${{ matrix.os == 'ubuntu-latest' && 'x86_64 i686' || 'auto' }}
       - if: runner.os == 'Windows'
         shell: bash
         run: python tools/pe_deps.py wheelhouse/*.whl
@@ -157,6 +160,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        env:
+          # 32 bit Linux runs on the x86-64 runner, auto leaves it out
+          CIBW_ARCHS_LINUX: ${{ matrix.os == 'ubuntu-latest' && 'x86_64 i686' || 'auto' }}
         with:
           package-dir: mp3
       - if: runner.os == 'Windows'
