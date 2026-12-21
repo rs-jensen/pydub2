@@ -15,6 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 # pages whose python blocks are run, the README first
 PAGES = [README, ROOT / "docs" / "features.md", ROOT / "docs" / "untrusted-files.md"]
+PAGES += [ROOT / "docs" / (n + ".md") for n in ("long-files", "numpy", "ffmpeg-errors")]
 
 # what the snippets in the README take for granted, they are pieces of one session
 PRELUDE = """\
