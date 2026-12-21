@@ -1,12 +1,13 @@
 """What AudioSegment.writer gives: a file written a piece at a time, so a long one is never held in memory."""
 from __future__ import annotations
 
+import functools
 import os
 import signal
 import threading
 import warnings
 from math import ceil, gcd
-from typing import IO, TYPE_CHECKING, Any, Dict, Optional, Union
+from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Optional, TypeVar, Union
 
 import _pydub2
 from ._lazy import Lazy
@@ -144,7 +145,7 @@ class _Pipe:
             cmd = [exe, "-y", "-v", "error", "-f", {1: "s8", 2: "s16le", 3: "s24le", 4: "s32le"}[width],
                    "-ar", str(rate), "-ac", str(channels), "-i", "pipe:0"]
             cmd += _ffmpeg.cover_args(cover, format) if cover is not None else []
-            cmd += ["-b:a", str(bitrate)] if bitrate is not None else []
+            cmd += ["-b:a", os.fsdecode(bitrate) if isinstance(bitrate, bytes) else str(bitrate)] if bitrate is not None else []
             for k, v in (tags or {}).items():
                 cmd += ["-metadata", "%s=%s" % (k, v)]
             cmd += ["-f", _ffmpeg.MUXERS.get(format, format), self.name]
@@ -174,6 +175,8 @@ class _Pipe:
             timer.start()
         try:
             self.proc.stdin.write(data)
+            # what stays in the buffer would be written by close, where no timer watches
+            self.proc.stdin.flush()
         except (BrokenPipeError, OSError):
             if not fired:
                 self.fail()
@@ -204,8 +207,8 @@ class _Pipe:
             return
         try:
             os.killpg(self.proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        except (ProcessLookupError, PermissionError):
+            pass  # macOS says PermissionError for a group where all have ended and are not waited for yet
 
     def abort(self):
         if self.proc is not None:
@@ -220,6 +223,18 @@ class _Pipe:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _locked(method: _F) -> _F:
+    # one call at a time: the encoders cant take two, and close must not pull one out from under a write
+    @functools.wraps(method)
+    def run(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return run  # type: ignore[return-value]
+
+
 class Writer:
     """
     Writes a file a piece at a time, made by AudioSegment.writer. Leaving the with block finishes the file. An error
@@ -228,6 +243,7 @@ class Writer:
 
     def __init__(self, out_f: Any, format: Optional[str] = None, bitrate: Any = None, tags: Optional[Dict[str, Any]] = None,
                  cover: Any = None, converter: Any = "ffmpeg") -> None:
+        self._lock = threading.RLock()
         self._f: Optional[IO[bytes]] = None
         self._part: Optional[str] = None
         self._sink: Any = None
@@ -254,15 +270,22 @@ class Writer:
         else:
             # next to the target, so it can take its place at the end. A link stays a link
             self._path = os.path.realpath(path)
-            part = "%s.%s.part" % (self._path, os.urandom(4).hex())
+            folder, name = os.path.split(self._path)
+            # cut, a name near the longest there can be has no room for the ending
+            part = os.path.join(folder, "%s.%s.part" % (name[:50], os.urandom(4).hex()))
             self._f = open(part, "xb")
             self._part = part
         self._own = path is not None
         # an http response or a socket file may have no more than write
         self._seeks = bool(getattr(self._f, "seekable", lambda: hasattr(self._f, "seek"))())
+        # in append mode every write goes to the end, also the header that is written last
+        if not self._own and "a" in str(getattr(self._f, "mode", "")):
+            self._seeks = False
         if self._format in ("wav", "flac", "mp3") and not self._seeks:
             self._drop()
             raise ValueError("%s needs a file that can seek, its header is written last" % self._format)
+        if not self._own and self._seeks:
+            self._f.seek(0)  # written from the start, like export
 
     def _open_sink(self, seg):
         from .audio_segment import _bits_per_second, _vorbis_tags
@@ -288,6 +311,7 @@ class Writer:
                 pass
         return _Pipe(self._converter, rate, channels, width, format, self._bitrate, self._tags, self._cover)
 
+    @_locked
     def write(self, seg: AudioSegment) -> None:
         """
         seg after what is written so far. The first one decides the frame rate, the channels and the sample width of
@@ -302,14 +326,15 @@ class Writer:
         data = seg._data[:len(seg._data) // fw * fw]
         if not data:
             # AudioSegment.empty() is what loops start with, so it only decides when there is nothing else
-            self._like = self._like or seg
+            if self._sink is None:
+                self._like = seg
             return
         try:
             if self._sink is None:
                 self._sink, self._like = self._open_sink(seg), seg[:0]
             like: Any = self._like
             if (seg.channels, seg.frame_rate, seg.sample_width) != (like.channels, like.frame_rate, like.sample_width):
-                seg = seg.set_channels(like.channels).set_frame_rate(like.frame_rate).set_sample_width(like.sample_width)
+                seg = seg._spawn(data).set_channels(like.channels).set_frame_rate(like.frame_rate).set_sample_width(like.sample_width)
                 data = seg._data
             self._sink.write(self._f, data)
         except BaseException as e:
@@ -318,6 +343,7 @@ class Writer:
                 raise tagged(CouldntEncodeError(str(e)), self._format, "cant_encode")
             raise
 
+    @_locked
     def close(self) -> None:
         """Finishes the file and puts it in place. Nothing happens the second time."""
         if self._f is None:
@@ -344,6 +370,7 @@ class Writer:
                 raise tagged(CouldntEncodeError(str(e)), self._format, "cant_encode")
             raise
 
+    @_locked
     def _drop(self):
         f, self._f = self._f, None
         try:

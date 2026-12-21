@@ -6,6 +6,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 import warnings
 
 import numpy as np
@@ -269,3 +270,104 @@ def test_memory_does_not_follow_the_length(tmp_path, format):
     out = subprocess.run([sys.executable, "-c", code, str(tmp_path / ("a." + format))], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     assert int(out.stdout) < 16
+
+
+def test_an_empty_segment_in_the_middle_changes_nothing():
+    seg = sound(100)
+    buf = io.BytesIO()
+    with AudioSegment.writer(buf, "wav") as out:
+        out.write(seg)
+        out.write(AudioSegment.empty())
+        out.write(seg)
+    assert AudioSegment.from_file(buf) == seg + seg
+
+
+def test_a_partial_frame_is_left_out_also_when_converting():
+    a, b = sound(100), sound(100, channels=1)
+    buf = io.BytesIO()
+    with AudioSegment.writer(buf, "wav") as out:
+        out.write(a)
+        out.write(b._spawn(b.raw_data + b"x"))
+    assert AudioSegment.from_file(buf) == a + b.set_channels(2)
+
+
+def test_a_file_object_is_written_from_the_start(tmp_path):
+    seg = sound(100)
+    buf = io.BytesIO(bytes(100))
+    buf.seek(100)
+    with AudioSegment.writer(buf, "wav") as out:
+        out.write(seg)
+    assert AudioSegment.from_file(buf) == seg
+
+    with open(tmp_path / "a.wav", "ab") as f:
+        with pytest.raises(ValueError, match="seek"):
+            AudioSegment.writer(f, "wav")
+
+
+def test_a_name_as_long_as_it_can_be(tmp_path):
+    path = tmp_path / ("n" * (251 if os.name == "posix" else 100) + ".wav")
+    with AudioSegment.writer(path) as out:
+        out.write(sound(100))
+    assert os.listdir(tmp_path) == [path.name]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a shell script for ffmpeg")
+def test_ffmpeg_timeout_also_holds_for_what_is_still_in_the_buffer(tmp_path, monkeypatch):
+    fake = tmp_path / "fake"
+    fake.write_text("#!/bin/sh\nsleep 30\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(AudioSegment, "converter", str(fake))
+    monkeypatch.setattr(pydub2, "ffmpeg_timeout", 1)
+    start = time.monotonic()
+    with pytest.raises(CouldntEncodeError, match="ffmpeg_timeout"):
+        with AudioSegment.writer(tmp_path / "a.xyz") as out:
+            # 64 KiB fills the pipe, the rest stays in the buffer of stdin
+            for n in (32768, 500):
+                out.write(AudioSegment(bytes(2 * n), sample_width=2, channels=1, frame_rate=8000))
+    assert time.monotonic() - start < 20
+
+
+@pytest.mark.parametrize("format", ["flac", "ogg", pytest.param("mp3", marks=needs_mp3)])
+def test_threads_that_share_a_writer(format):
+    seg = sound(1000)
+    out = AudioSegment.writer(io.BytesIO(), format)
+    errors = []
+
+    def run():
+        try:
+            for i in range(20):
+                out.write(seg[:50 + i])
+        except BaseException as e:
+            errors.append(e)
+
+    out.write(seg)
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    out.close()
+    assert not errors
+
+
+@needs_ffmpeg
+@pytest.mark.skipif(os.name != "posix", reason="process groups")
+def test_stopping_an_ffmpeg_that_has_just_ended(tmp_path, monkeypatch):
+    def ended(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    with pytest.raises(ZeroDivisionError):
+        with AudioSegment.writer(tmp_path / "a.mka") as out:
+            out.write(sound(100))
+            monkeypatch.setattr("os.killpg", ended)
+            monkeypatch.setattr(out._sink.proc, "poll", lambda: None)
+            out._sink.proc.stdin.close()
+            1 / 0
+    assert os.listdir(tmp_path) == []
+
+
+@needs_ffmpeg
+def test_a_bitrate_in_bytes_for_ffmpeg(tmp_path):
+    with AudioSegment.writer(tmp_path / "a.m4a", bitrate=b"64k") as out:
+        out.write(sound(100))
+    assert os.path.getsize(tmp_path / "a.m4a")
