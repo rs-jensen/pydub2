@@ -52,10 +52,11 @@ static bool fused() {
             memcpy(&probe[i * 4], &v, 4);
         }
         long long got = nb::cast<long long>(d["probe"](nb::bytes(probe.data(), probe.size())));
-        if (got == rms(probe, 4, true)) {
-            f = 1;
-        } else if (got == rms(probe, 4, false)) {
+        // when both agree the plain one is taken, a cpu without fma does it in software, far slower
+        if (got == rms(probe, 4, false)) {
             f = 0;
+        } else if (got == rms(probe, 4, true)) {
+            f = 1;
         }
     } catch (nb::python_error &) {
     }
