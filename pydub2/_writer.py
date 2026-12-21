@@ -174,6 +174,8 @@ class _Pipe:
             timer.start()
         try:
             self.proc.stdin.write(data)
+            # what stays in the buffer would be written by close, where no timer watches
+            self.proc.stdin.flush()
         except (BrokenPipeError, OSError):
             if not fired:
                 self.fail()

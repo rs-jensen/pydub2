@@ -6,6 +6,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 import warnings
 
 import numpy as np
@@ -308,3 +309,19 @@ def test_a_name_as_long_as_it_can_be(tmp_path):
     with AudioSegment.writer(path) as out:
         out.write(sound(100))
     assert os.listdir(tmp_path) == [path.name]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a shell script for ffmpeg")
+def test_ffmpeg_timeout_also_holds_for_what_is_still_in_the_buffer(tmp_path, monkeypatch):
+    fake = tmp_path / "fake"
+    fake.write_text("#!/bin/sh\nsleep 30\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(AudioSegment, "converter", str(fake))
+    monkeypatch.setattr(pydub2, "ffmpeg_timeout", 1)
+    start = time.monotonic()
+    with pytest.raises(CouldntEncodeError, match="ffmpeg_timeout"):
+        with AudioSegment.writer(tmp_path / "a.xyz") as out:
+            # 64 KiB fills the pipe, the rest stays in the buffer of stdin
+            for n in (32768, 500):
+                out.write(AudioSegment(bytes(2 * n), sample_width=2, channels=1, frame_rate=8000))
+    assert time.monotonic() - start < 20
