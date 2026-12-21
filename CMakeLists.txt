@@ -74,6 +74,10 @@ else()
     if(MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64")
         set(OPUS_DISABLE_INTRINSICS ON CACHE BOOL "")
     endif()
+    # gcc for 32 bit arm builds the neon files of opus without -mfpu=neon and stops there
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^armv[67]")
+        set(OPUS_DISABLE_INTRINSICS ON CACHE BOOL "")
+    endif()
     # opus picks its own runtime and takes the dll one unless told, 32 bit Windows then fails to link
     set(OPUS_STATIC_RUNTIME ON CACHE BOOL "")
     # resample.cpp only uses SRC_SINC_MEDIUM_QUALITY, the best converter alone is 1.4 MB of tables
