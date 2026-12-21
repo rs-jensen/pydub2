@@ -71,6 +71,8 @@ test-command = "pytest -rs {project}/tests"
 # numpy has no wheels for 32 bit Linux and takes long to build there, the tests that need it are skipped
 select = "*_i686 *_armv7l"
 test-requires = ["pytest", "pydub==0.25.1", "audioop-lts; python_version >= '3.13'"]
+# a test that hangs prints where it is
+test-command = "pytest -rs -o faulthandler_timeout=900 {project}/tests"
 
 [[tool.cibuildwheel.overrides]]
 # no processes in the browser, so no ffmpeg: the tests of what pydub2 does on its own
