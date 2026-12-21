@@ -288,3 +288,16 @@ def test_a_partial_frame_is_left_out_also_when_converting():
         out.write(a)
         out.write(b._spawn(b.raw_data + b"x"))
     assert AudioSegment.from_file(buf) == a + b.set_channels(2)
+
+
+def test_a_file_object_is_written_from_the_start(tmp_path):
+    seg = sound(100)
+    buf = io.BytesIO(bytes(100))
+    buf.seek(100)
+    with AudioSegment.writer(buf, "wav") as out:
+        out.write(seg)
+    assert AudioSegment.from_file(buf) == seg
+
+    with open(tmp_path / "a.wav", "ab") as f:
+        with pytest.raises(ValueError, match="seek"):
+            AudioSegment.writer(f, "wav")

@@ -260,9 +260,14 @@ class Writer:
         self._own = path is not None
         # an http response or a socket file may have no more than write
         self._seeks = bool(getattr(self._f, "seekable", lambda: hasattr(self._f, "seek"))())
+        # in append mode every write goes to the end, also the header that is written last
+        if not self._own and "a" in str(getattr(self._f, "mode", "")):
+            self._seeks = False
         if self._format in ("wav", "flac", "mp3") and not self._seeks:
             self._drop()
             raise ValueError("%s needs a file that can seek, its header is written last" % self._format)
+        if not self._own and self._seeks:
+            self._f.seek(0)  # written from the start, like export
 
     def _open_sink(self, seg):
         from .audio_segment import _bits_per_second, _vorbis_tags
