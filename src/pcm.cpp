@@ -107,13 +107,7 @@ double sumsq(std::string_view data, size_t width, bool fused) {
     }
     for (; i < n; i++) {
         double val = get(&data[i * width], width);
-#if defined(__i386__)
-        // 32 bit x86 has fma only in software, 500 times slower. A square is exact in a long double, so the one rounding
-        // of the sum is fma's except in the rare case where the long double rounds first
-        sum = fused ? (double)((long double)sum + (long double)val * val) : sum + val * val;
-#else
         sum = fused ? std::fma(val, val, sum) : sum + val * val;
-#endif
     }
     return sum;
 }
