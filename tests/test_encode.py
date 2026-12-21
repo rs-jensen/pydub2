@@ -14,9 +14,7 @@ import _pydub2
 import pydub2
 from pydub2.audio_segment import WAVE_PADS, riff_without_pad
 
-ff = "/opt/homebrew/bin/ffmpeg"
-if not os.path.exists(ff):
-    ff = shutil.which("ffmpeg")
+ff = shutil.which("ffmpeg")
 needs_ff = pytest.mark.skipif(ff is None, reason="no ffmpeg")
 
 codes = {1: "b", 2: "h", 4: "i"}

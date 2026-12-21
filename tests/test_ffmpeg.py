@@ -17,9 +17,7 @@ from pydub2 import AudioSegment, _ffmpeg, playback, utils
 
 pydub = pytest.importorskip("pydub")
 
-ff = "/opt/homebrew/bin/ffmpeg"
-if not os.path.exists(ff):
-    ff = "ffmpeg"
+ff = shutil.which("ffmpeg") or "ffmpeg"
 pytestmark = pytest.mark.skipif(_ffmpeg.find(ff) is None, reason="no ffmpeg")
 
 

@@ -6,6 +6,7 @@ import os
 import platform
 import random
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -16,9 +17,7 @@ import pytest
 import _pydub2
 import pydub2
 
-ff = "/opt/homebrew/bin/ffmpeg"
-if not os.path.exists(ff):
-    ff = "ffmpeg"
+ff = shutil.which("ffmpeg") or "ffmpeg"
 try:
     subprocess.run([ff, "-version"], capture_output=True, check=True)
 except (OSError, subprocess.CalledProcessError):
