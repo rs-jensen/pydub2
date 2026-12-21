@@ -4,6 +4,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <objbase.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
@@ -251,8 +252,11 @@ MfReader *mf_open(const MfIo &io, bool adts) {
     if (!have) {
         fail();
     }
-    // the result does not matter: a thread that has COM in another mode still runs Media Foundation
-    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    // keeps COM up for threads that have none without choosing for them: CoInitializeEx here would leave the thread
+    // multithreaded and a GUI could not start COM its own way on it after. The result does not matter
+    static CO_MTA_USAGE_COOKIE mta;
+    static HRESULT com = CoIncrementMTAUsage(&mta);
+    (void)com;
     static HRESULT up = MFStartup(MF_VERSION, MFSTARTUP_LITE);
     if (FAILED(up)) {
         fail();

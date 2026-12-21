@@ -53,6 +53,22 @@ def no_ffmpeg(monkeypatch, no_imageio_ffmpeg):
     monkeypatch.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")
 
 
+@pytest.mark.skipif(MAC, reason="COM is Windows")
+def test_the_thread_can_still_choose_its_com_mode(files, no_ffmpeg):
+    import ctypes
+    import threading
+    got = []
+
+    def run():
+        AudioSegment.from_file(files["aac"])
+        got.append(ctypes.windll.ole32.CoInitializeEx(None, 2))  # apartment threaded, what a GUI asks for
+
+    t = threading.Thread(target=run)
+    t.start()
+    t.join()
+    assert got == [0]
+
+
 def test_with_ffmpeg_it_reads_them(files):
     for name in ("alac", "aac", "adts"):
         assert AudioSegment.from_file(files[name]).raw_data == ffmpeg_reads(files[name]).raw_data
