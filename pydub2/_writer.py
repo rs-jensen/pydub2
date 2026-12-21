@@ -222,6 +222,15 @@ class _Pipe:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
+def _locked(method):
+    # one call at a time: the encoders cant take two, and close must not pull one out from under a write
+    def run(self, *args):
+        with self._lock:
+            return method(self, *args)
+    run.__name__, run.__doc__ = method.__name__, method.__doc__
+    return run
+
+
 class Writer:
     """
     Writes a file a piece at a time, made by AudioSegment.writer. Leaving the with block finishes the file. An error
@@ -230,6 +239,7 @@ class Writer:
 
     def __init__(self, out_f: Any, format: Optional[str] = None, bitrate: Any = None, tags: Optional[Dict[str, Any]] = None,
                  cover: Any = None, converter: Any = "ffmpeg") -> None:
+        self._lock = threading.RLock()
         self._f: Optional[IO[bytes]] = None
         self._part: Optional[str] = None
         self._sink: Any = None
@@ -297,6 +307,7 @@ class Writer:
                 pass
         return _Pipe(self._converter, rate, channels, width, format, self._bitrate, self._tags, self._cover)
 
+    @_locked
     def write(self, seg: AudioSegment) -> None:
         """
         seg after what is written so far. The first one decides the frame rate, the channels and the sample width of
@@ -328,6 +339,7 @@ class Writer:
                 raise tagged(CouldntEncodeError(str(e)), self._format, "cant_encode")
             raise
 
+    @_locked
     def close(self) -> None:
         """Finishes the file and puts it in place. Nothing happens the second time."""
         if self._f is None:
@@ -354,6 +366,7 @@ class Writer:
                 raise tagged(CouldntEncodeError(str(e)), self._format, "cant_encode")
             raise
 
+    @_locked
     def _drop(self):
         f, self._f = self._f, None
         try:

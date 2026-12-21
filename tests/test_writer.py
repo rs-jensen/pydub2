@@ -325,3 +325,26 @@ def test_ffmpeg_timeout_also_holds_for_what_is_still_in_the_buffer(tmp_path, mon
             for n in (32768, 500):
                 out.write(AudioSegment(bytes(2 * n), sample_width=2, channels=1, frame_rate=8000))
     assert time.monotonic() - start < 20
+
+
+@pytest.mark.parametrize("format", ["flac", "ogg", pytest.param("mp3", marks=needs_mp3)])
+def test_threads_that_share_a_writer(format):
+    seg = sound(1000)
+    out = AudioSegment.writer(io.BytesIO(), format)
+    errors = []
+
+    def run():
+        try:
+            for i in range(20):
+                out.write(seg[:50 + i])
+        except BaseException as e:
+            errors.append(e)
+
+    out.write(seg)
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    out.close()
+    assert not errors
