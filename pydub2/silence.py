@@ -235,7 +235,8 @@ def split_to_length(audio_segment: _S, max_len: int, min_len: Optional[int] = No
                                at + max(min_len, 1), min(at + max_len, total - min_len), 200)
         ranges.append((at, cut))
         at = cut
-    if total > at:
+    # under half a ms len is 0 and there is still audio
+    if total > at or (whole and not ranges):
         ranges.append((at, total))
     chunks = [audio_segment[start:end] for start, end in ranges]
     if chunks:

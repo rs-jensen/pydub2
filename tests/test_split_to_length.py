@@ -67,6 +67,12 @@ def test_a_loud_recording_without_pauses_and_silence():
     assert sum(map(len, split_to_length(seg, 4000))) == 10000
 
 
+def test_audio_too_short_to_round_to_a_ms_is_a_piece():
+    seg = AudioSegment(b"\x01\x02" * 3, sample_width=2, channels=1, frame_rate=48000)
+    assert len(seg) == 0
+    assert [p.raw_data for p in split_to_length(seg, 1000)] == [seg.raw_data]
+
+
 @pytest.mark.parametrize("args", [(0,), (-5,), (100, 51), (100, -1)])
 def test_bad_lengths(args):
     with pytest.raises(ValueError):
