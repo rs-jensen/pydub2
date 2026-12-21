@@ -20,7 +20,7 @@ for chunk in AudioSegment.stream("long.flac", chunk_ms=10000):
     print(chunk.dBFS)  # only this piece is in memory
 ```
 
-`stream` reads wav, flac, mp3, ogg, opus, aiff and opus in webm, without ffmpeg. On macOS it reads m4a and aac too (new in 0.3). For other formats, convert the file with ffmpeg first. A path is read as it goes. A file object or a named pipe is read whole first.
+`stream` reads wav, flac, mp3, ogg, opus, aiff and opus in webm, without ffmpeg. On macOS and Windows it reads m4a and aac too (new in 0.3). For other formats, convert the file with ffmpeg first. A path is read as it goes. A file object or a named pipe is read whole first.
 
 ## Write a piece at a time
 

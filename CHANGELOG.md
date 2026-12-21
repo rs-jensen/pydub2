@@ -15,6 +15,7 @@ What changed in each release.
 - `export("book.m4b")` without a `format` writes m4b, where it wrote mp3 data.
 - `silence.detect_speech` also takes the pieces of `AudioSegment.stream(path)`, so a recording of any length is gone through in little memory. The ranges are the same as on the whole file.
 - On macOS without ffmpeg, m4a, m4b, mp4, aac and caf (AAC and ALAC, mono and stereo) are read with the decoders macOS has, and `stream` reads them there with or without ffmpeg. ALAC gives exactly the samples that were encoded, AAC within 1 of it for most files. With ffmpeg, `from_file` still uses it, as its AAC decoder gives the same bytes on every load.
+- Windows without ffmpeg reads AAC in m4a, m4b, mp4 and aac files too, mono and stereo, with the decoder in Media Foundation. ALAC still needs ffmpeg there.
 
 ### Changed
 

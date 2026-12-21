@@ -13,9 +13,9 @@ For the format rows I installed the wheels from PyPI on macOS arm64 with Python 
 | License | MIT | MIT | MIT | MIT | MIT | BSD-3 (libsndfile inside is LGPL) | BSD-3 (FFmpeg inside has its own license) | MIT | GPLv3 | BSD-3 | ISC | MIT |
 | Latest release | 0.2.1, 2026-12-21 | 0.25.1, 2021-03-10 | 0.26.0.post5, 2026-11-15 | 0.2.0, 2025-03-13 | 0.1.0, 2026-12-21 | 0.14.0, 2026-06-06 | 19.1.0, 2026-12-12 | 1.73, 2026-11-10 | 0.9.26, 2026-10-07 | 1.0.0, 2026-12-02 | 1.1.0, 2026-12-14 | 3.1.0, 2025-10-26 |
 | Wheel size | 1.9 to 2.1 MB | 32 KB | 43 KB | 37 KB | 0.9 to 1.0 MB | 1.1 to 1.3 MB | 20 to 31 MB | 0.25 to 0.71 MB | 2.5 to 6.1 MB | 4 to 10 MB, without FFmpeg and without torch | 0.3 MB, but it pulls in numba, scipy, scikit-learn and more | 23 KB |
-| Needs ffmpeg installed | for wma and video, for m4a/aac (macOS reads them without it, new in 0.3), and for mp3 writing unless you add `pydub2-mp3`; `pip install "pydub2[ffmpeg]"` gives you an ffmpeg binary | for everything except wav, plus ffprobe | same as pydub | same as pydub | for every export except wav, and for reading opus, m4a, aiff and webm, ffprobe too | no | no, FFmpeg is in the wheel | no | no | yes, the shared FFmpeg libraries, for all decoding and encoding | no | one of several backends, ffmpeg is one of them |
+| Needs ffmpeg installed | for wma and video, for m4a/aac on Linux (macOS and Windows read them without it, new in 0.3), and for mp3 writing unless you add `pydub2-mp3`; `pip install "pydub2[ffmpeg]"` gives you an ffmpeg binary | for everything except wav, plus ffprobe | same as pydub | same as pydub | for every export except wav, and for reading opus, m4a, aiff and webm, ffprobe too | no | no, FFmpeg is in the wheel | no | no | yes, the shared FFmpeg libraries, for all decoding and encoding | no | one of several backends, ffmpeg is one of them |
 | AudioSegment API | yes, pydub's own test suite runs against it | it is the original | yes, a fork | yes, a fork | yes, its README says 110 of pydub's 113 tests pass | no | no | no | no | no | no | no |
-| Read with nothing else installed | wav, flac, ogg, opus, mp3, aiff, opus in webm; m4a/aac on macOS (new in 0.3) | wav | wav | wav | wav, flac, ogg vorbis, mp3 | wav, flac, ogg, opus, mp3, aiff and more | wav, flac, ogg, opus, mp3, m4a, aiff, mp4, webm | wav, flac, vorbis, mp3, aiff | wav, flac, ogg, opus, mp3, aiff, m4a (m4a through the system codecs on macOS) | none, needs FFmpeg | what soundfile reads | wave, aifc and sunau from the standard library, Core Audio on macOS |
+| Read with nothing else installed | wav, flac, ogg, opus, mp3, aiff, opus in webm; m4a/aac on macOS and Windows (new in 0.3) | wav | wav | wav | wav, flac, ogg vorbis, mp3 | wav, flac, ogg, opus, mp3, aiff and more | wav, flac, ogg, opus, mp3, m4a, aiff, mp4, webm | wav, flac, vorbis, mp3, aiff | wav, flac, ogg, opus, mp3, aiff, m4a (m4a through the system codecs on macOS) | none, needs FFmpeg | what soundfile reads | wave, aifc and sunau from the standard library, Core Audio on macOS |
 | Write with nothing else installed | wav, flac, ogg, opus, aiff, opus in webm; mp3 after `pip install "pydub2[mp3]"` | wav | wav | wav | wav | wav, flac, ogg, opus (8, 12, 16, 24 and 48 kHz only), mp3, aiff | wav, flac, mp3, aac, opus, aiff; vorbis only with the experimental encoder | wav | wav, flac, ogg, mp3, aiff | none, needs FFmpeg | nothing, it only reads | nothing, it only reads |
 | Long files in pieces | `AudioSegment.stream` to read; `AudioSegment.writer` to write, new in 0.3 | no, the whole file is decoded | no | no | no, the whole file is decoded | `blocks()` | frame by frame | `stream_file` | read in chunks | decode a sample range | `librosa.stream` | yes, it yields buffers |
 | Python 3.13 and 3.14 | yes, run on 3.14 and 3.15 | import fails on 3.13 and newer unless `audioop-lts` is installed | pulls in `audioop-lts`, run on 3.14 | pulls in `audioop-lts`, run on 3.14 | yes, run on 3.14 and 3.15, 3.9 or newer | yes, run on 3.14 | yes, run on 3.14, 3.12 or newer | yes, 3.11 or newer | yes, run on 3.14 | 3.11 or newer on PyPI | 3.13 or newer | 3.9 or newer, adds `standard-aifc` on 3.13 |
@@ -100,7 +100,7 @@ Size on macOS arm64 with Python 3.13, without numpy, measured in November 2026:
 | | wheel | installed | needs ffmpeg installed |
 |---|---|---|---|
 | pydub | 0.06 MB, with `audioop-lts` | 0.4 MB, with `audioop-lts` | for everything except wav |
-| pydub2 | about 1.8 MB | about 3.1 MB | for wma and video, m4a and aac outside macOS, and for mp3 writing unless `pydub2-mp3` (0.13 MB more) is installed |
+| pydub2 | about 1.8 MB | about 3.1 MB | for wma and video, m4a and aac on Linux, and for mp3 writing unless `pydub2-mp3` (0.13 MB more) is installed |
 | soundfile | 1.1 MB | 5.2 MB, 38 MB with the numpy it requires | no |
 | PyAV | 18.6 MB | 47 MB | no |
 | miniaudio | 0.39 MB | 2.8 MB | no |
@@ -175,7 +175,7 @@ Use pydub 0.25.1, or one of its forks, if your code works today, you only touch 
 
 I develop it on macOS arm64. The tests run on Linux, Windows and macOS for every push. I have not tried it on a real Windows machine.
 
-wma and video files still go through ffmpeg, m4a and aac too outside macOS (new in 0.3), and so does an aiff-c file of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`. `pip install "pydub2[ffmpeg]"` pulls an ffmpeg binary from PyPI if you have none. pydub2 can export m4a and aac when ffmpeg is there. That fails in pydub 0.25.1.
+wma and video files still go through ffmpeg, m4a and aac too on Linux (macOS and Windows read them without it, new in 0.3), and so does an aiff-c file of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`. `pip install "pydub2[ffmpeg]"` pulls an ffmpeg binary from PyPI if you have none. pydub2 can export m4a and aac when ffmpeg is there. That fails in pydub 0.25.1.
 
 Writing mp3 needs the `pydub2-mp3` package, or ffmpeg.
 

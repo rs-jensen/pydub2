@@ -41,7 +41,7 @@ seg = AudioSegment.from_file("song.wav")
 seg.export("song.ogg", format="ogg").close()
 ```
 
-`pip install "pydub2[mp3]"` adds mp3 writing. For m4a, wma and video files pydub2 needs ffmpeg too (from 0.3, macOS reads m4a and aac without it). `pip install "pydub2[ffmpeg]"` gets an ffmpeg binary with pip, on Windows too. It has no ffprobe, and pydub2 does not need one to load files. When ffmpeg is needed and missing, the call raises `FileNotFoundError: ffmpeg not found, pydub2 needs it for ...`.
+`pip install "pydub2[mp3]"` adds mp3 writing. From 0.3 pydub2 also reads m4a and aac without ffmpeg on Windows and macOS. For wma and video files, and for m4a on Linux, it needs ffmpeg too. `pip install "pydub2[ffmpeg]"` gets an ffmpeg binary with pip, on Windows too. It has no ffprobe, and pydub2 does not need one to load files. When ffmpeg is needed and missing, the call raises `FileNotFoundError: ffmpeg not found, pydub2 needs it for ...`.
 
 ## CouldntDecodeError: Decoding failed. ffmpeg returned error code: 1
 

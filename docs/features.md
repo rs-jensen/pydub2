@@ -30,7 +30,7 @@ seg.export("out.mp3", format="mp3")
 ```
 
 If you have no ffmpeg and do not want to install one, this pulls in a ready made ffmpeg binary from the
-`imageio-ffmpeg` package, so m4a, aac, wma and video files work right away (from 0.3, macOS reads m4a and aac without it, with its own decoders):
+`imageio-ffmpeg` package, so m4a, aac, wma and video files work right away (from 0.3, macOS and Windows read m4a and aac without it, with their own decoders):
 
     pip install "pydub2[ffmpeg]"
 
