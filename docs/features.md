@@ -85,6 +85,30 @@ import pydub2
 seg.export("out.mp3", format="mp3", tags=pydub2.read_tags("song.wav"), cover=pydub2.read_cover("song.wav"))
 ```
 
+Join files into an audiobook with a chapter for each, new in 0.3. A chapter is `(start_ms, end_ms, title)`. `writer` reads the
+list when the file is closed, so append to it while you write:
+
+```python
+import pydub2
+chapters, at = [], 0
+with AudioSegment.writer("book.m4b", chapters=chapters) as out:
+    for name in ["song.wav", "long.flac"]:
+        start = at
+        for chunk in AudioSegment.stream(name):
+            out.write(chunk)
+            at += chunk.duration_seconds * 1000
+        chapters.append((start, at, name))
+pydub2.read_chapters("book.m4b")  # [(0, 61000, "song.wav"), ...]
+```
+
+`export` takes the same list. Chapters go in mp3, m4a, m4b and mp4, other formats raise `ValueError`. mp3 with `pydub2-mp3` needs no
+ffmpeg, and `read_chapters` never does. It gives `[]` for a file without chapters and for other formats, and 4096 chapters at most.
+
+Times are rounded to whole ms and the chapters sorted by start. A chapter ends where the next one starts at the latest, and
+at the end of the audio. One with nothing left is left out. A negative start, an end before the start or a title that is not
+text raises an error. m4a, m4b and mp4 have no room for a gap: a chapter there lasts until the next, and audio before the
+first one becomes a chapter with an empty title.
+
 New in 0.3: crossfade two songs without the dip in the middle that the crossfade of pydub has:
 
 ```python

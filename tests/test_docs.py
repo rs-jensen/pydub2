@@ -80,6 +80,8 @@ def test_readme_block_runs(page, line, code, tmp_path):
         pytest.importorskip("numpy")
     if '"mp3"' in code and not has_mp3_writer():
         pytest.skip("needs pydub2-mp3 or ffmpeg to write mp3")
+    if ".m4b" in code and shutil.which("ffmpeg") is None:
+        pytest.skip("needs ffmpeg to write m4b")
 
     # real files for the names the snippets open, made by pydub2 itself, so no ffmpeg is needed
     from pydub2.generators import Sine

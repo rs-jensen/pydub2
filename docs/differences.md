@@ -73,7 +73,7 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 - A UTF-16 comment with an empty description and no byte order mark is kept, like ffmpeg 8.1 does. ffmpeg 7 and 8.0 drop it.
 - An id3 tag inside a wav or aiff chunk shares the 16 MiB of tag text and the 4096 frames with all the other id3 tags of the file. That holds for mp3 too: the text counts after decoding and escaping, and a frame whose text does not fit is skipped, where ffprobe shows it whole. A wav tag that runs past its chunk is read on into what follows, like ffmpeg does. An aiff tag longer than its chunk makes ffmpeg refuse the file, here the audio loads and that chunk gives no tags. aiff `PRIV` frames are not shown, as in ffprobe. A wav LIST INFO entry named `TIT2` next to an id3 chunk is shown as `TIT2` and the id3 title as `title`, where ffprobe gives one `title` from the INFO entry.
 - An id3 comment is named by its description, or `comment` without one, like ffprobe before 9.1. ffprobe 9.1 names it `comment-<description>-<language>`.
-- ID3 chapters, cover pictures and GEOB frames are left out. A file the built in decoder cannot open gets no tags.
+- ID3 chapters, cover pictures and GEOB frames are left out (`read_chapters` and `read_cover` give the first two). A file the built in decoder cannot open gets no tags.
 - Invalid utf-8 is replaced per byte in a slightly different way. `CHAPTER001` style keys and cover pictures are shown as tags, where ffprobe makes chapters and streams of them.
 
 ## Writing files
