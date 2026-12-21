@@ -310,7 +310,7 @@ class Writer:
                 self._sink, self._like = self._open_sink(seg), seg[:0]
             like: Any = self._like
             if (seg.channels, seg.frame_rate, seg.sample_width) != (like.channels, like.frame_rate, like.sample_width):
-                seg = seg.set_channels(like.channels).set_frame_rate(like.frame_rate).set_sample_width(like.sample_width)
+                seg = seg._spawn(data).set_channels(like.channels).set_frame_rate(like.frame_rate).set_sample_width(like.sample_width)
                 data = seg._data
             self._sink.write(self._f, data)
         except BaseException as e:

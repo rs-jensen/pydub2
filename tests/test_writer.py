@@ -279,3 +279,12 @@ def test_an_empty_segment_in_the_middle_changes_nothing():
         out.write(AudioSegment.empty())
         out.write(seg)
     assert AudioSegment.from_file(buf) == seg + seg
+
+
+def test_a_partial_frame_is_left_out_also_when_converting():
+    a, b = sound(100), sound(100, channels=1)
+    buf = io.BytesIO()
+    with AudioSegment.writer(buf, "wav") as out:
+        out.write(a)
+        out.write(b._spawn(b.raw_data + b"x"))
+    assert AudioSegment.from_file(buf) == a + b.set_channels(2)
