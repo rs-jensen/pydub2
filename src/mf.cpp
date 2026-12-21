@@ -127,9 +127,9 @@ struct MfReader {
     uint64_t frames = 0; // where the reads stop, from the edit list or the duration, so the padding at the end stays out
     std::string held;    // decoded and converted, from held_at on not given out yet
     size_t held_at = 0;
-    int64_t at = 0;      // the frame number of held[held_at], from the sample times
-    int64_t shift = 0;   // the time of the first sample, in frames
-    bool started = false;
+    int64_t at = 0;      // the frame number in the file of held[held_at], the priming frames included
+    int64_t next = 0;    // the frame number of the next packet, -1 after a seek: then it comes from the sample time
+
     uint64_t from = 0;   // frames before this one are dropped: the priming samples and what a seek reads early
     bool end = false;
 
@@ -171,12 +171,10 @@ struct MfReader {
         size_t count = n / 4;
         held.assign(count * width, 0);
         held_at = 0;
-        // the first sample time is frame 0: Media Foundation can start the times before 0 (an m4a gave -1010 frames)
-        if (!started) {
-            shift = frame_of(t);
-            started = true;
-        }
-        at = frame_of(t) - shift;
+        // Media Foundation leaves the priming frames of the edit list out of the sample times, and gives the first packet
+        // time 0 like the second, so from the start of the file the packets are counted
+        at = next >= 0 ? next : frame_of(t) + (int64_t)start;
+        next = at + (int64_t)(count / channels);
         char *o = &held[0];
         for (size_t i = 0; i < count; i++) {
             // same rounding and clipping as ffmpegs float to s16
@@ -226,6 +224,9 @@ struct MfReader {
         to += start;
         to = frames ? std::min(to, frames) : to;
         uint64_t early = to - std::min<uint64_t>(to, 4096);
+        // near the start it reads from the first packet on, to count the packets from there
+        early = early > start ? early - start : 0;
+        next = early ? -1 : 0;
         PROPVARIANT v;
         PropVariantInit(&v);
         v.vt = VT_I8;
@@ -319,8 +320,6 @@ MfReader *mf_open(const MfIo &io, bool adts) {
         d->frames = (uint64_t)llround((double)v.uhVal.QuadPart * rate / 1e7);
     }
     PropVariantClear(&v);
-    // the first packet sets where the sample times start, before any seek can move them
-    d->fill();
     return d.release();
 }
 
