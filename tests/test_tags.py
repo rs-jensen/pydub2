@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import os
+import platform
 import random
 import re
 import shutil
@@ -581,7 +582,8 @@ def test_inflating_that_fails_is_paid_for():
     base = time.perf_counter() - t
     t = time.perf_counter()
     id3_of(id3_tag([frame] * 4000)[:12 << 20])
-    assert time.perf_counter() - t < 20 * base + 0.5
+    # the armv7 wheels are tested in qemu, where a failing inflate costs far more than one that works
+    assert time.perf_counter() - t < (100 if platform.machine().startswith("armv7") else 20) * base + 0.5
     assert id3_of(short) == {}
 
 
@@ -680,15 +682,18 @@ def test_id3_chunks_share_one_budget_for_inflating(tmp_path, monkeypatch, fmt):
     p = tmp_path / ("a." + fmt)
     p.write_bytes(with_chunks(fmt, b"".join(chunk_of(fmt, squeezed(n, b"k%d" % i)) for i in range(30))))
     assert p.stat().st_size < 1 << 20
-    tracemalloc.start()
-    try:
-        tags = utils2.mediainfo(str(p))["TAG"]
-        peak = tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
+    # in a process of its own, tracemalloc counts every thread, and a thread left from another test can allocate
+    code = ("import os, tracemalloc\nimport pydub2.utils as u\nw = u.which\n"
+            "u.which = lambda p: None if os.path.basename(p) in ('ffprobe', 'avprobe') else w(p)\n"
+            "tracemalloc.start()\ntags = u.mediainfo(%r)['TAG']\n"
+            "print(tracemalloc.get_traced_memory()[1], list(tags), len(tags.get('k0', '')))" % str(p))
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    peak, rest = out.stdout.strip().split(" ", 1)
+    keys, size = rest.rsplit(" ", 1)
     # the first tag fits the text budget of the file, the next ones find too little left
-    assert list(tags) == ["k0"] and len(tags["k0"]) == n
-    assert peak < 80 << 20
+    assert keys == "['k0']" and int(size) == n
+    assert int(peak) < 80 << 20
 
 
 @pytest.mark.parametrize("fmt", ["wav", "aiff"])
