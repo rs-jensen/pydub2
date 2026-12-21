@@ -302,7 +302,8 @@ class Writer:
         data = seg._data[:len(seg._data) // fw * fw]
         if not data:
             # AudioSegment.empty() is what loops start with, so it only decides when there is nothing else
-            self._like = self._like or seg
+            if self._sink is None:
+                self._like = seg
             return
         try:
             if self._sink is None:

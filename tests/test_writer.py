@@ -269,3 +269,13 @@ def test_memory_does_not_follow_the_length(tmp_path, format):
     out = subprocess.run([sys.executable, "-c", code, str(tmp_path / ("a." + format))], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     assert int(out.stdout) < 16
+
+
+def test_an_empty_segment_in_the_middle_changes_nothing():
+    seg = sound(100)
+    buf = io.BytesIO()
+    with AudioSegment.writer(buf, "wav") as out:
+        out.write(seg)
+        out.write(AudioSegment.empty())
+        out.write(seg)
+    assert AudioSegment.from_file(buf) == seg + seg
