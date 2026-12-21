@@ -77,6 +77,12 @@ static void by_width(size_t width, F f) {
     }
 }
 
+// audioop for 32 bit x86 Linux adds the squares in the x87 registers, the rest of this file computes with sse2 like Python.
+// In x87 the sum here is the same as audioop's, the probe in bind.cpp then finds no fused multiply add, which i386 has
+// only in software, thousands of times slower
+#if defined(__i386__) && defined(__GNUC__) && !defined(__clang__)
+__attribute__((target("fpmath=387")))
+#endif
 double sumsq(std::string_view data, size_t width, bool fused) {
     check(data, width);
     size_t n = data.size() / width, i = 0;
