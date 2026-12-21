@@ -180,7 +180,7 @@ These give a result in pydub without an error, so pydub2 gives the same result.
 
 ## New functions and speed
 
-- `AudioSegment.stream(file, chunk_ms=10000, start_second=None, duration=None)` yields the file in pieces with constant memory. It only works for wav, flac, mp3, ogg, opus, aiff and opus in webm, and on macOS the files AudioToolbox reads. The pieces joined are the same as `from_file` with the same arguments. The exceptions are with ffmpeg installed: `start_second` or `duration` on ogg vorbis or webm, where `from_file` uses ffmpeg and `stream` cuts at the exact sample, and m4a, aac and caf on macOS, see [Reading files](#reading-files).
+- `AudioSegment.stream(file, chunk_ms=10000, start_second=None, duration=None)` yields the file in pieces with constant memory. It only works for wav, flac, mp3, ogg, opus, aiff and opus in webm, and m4a, aac and caf with the decoders macOS has, m4a and aac with those Windows has. The pieces joined are the same as `from_file` with the same arguments. The exceptions are with ffmpeg installed: `start_second` or `duration` on ogg vorbis or webm, where `from_file` uses ffmpeg and `stream` cuts at the exact sample, and m4a, aac and caf on macOS and Windows, see [Reading files](#reading-files).
 - `detect_speech` and `split_on_speech` in `pydub2.silence`.
 - `from_mono_audiosegments(..., fill_up=True)` pads shorter segments with silence.
 - `split_on_silence` and `split_on_speech` take `return_ranges=True` and return `(chunk, (start, end))` pairs.
