@@ -138,6 +138,7 @@ def fastest(*calls, rounds=9):
 # audioop for mul, 10.8 for reverse, 5.4 for lin2lin, 3.2 for tomono, 2.9 for tostereo, 3.9 for rms and 7.0 for max on x86 Linux,
 # now 0.25, 0.46, 0.27, 0.68, 0.78, 0.41 and 0.51
 @pytest.mark.skipif(any(k in os.environ for k in ("ASAN_OPTIONS", "UBSAN_OPTIONS", "TSAN_OPTIONS")), reason="runs under a sanitizer")
+@pytest.mark.skipif(sys.maxsize < 2 ** 32, reason="the 32 bit compilers vectorize less, lin2lin takes up to three times audioop's time there")
 def test_sample_loops_take_no_more_than_audioop():
     buf = random.Random(1).randbytes(5_000_000)
     for name, args in (("mul", (0.7,)), ("reverse", ()), ("lin2lin", (4,)), ("tomono", (0.5, 0.5)), ("tostereo", (1, 1)), ("rms", ()),

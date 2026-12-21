@@ -1,6 +1,8 @@
 #include <atomic>
 #include <chrono>
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <optional>
@@ -629,7 +631,10 @@ NB_MODULE(_pydub2, m) {
         return nb::borrow<nb::bytes>(out);
     }, nb::arg("data"), nb::arg("width"), nb::arg("channels"), nb::arg("index"));
 
-    m.def("interleave", [](nb::list parts, long long width, size_t frames) {
+    m.def("interleave", [](nb::list parts, long long width, unsigned long long frames) {
+        if (frames > SIZE_MAX) {
+            throw std::bad_alloc();  // more than 32 bit memory can hold
+        }
         // held here, another thread can take them out of the list while the gil is released
         std::vector<nb::bytes> held;
         std::vector<std::string_view> views;
@@ -721,7 +726,8 @@ NB_MODULE(_pydub2, m) {
         }
         std::string_view s = str(data);
         nb::gil_scoped_release g;
-        return avg(s, width, step, first);
+        // a step or start past the end of 32 bit memory reads what one at the end reads
+        return avg(s, width, (size_t)std::min<unsigned long long>(step, SIZE_MAX), (size_t)std::min<unsigned long long>(first, SIZE_MAX));
     }, nb::arg("data"), nb::arg("width"), nb::arg("step") = 1, nb::arg("first") = 0);
 
     m.def("wave", [](int kind, size_t n, double a, double b, double c, double top, double gain, int width, nb::bytes words) -> nb::object {

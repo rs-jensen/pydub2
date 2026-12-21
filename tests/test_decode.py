@@ -714,7 +714,7 @@ def test_mp3_far_too_loud(tmp_path):
     s = open(make(tmp_path, "b.mp3", 2, "-c:a", "libmp3lame", "-b:a", "128k", samples=CLICKS), "rb").read()
     k = mp3_frames(s)[-3]
     end = s[:k] + s[k:k + 4] + b"\xff" + s[k:]
-    if platform.machine().lower() in ("x86_64", "amd64"):
+    if platform.machine().lower() in ("x86_64", "amd64") and sys.maxsize > 2 ** 32:
         close(*both(p), 1)
         # one sample is 2 off there, float noise in a frame far past full scale. A wrong conversion is 65535 off. The
         # fake frame ends in the encoder's data, which can send the file to ffmpeg

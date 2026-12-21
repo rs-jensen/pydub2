@@ -485,11 +485,19 @@ def native_format(head):
     return "mp3"
 
 
+def seek_to(f, at):
+    # a size from a header can point past 2 GB, where a BytesIO on 32 bit Python cannot seek. Its data ends before that
+    try:
+        f.seek(at)
+    except OverflowError:
+        f.seek(0, 2)
+
+
 def chunks(f):
     # the chunks of a riff file with the start of each, a thousand at most like the decoder
     at = 12
     for _ in range(1000):
-        f.seek(at)
+        seek_to(f, at)
         h = f.read(34)
         if len(h) < 8:
             return
@@ -547,7 +555,7 @@ def aiff_comm(at):
 
 def aifc_tag(f):
     # the codec tag of an aiff file object, b"" when there is none
-    comm = aiff_comm(lambda i, n: (f.seek(i), f.read(n))[1])
+    comm = aiff_comm(lambda i, n: (seek_to(f, i), f.read(n))[1])
     return comm[3] if comm else b""
 
 
@@ -1278,7 +1286,7 @@ def _native_info(f, source):
     size = f.tell()
 
     def at(i, n):
-        f.seek(start + i)
+        seek_to(f, start + i)
         return f.read(n)
 
     start = 0
@@ -1603,7 +1611,7 @@ def read_cover(filepath: Any) -> Optional[bytes]:
         size = f.seek(0, 2)
 
         def at(i, n):
-            f.seek(i)
+            seek_to(f, i)
             return f.read(min(n, MAX_COVER))
 
         found = [(kind, bytes(image)) for kind, image in _pictures(f, at, size) if image]
