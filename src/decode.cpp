@@ -27,6 +27,9 @@ extern "C" void crc32_init(void); // not static in our copy
 #endif
 
 #include "core.h"
+#ifdef _WIN32
+#include "mf.h"
+#endif
 
 #ifdef _WIN32
 #define fseeko _fseeki64
@@ -1876,6 +1879,39 @@ struct Apple : Dec {
 };
 #endif
 
+#ifdef _WIN32
+struct Windows : Dec {
+    MfReader *r = NULL;
+    bool adts = false;
+
+    ~Windows() {
+        if (r) {
+            mf_close(r);
+        }
+    }
+
+    static bool seek_cb(void *u, uint64_t at) {
+        return seek_to((Input *)u, at);
+    }
+
+    void init() {
+        MfIo io{&in, in_read, seek_cb, in.len};
+        r = mf_open(io, adts);
+        mf_info(r, &rate, &channels, &width, &frames);
+        // the duration comes from the header, which a damaged file can make up
+        exact = plausible(frames, channels * width, in.len, 64);
+    }
+
+    size_t read(char *out, size_t n) {
+        return mf_read(r, out, n);
+    }
+
+    void seek(uint64_t to) {
+        mf_seek(r, to);
+    }
+};
+#endif
+
 // the first packet sits after the page header and its segment table
 static bool ogg_has(const uint8_t *buf, size_t len, const char *magic, size_t n) {
     return len >= 27 && len >= 27 + buf[26] + n && !memcmp(buf, "OggS", 4) && !memcmp(buf + 27 + buf[26], magic, n);
@@ -1902,6 +1938,13 @@ static std::unique_ptr<Decoder> detect(Input in) {
     } else if ((len >= 8 && (!memcmp(h + 4, "ftyp", 4) || !memcmp(h, "caff", 4))) ||
                (len >= 2 && h[0] == 0xff && (h[1] & 0xf6) == 0xf0)) {
         d.reset(new Apple);
+#elif defined(_WIN32)
+    } else if (len >= 8 && !memcmp(h + 4, "ftyp", 4)) {
+        d.reset(new Windows);
+    } else if (len >= 2 && h[0] == 0xff && (h[1] & 0xf6) == 0xf0) {
+        Windows *w = new Windows;
+        w->adts = true;
+        d.reset(w);
 #endif
     } else {
         d.reset(new Mp3);

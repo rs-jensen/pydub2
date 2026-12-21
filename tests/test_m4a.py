@@ -1,4 +1,5 @@
-# without ffmpeg macOS reads m4a, aac and caf with AudioToolbox. With ffmpeg, and elsewhere, they go to ffmpeg
+# without ffmpeg macOS reads m4a, aac and caf with AudioToolbox and Windows m4a and aac with Media Foundation. With
+# ffmpeg, and elsewhere, they go to ffmpeg
 import shutil
 import subprocess
 import sys
@@ -8,8 +9,9 @@ import pytest
 import pydub2
 from pydub2 import AudioSegment
 
-pytestmark = pytest.mark.skipif(sys.platform != "darwin" or not shutil.which("afconvert") or not shutil.which("ffmpeg"),
-                                reason="AudioToolbox and afconvert on macOS, ffmpeg to compare with")
+MAC = sys.platform == "darwin"
+pytestmark = pytest.mark.skipif(not (MAC and shutil.which("afconvert") or sys.platform == "win32") or not shutil.which("ffmpeg"),
+                                reason="the decoders of macOS or Windows, ffmpeg to compare with")
 
 
 def ffmpeg_reads(path):
@@ -29,7 +31,11 @@ def files(tmp_path_factory):
     out = {}
     for name, args in (("alac", ["-f", "m4af", "-d", "alac"]), ("aac", ["-f", "m4af", "-d", "aac"]), ("caf", ["-f", "caff", "-d", "alac"])):
         out[name] = str(d / (name + (".caf" if name == "caf" else ".m4a")))
-        subprocess.run(["afconvert", *args, wav, out[name]], check=True)
+        if MAC:
+            subprocess.run(["afconvert", *args, wav, out[name]], check=True)
+        elif name != "caf":
+            codec = ["alac"] if name == "alac" else ["aac", "-aac_pns", "0"]
+            subprocess.run(["ffmpeg", "-v", "error", "-i", wav, "-c:a", *codec, out[name]], check=True)
     out["adts"] = str(d / "a.aac")
     subprocess.run(["ffmpeg", "-v", "error", "-i", wav, "-c:a", "aac", "-aac_pns", "0", out["adts"]], check=True)
     out["wav"] = wav
@@ -54,7 +60,7 @@ def test_with_ffmpeg_it_reads_them(files):
 
 def test_alac_is_the_samples_that_went_in(files, no_ffmpeg):
     # ffmpeg 7 gives the same, ffmpeg 8 on macOS shifts and pads them
-    for name in ("alac", "caf"):
+    for name in ("alac", "caf") if MAC else ("alac",):
         assert AudioSegment.from_file(files[name]).raw_data == AudioSegment.from_file(files["wav"]).raw_data
 
 

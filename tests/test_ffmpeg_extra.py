@@ -156,7 +156,7 @@ def test_converter_none_without_ffmpeg(nopath, monkeypatch, attr):
         utils.mediainfo_json(io.BytesIO(b"\0" * 100))
     seg = AudioSegment.from_wav(io.BytesIO(sine()))
     assert AudioSegment.from_file(seg.export(format="flac"), "flac") == seg
-    assert {"for": ("wma" if sys.platform == "darwin" else "m4a, aac, wma") + " and video files", "run": FFMPEG_FIX} in report()["fixes"]
+    assert {"for": ("wma" if sys.platform in ("darwin", "win32") else "m4a, aac, wma") + " and video files", "run": FFMPEG_FIX} in report()["fixes"]
 
 
 @pytest.mark.parametrize("attr", ["converter", "ffmpeg"])

@@ -130,16 +130,21 @@ find_package(nanobind CONFIG REQUIRED)
 
 nanobind_add_module(_pydub2 NB_STATIC FREE_THREADED
     src/bind.cpp src/pcm.cpp src/silence.cpp src/decode.cpp src/encode.cpp
-    src/resample.cpp src/stretch.cpp src/loudness.cpp src/vad.cpp src/third_party/stb_vorbis.c)
+    src/resample.cpp src/stretch.cpp src/loudness.cpp src/vad.cpp src/mf.cpp src/third_party/stb_vorbis.c)
 if(MSVC)
     target_compile_options(_pydub2 PRIVATE /W4)
 else()
     target_compile_options(_pydub2 PRIVATE -Wall -Wextra)
 endif()
 target_link_libraries(_pydub2 PRIVATE ${codec_libs} ebur128)
-# m4a, aac and caf are read with the decoders macOS has
+# m4a, aac and caf are read with the decoders macOS has, m4a and aac with the ones Windows has
 if(APPLE)
     target_link_libraries(_pydub2 PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
+elseif(WIN32)
+    target_link_libraries(_pydub2 PRIVATE mfplat mfreadwrite mfuuid ole32)
+    # loaded on first use, so pydub2 imports on Windows without Media Foundation
+    target_link_libraries(_pydub2 PRIVATE delayimp)
+    target_link_options(_pydub2 PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
 endif()
 # the vad loops only vectorise well at -O3
 if(NOT MSVC)

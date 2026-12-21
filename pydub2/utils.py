@@ -474,11 +474,11 @@ def native_format(head):
             return "ogg"
     if head[:4] == b"\x1aE\xdf\xa3":
         return "webm"
-    if sys.platform == "darwin":
-        # AudioToolbox
+    if sys.platform in ("darwin", "win32"):
+        # AudioToolbox on macOS, Media Foundation on Windows
         if head[4:8] == b"ftyp":
             return "m4a"
-        if head[:4] == b"caff":
+        if head[:4] == b"caff" and sys.platform == "darwin":
             return "caf"
         if head[:1] == b"\xff" and len(head) > 1 and head[1] & 0xf6 == 0xf0:
             return "aac"
