@@ -56,8 +56,8 @@ jobs:
         env:
           # 32 bit Linux runs on the x86-64 runner, auto leaves it out
           CIBW_ARCHS_LINUX: ${{ matrix.os == 'ubuntu-latest' && 'x86_64 i686' || 'auto' }}
-          # the i686 containers find no DNS on the docker network of the runner, they take the runner's
-          CIBW_CONTAINER_ENGINE: "docker; create_args: --network=host"
+          # the i686 containers cant look up hosts on the runner, with the default seccomp profile or the docker network
+          CIBW_CONTAINER_ENGINE: "docker; create_args: --network=host --security-opt seccomp=unconfined"
       - if: runner.os == 'Windows'
         shell: bash
         run: python tools/pe_deps.py wheelhouse/*.whl
@@ -165,8 +165,8 @@ jobs:
         env:
           # 32 bit Linux runs on the x86-64 runner, auto leaves it out
           CIBW_ARCHS_LINUX: ${{ matrix.os == 'ubuntu-latest' && 'x86_64 i686' || 'auto' }}
-          # the i686 containers find no DNS on the docker network of the runner, they take the runner's
-          CIBW_CONTAINER_ENGINE: "docker; create_args: --network=host"
+          # the i686 containers cant look up hosts on the runner, with the default seccomp profile or the docker network
+          CIBW_CONTAINER_ENGINE: "docker; create_args: --network=host --security-opt seccomp=unconfined"
         with:
           package-dir: mp3
       - if: runner.os == 'Windows'
