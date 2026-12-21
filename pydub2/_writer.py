@@ -270,6 +270,8 @@ class Writer:
         else:
             # next to the target, so it can take its place at the end. A link stays a link
             self._path = os.path.realpath(path)
+            if os.path.exists(self._path):
+                open(self._path, "r+b").close()  # a read only file is refused, like in export
             folder, name = os.path.split(self._path)
             # cut, a name near the longest there can be has no room for the ending
             part = os.path.join(folder, "%s.%s.part" % (name[:50], os.urandom(4).hex()))
@@ -361,7 +363,12 @@ class Writer:
             if self._part is not None:
                 if os.path.exists(self._path):
                     shutil.copymode(self._path, self._part)
-                os.replace(self._part, self._path)
+                try:
+                    os.replace(self._part, self._path)
+                except PermissionError:
+                    # Windows, while another program has the old file open. Writing into it works then, as export does
+                    shutil.copyfile(self._part, self._path)
+                    os.unlink(self._part)
                 self._part = None
             self._f = None
         except BaseException as e:

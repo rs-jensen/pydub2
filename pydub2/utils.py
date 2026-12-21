@@ -361,8 +361,8 @@ def run(command, data=None, **kwargs):
             except BaseException:
                 try:
                     os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                except (ProcessLookupError, PermissionError):
+                    pass  # macOS says PermissionError when all in the group have ended
                 raise
         return subprocess.CompletedProcess(command, p.returncode, out, err)
     except subprocess.TimeoutExpired:

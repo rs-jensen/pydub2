@@ -371,3 +371,26 @@ def test_a_bitrate_in_bytes_for_ffmpeg(tmp_path):
     with AudioSegment.writer(tmp_path / "a.m4a", bitrate=b"64k") as out:
         out.write(sound(100))
     assert os.path.getsize(tmp_path / "a.m4a")
+
+
+@pytest.mark.skipif(os.name == "posix" and os.getuid() == 0, reason="root writes everything")
+def test_a_read_only_file_is_refused(tmp_path):
+    path = tmp_path / "a.wav"
+    path.write_bytes(b"old")
+    path.chmod(0o444)
+    with pytest.raises(PermissionError):
+        AudioSegment.writer(path)
+    assert path.read_bytes() == b"old" and os.listdir(tmp_path) == ["a.wav"]
+    path.chmod(0o644)
+
+
+def test_an_old_file_that_is_open_elsewhere(tmp_path, monkeypatch):
+    def refuse(a, b):
+        raise PermissionError(13, "Access is denied")
+
+    path = tmp_path / "a.wav"
+    path.write_bytes(b"old")
+    monkeypatch.setattr("os.replace", refuse)
+    with AudioSegment.writer(path) as out:
+        out.write(sound(100))
+    assert AudioSegment.from_file(path) == sound(100) and os.listdir(tmp_path) == ["a.wav"]
