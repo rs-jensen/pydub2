@@ -30,7 +30,7 @@ seg.export("out.mp3", format="mp3")
 ```
 
 If you have no ffmpeg and do not want to install one, this pulls in a ready made ffmpeg binary from the
-`imageio-ffmpeg` package, so m4a, aac, wma and video files work right away (macOS reads m4a and aac without it, with its own decoders):
+`imageio-ffmpeg` package, so m4a, aac, wma and video files work right away (from 0.3, macOS reads m4a and aac without it, with its own decoders):
 
     pip install "pydub2[ffmpeg]"
 
@@ -44,7 +44,7 @@ chained vorbis file or an mp3 export with unusual `parameters`.
 
 ## New compared with pydub
 
-Read a long file piece by piece. `AudioSegment.stream` yields `chunk_ms` long segments and holds
+Read a long file piece by piece ([more](long-files.md)). `AudioSegment.stream` yields `chunk_ms` long segments and holds
 only the current one in memory. It reads wav, flac, mp3, ogg, opus, aiff and opus in webm. A file object or a named pipe is
 read whole first.
 
@@ -53,7 +53,7 @@ for chunk in AudioSegment.stream("long.flac", chunk_ms=10000):
     print(chunk.dBFS)
 ```
 
-Write a long file piece by piece. `AudioSegment.writer` holds only the current piece in memory. Three hours of mp3
+Write a long file piece by piece, new in 0.3. `AudioSegment.writer` holds only the current piece in memory. Three hours of mp3
 to ogg, opus, mp3, flac or m4b take under 100 MB, about what ten minutes take:
 
 ```python
@@ -69,7 +69,7 @@ when the `with` block ends. An error inside the block throws it away and leaves 
 write to a binary file object, and an error then leaves half a file in it. wav, flac and mp3 need one that can seek. ogg
 and opus only need a `write` method, so they can go straight out over the network.
 
-Cut audio into pieces for a model or a service with a limit, like 30 seconds. Each cut is at the quietest place, so in
+Cut audio into pieces (new in 0.3) for a model or a service with a limit, like 30 seconds. Each cut is at the quietest place, so in
 a pause when there is one, and the pieces add up to the audio. `min_len` is half of `max_len` when you leave it out:
 
 ```python
@@ -77,7 +77,7 @@ from pydub2 import silence
 silence.split_to_length(seg, max_len=30000, min_len=5000)
 ```
 
-Keep the tags and the cover when you change the format. `read_cover` gives the image as bytes, or `None`. It reads mp3,
+Keep the tags and the cover when you change the format. `read_cover` and `cover=` with m4a are new in 0.3. `read_cover` gives the image as bytes, or `None`. It reads mp3,
 m4a, flac, ogg, opus, wav and aiff. A cover can be written to mp3, and to m4a, m4b and mp4 through ffmpeg:
 
 ```python
@@ -85,20 +85,20 @@ import pydub2
 seg.export("out.mp3", format="mp3", tags=pydub2.read_tags("song.wav"), cover=pydub2.read_cover("song.wav"))
 ```
 
-Crossfade two songs without the dip in the middle that the crossfade of pydub has:
+New in 0.3: crossfade two songs without the dip in the middle that the crossfade of pydub has:
 
 ```python
 seg.append(intro, crossfade=1000, equal_power=True)
 ```
 
-Turn the bass or the treble up or down, in dB. The second number is the frequency where it starts, 100 and 3000 Hz when
+New in 0.3: turn the bass or the treble up or down, in dB. The second number is the frequency where it starts, 100 and 3000 Hz when
 left out:
 
 ```python
 seg.bass(6).treble(-3, 5000)
 ```
 
-Go to and from numpy. `to_numpy()` gives an array of shape `(frames, channels)` in the segment's
+Go to and from numpy ([more](numpy.md)). `to_numpy()` gives an array of shape `(frames, channels)` in the segment's
 integer type. `from_numpy` takes an int8, int16 or int32 array, or floats between -1 and 1, which become 16 bit:
 
 ```python
@@ -173,12 +173,13 @@ silence.detect_speech(seg)    # [[start_ms, end_ms], ...]
 silence.split_on_speech(seg)  # list of AudioSegment
 ```
 
-A long recording does not have to be loaded. `detect_speech` takes the pieces of `stream` too, keeps only a number
+A long recording does not have to be loaded. New in 0.3, `detect_speech` takes the pieces of `stream` too, keeps only a number
 per 32 ms, and gives the same ranges as on the whole file. Ten minutes of 44.1 kHz stereo take about 3.5 seconds on
 one core, 16 kHz mono under one.
 
 ```python
-silence.detect_speech(AudioSegment.stream("meeting.mp3"))
+from pydub2 import AudioSegment, silence
+silence.detect_speech(AudioSegment.stream("long.flac"))
 ```
 
 ## Exactly like pydub

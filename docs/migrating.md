@@ -175,7 +175,7 @@ For mp3, install `"pydub2[mp3]"` or ffmpeg. For m4a and aac you need ffmpeg. The
 
 ### CouldntDecodeError: Decoding failed. ffmpeg returned error code
 
-pydub2 raises the same exception with the same text, and adds the last line ffmpeg said at the end. When ffmpeg is not installed and the file is one of the five formats pydub2 reads itself, you get `CouldntDecodeError: cant read this file`.
+pydub2 raises the same exception with the same text, and adds the last line ffmpeg said at the end. When ffmpeg is not installed and the file is wav, flac, ogg, opus, mp3 or aiff, you get `CouldntDecodeError: cant read this file`. More in [the ffmpeg errors page](ffmpeg-errors.md).
 
 ### Static noise after exporting an array
 
