@@ -1,12 +1,13 @@
 """What AudioSegment.writer gives: a file written a piece at a time, so a long one is never held in memory."""
 from __future__ import annotations
 
+import functools
 import os
 import signal
 import threading
 import warnings
 from math import ceil, gcd
-from typing import IO, TYPE_CHECKING, Any, Dict, Optional, Union
+from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Optional, TypeVar, Union
 
 import _pydub2
 from ._lazy import Lazy
@@ -222,13 +223,16 @@ class _Pipe:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
-def _locked(method):
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _locked(method: _F) -> _F:
     # one call at a time: the encoders cant take two, and close must not pull one out from under a write
-    def run(self, *args):
+    @functools.wraps(method)
+    def run(self, *args, **kwargs):
         with self._lock:
-            return method(self, *args)
-    run.__name__, run.__doc__ = method.__name__, method.__doc__
-    return run
+            return method(self, *args, **kwargs)
+    return run  # type: ignore[return-value]
 
 
 class Writer:
