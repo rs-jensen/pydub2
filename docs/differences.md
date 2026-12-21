@@ -165,13 +165,14 @@ These calls hang or crash in pydub and work in pydub2:
 
 `play` and `play_async` of 8 or 32 bit audio through simpleaudio or pyaudio play noise in pydub, because both libraries read 8 bit as unsigned and 32 bit as float. pydub2 hands them 16 bit.
 
+`set_channels(1)` of 3 or more channels raises `OverflowError` in pydub when samples at negative full scale round down past it. pydub2 gives full scale there, and the same samples as pydub everywhere else, rounding bias included.
+
 ## pydub quirks kept on purpose
 
 These give a result in pydub without an error, so pydub2 gives the same result.
 
 - `AudioSegment.silent()` has the frame count pydub computes, `seg[-1]` is the last millisecond, and `speedup(playback_speed=1.0)` shortens the audio.
 - `set_frame_rate` resamples without a low pass filter, so high frequencies alias.
-- Downmixing more than 2 channels to mono can overflow like in pydub.
 - `compress_dynamic_range` releases as slowly as pydub does. A quiet part after a loud one stays attenuated for a while.
 - Exporting wav without `codec` or `parameters` ignores `tags`, and tags of a loaded file are not kept when it is exported again. Read them with `mediainfo(path)["TAG"]`.
 - 24 bit audio is widened to 32 bit on load, so `sample_width` is 4 afterwards. `export(format="wav", codec="pcm_s24le")` writes it as 24 bit.

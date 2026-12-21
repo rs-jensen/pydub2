@@ -544,10 +544,9 @@ void downmix(std::string_view data, size_t width, size_t channels, const Alloc &
         for (size_t c = 0; c < channels; c++) {
             long long v = get(&data[i + c * width], width);
             sum += v / n - (v % n < 0);
-            if (sum < minvals[width] || sum > maxvals[width]) {
-                throw std::overflow_error("sample out of range");
-            }
         }
+        // the rounding down can take the sum past full scale, where pydub raises OverflowError
+        sum = std::max<long long>(minvals[width], std::min<long long>(maxvals[width], sum));
         memcpy(out + j, &sum, width);
     }
 }
