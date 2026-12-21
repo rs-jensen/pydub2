@@ -1,6 +1,5 @@
 import array
 import math
-import platform
 import random
 import sys
 
@@ -15,9 +14,6 @@ import _pydub2
 from pydub2 import AudioSegment
 from pydub2 import effects
 from pydub2 import generators
-
-# 32 bit x86 Linux computes in the 80 bit x87 registers like audioop there, and Python rounds each step to a double
-X87 = sys.platform == "linux" and platform.machine() in ("i386", "i686")
 
 
 def make(rate=8000, channels=1):
@@ -91,7 +87,6 @@ def test_compress_dynamic_range():
     same(effects.compress_dynamic_range(new), old_effects.compress_dynamic_range(old))
 
 
-@pytest.mark.xfail(X87, reason="pydub's Python computes this, x87 can round a step apart", strict=False)
 @pytest.mark.parametrize("width", [1, 2, 4])
 @pytest.mark.parametrize("channels", [1, 2, 3])
 def test_compress_and_filters_widths(width, channels):

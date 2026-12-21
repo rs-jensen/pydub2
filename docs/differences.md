@@ -38,7 +38,6 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 - A chain whose links have another channel count needs ffmpeg.
 - With ffmpeg installed, `from_file` still sends a chained file to ffmpeg. `stream` does not.
 - `rms` of 32 bit audio is summed in a double, and on arm64 some audioop builds fuse the multiply and add of that sum, which moves a few `rms` values by 1 and `dBFS` by about 1e-8 dB. pydub2 does what the audioop you have does. The first time it needs the sum it asks that audioop (the standard library module, or `audioop-lts`) for the `rms` of a fixed 32 bit buffer that comes out different with and without the fused step, and follows the answer. That is also right for Python builds that differ from the platform default, like the uv managed Pythons on Linux aarch64, which are built with Clang and fused. When there is no audioop to ask, which is the normal case on Python 3.13 and up without `audioop-lts`, pydub2 guesses from the platform: fused on macOS arm64, on Linux aarch64 from Python 3.13 on (the `audioop-lts` wheel), and not on x86_64. Windows arm64 was not measured and is treated as not fused. `detect_silence`, `compress_dynamic_range`, `normalize` and `dBFS` use the same sum.
-- On 32 bit x86 Linux the C++ code computes in the 80 bit x87 registers, like audioop there, so the audioop functions give audioop's numbers. `compress_dynamic_range`, the low and high pass filters and `fade`, which pydub computes in Python with a double for each step, can be one step apart there in a few samples.
 
 ### Damaged files
 

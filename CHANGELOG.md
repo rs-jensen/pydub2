@@ -7,7 +7,7 @@ What changed in each release.
 ### Added
 
 - Wheels for Python 3.15 and the free threaded 3.15 build.
-- Wheels for 32 bit Windows and Linux (x86, glibc and musl), and for 32 bit arm Linux (armv7, like Raspberry Pi OS) from Python 3.11. A Pyodide wheel, for Python in the browser, comes with the GitHub release: there pydub2 reads and writes wav, flac, ogg, opus and mp3 without ffmpeg.
+- Wheels for 32 bit Windows, and for 32 bit arm Linux (armv7, like Raspberry Pi OS) from Python 3.11. A Pyodide wheel, for Python in the browser, comes with the GitHub release: there pydub2 reads and writes wav, flac, ogg, opus and mp3 without ffmpeg.
 - `AudioSegment.writer(path)` writes a file a segment at a time in constant memory, the other half of `stream`. wav, flac, ogg, opus and mp3 are built in, the rest goes to ffmpeg through a pipe. An error leaves the file that was there as it was.
 - `silence.split_to_length(seg, max_len, min_len)` cuts audio into pieces of a limited length at the quietest places, and nothing is left out.
 - `append(seg, crossfade, equal_power=True)` keeps the loudness even through the crossfade.

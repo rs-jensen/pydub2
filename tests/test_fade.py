@@ -1,7 +1,5 @@
 import os
-import platform
 import random
-import sys
 import time
 
 import pytest
@@ -10,9 +8,6 @@ import _pydub2
 from pydub2 import AudioSegment
 
 pydub = pytest.importorskip("pydub")
-
-# 32 bit x86 Linux computes in the 80 bit x87 registers like audioop there, and Python rounds each step to a double
-X87 = sys.platform == "linux" and platform.machine() in ("i386", "i686")
 
 
 class Stepped(AudioSegment):
@@ -64,7 +59,6 @@ KW = [
 ]
 
 
-@pytest.mark.xfail(X87, reason="pydub's Python computes this, x87 can round a step apart", strict=False)
 @pytest.mark.parametrize("kw", KW, ids=lambda kw: ",".join("%s=%s" % i for i in kw.items()))
 @pytest.mark.parametrize("width,channels,frames,rate,extra", [
     (2, 2, 44100, 44100, 0),
