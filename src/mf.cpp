@@ -124,7 +124,8 @@ struct MfReader {
     bool alac = false;
     int bits = 16, rate = 0;
     size_t channels = 0, width = 2;
-    uint64_t frames = 0; // from the duration, the reads stop there so the padding of the last packet stays out
+    uint64_t start = 0;  // the priming frames the edit list leaves out, Media Foundation does not
+    uint64_t frames = 0; // where the reads stop, from the edit list or the duration, so the padding at the end stays out
     std::string held;    // decoded and converted, from held_at on not given out yet
     size_t held_at = 0;
     int64_t at = 0;      // the frame number of held[held_at], from the sample times
@@ -225,6 +226,7 @@ struct MfReader {
 
     void seek(uint64_t to) {
         // from a few packets early, so the decoder has settled where the read starts, as in a read from the start
+        to += start;
         to = frames ? std::min(to, frames) : to;
         uint64_t early = to - std::min<uint64_t>(to, 4096);
         PROPVARIANT v;
@@ -337,11 +339,16 @@ void mf_seek(MfReader *d, uint64_t frame) {
     d->seek(frame);
 }
 
+void mf_trim(MfReader *d, uint64_t skip, uint64_t len) {
+    d->start = d->from = skip;
+    d->frames = len ? skip + len : d->frames;
+}
+
 void mf_info(const MfReader *d, int *rate, size_t *channels, size_t *width, uint64_t *frames) {
     *rate = d->rate;
     *channels = d->channels;
     *width = d->width;
-    *frames = d->frames;
+    *frames = d->frames - std::min(d->frames, d->start);
 }
 
 void mf_close(MfReader *d) {

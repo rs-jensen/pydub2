@@ -58,9 +58,10 @@ def test_with_ffmpeg_it_reads_them(files):
         assert AudioSegment.from_file(files[name]).raw_data == ffmpeg_reads(files[name]).raw_data
 
 
+@pytest.mark.skipif(not MAC, reason="Windows has no ALAC decoder on every edition, ALAC goes to ffmpeg there")
 def test_alac_is_the_samples_that_went_in(files, no_ffmpeg):
     # ffmpeg 7 gives the same, ffmpeg 8 on macOS shifts and pads them
-    for name in ("alac", "caf") if MAC else ("alac",):
+    for name in ("alac", "caf"):
         assert AudioSegment.from_file(files[name]).raw_data == AudioSegment.from_file(files["wav"]).raw_data
 
 
@@ -78,7 +79,7 @@ def test_aac_is_within_a_step_of_ffmpeg_without_it(files, monkeypatch, no_imagei
 
 
 def test_seek_and_stream_land_on_the_same_samples(files, no_ffmpeg):
-    for name in ("aac", "alac"):
+    for name in ("aac", "alac") if MAC else ("aac",):
         whole = AudioSegment.from_file(files[name])
         part = AudioSegment.from_file(files[name], start_second=0.4, duration=0.5)
         assert close(part, whole[400:900])

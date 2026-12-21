@@ -1880,6 +1880,100 @@ struct Apple : Dec {
 #endif
 
 #ifdef _WIN32
+struct Box {
+    uint64_t body, end;
+};
+
+// the next box of this type from *at on, before end. *at moves past it
+static bool next_box(Input *in, uint64_t *at, uint64_t end, const char *type, Box *b) {
+    for (int i = 0; i < 4096 && *at + 8 <= end; i++) {
+        uint8_t h[16];
+        if (!seek_to(in, *at) || in_read(in, h, 8) != 8) {
+            return false;
+        }
+        uint64_t size = be32(h), head = 8;
+        if (size == 1) {
+            if (in_read(in, h + 8, 8) != 8) {
+                return false;
+            }
+            size = (uint64_t)be32(h + 8) << 32 | be32(h + 12);
+            head = 16;
+        } else if (size == 0) {
+            size = end - *at;
+        }
+        if (size < head || size > end - *at) {
+            return false;
+        }
+        uint64_t from = *at;
+        *at += size;
+        if (!memcmp(h + 4, type, 4)) {
+            b->body = from + head;
+            b->end = from + size;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool read_at(Input *in, uint64_t at, uint8_t *out, size_t n) {
+    return seek_to(in, at) && in_read(in, out, n) == n;
+}
+
+// the first edit of the first sound track: the priming frames to leave out and the length, as ffmpeg reads them
+static bool mp4_edit(Input *in, int rate, uint64_t *skip, uint64_t *len) {
+    uint8_t h[24];
+    uint64_t at = 0, m;
+    Box moov, mvhd, trak;
+    if (!next_box(in, &at, in->len, "moov", &moov) || !next_box(in, &(m = moov.body), moov.end, "mvhd", &mvhd) ||
+        !read_at(in, mvhd.body, h, 24)) {
+        return false;
+    }
+    uint32_t movie = be32(h + (h[0] == 1 ? 20 : 12));
+    for (uint64_t t = moov.body; next_box(in, &t, moov.end, "trak", &trak);) {
+        Box mdia, mdhd, hdlr, edts, elst;
+        uint64_t a = trak.body, c;
+        if (!next_box(in, &a, trak.end, "mdia", &mdia) || !next_box(in, &(c = mdia.body), mdia.end, "hdlr", &hdlr) ||
+            !read_at(in, hdlr.body, h, 12) || memcmp(h + 8, "soun", 4)) {
+            continue;
+        }
+        if (!next_box(in, &(c = mdia.body), mdia.end, "mdhd", &mdhd) || !read_at(in, mdhd.body, h, 24)) {
+            return false;
+        }
+        uint32_t scale = be32(h + (h[0] == 1 ? 20 : 12));
+        if (!next_box(in, &(a = trak.body), trak.end, "edts", &edts) ||
+            !next_box(in, &(c = edts.body), edts.end, "elst", &elst) || !read_at(in, elst.body, h, 8) || !scale || !movie) {
+            return false;
+        }
+        int v = h[0];
+        uint32_t count = be32(h + 4);
+        uint64_t p = elst.body + 8;
+        for (uint32_t i = 0; i < count && i < 16; i++) {
+            uint64_t dur;
+            int64_t mt;
+            if (!read_at(in, p, h, v == 1 ? 20 : 12)) {
+                return false;
+            }
+            if (v == 1) {
+                dur = (uint64_t)be32(h) << 32 | be32(h + 4);
+                mt = (int64_t)((uint64_t)be32(h + 8) << 32 | be32(h + 12));
+            } else {
+                dur = be32(h);
+                mt = (int32_t)be32(h + 4);
+            }
+            p += v == 1 ? 20 : 12;
+            // shortcut: an empty edit is silence in front, which is left out here
+            if (mt < 0) {
+                continue;
+            }
+            *skip = (uint64_t)llround((double)mt * rate / scale);
+            *len = (uint64_t)llround((double)dur * rate / movie);
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
 struct Windows : Dec {
     MfReader *r = NULL;
     bool adts = false;
@@ -1898,6 +1992,11 @@ struct Windows : Dec {
         MfIo io{&in, in_read, seek_cb, in.len};
         r = mf_open(io, adts);
         mf_info(r, &rate, &channels, &width, &frames);
+        uint64_t skip = 0, len = 0;
+        if (!adts && mp4_edit(&in, rate, &skip, &len)) {
+            mf_trim(r, skip, len);
+            mf_info(r, &rate, &channels, &width, &frames);
+        }
         // the duration comes from the header, which a damaged file can make up
         exact = plausible(frames, channels * width, in.len, 64);
     }

@@ -16,6 +16,8 @@ struct MfIo {
 struct MfReader;
 // throw std::runtime_error for what Media Foundation cannot read
 MfReader *mf_open(const MfIo &io, bool adts);
+// the edit list: skip frames at the start, then len frames (0 for up to the end)
+void mf_trim(MfReader *d, uint64_t skip, uint64_t len);
 void mf_info(const MfReader *d, int *rate, size_t *channels, size_t *width, uint64_t *frames);
 size_t mf_read(MfReader *d, char *out, size_t n);
 void mf_seek(MfReader *d, uint64_t frame);
