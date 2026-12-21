@@ -115,7 +115,13 @@ def gen(data):
                     elif ext == "opus":
                         args = args + ["-b:a", "96k"]
                     if not os.path.exists(f"{base}.{ext}"):
-                        ff("-i", f"{base}.wav", *args, f"{base}.{ext}")
+                        try:
+                            ff("-i", f"{base}.wav", *args, f"{base}.{ext}")
+                        except subprocess.CalledProcessError:
+                            if ext != "ogg":
+                                raise
+                            # Homebrew's ffmpeg has no libvorbis, its own vorbis encoder is marked experimental
+                            ff("-i", f"{base}.wav", "-c:a", "vorbis", "-strict", "-2", "-q:a", "4", f"{base}.{ext}")
     # an hour for the long file rows, and m4a for reading it without ffmpeg on macOS
     if not os.path.exists(f"{data}/speech_60m_s44.mp3"):
         ff("-stream_loop", "5", "-i", f"{data}/speech_10m_s44.mp3", "-c", "copy", f"{data}/speech_60m_s44.mp3")
