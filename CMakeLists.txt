@@ -74,6 +74,8 @@ else()
     if(MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64")
         set(OPUS_DISABLE_INTRINSICS ON CACHE BOOL "")
     endif()
+    # opus picks its own runtime and takes the dll one unless told, 32 bit Windows then fails to link
+    set(OPUS_STATIC_RUNTIME ON CACHE BOOL "")
     # resample.cpp only uses SRC_SINC_MEDIUM_QUALITY, the best converter alone is 1.4 MB of tables
     set(LIBSAMPLERATE_ENABLE_SINC_BEST_CONVERTER OFF CACHE BOOL "")
     set(LIBSAMPLERATE_ENABLE_SINC_FAST_CONVERTER OFF CACHE BOOL "")
@@ -149,7 +151,7 @@ else()
     set_source_files_properties(src/stretch.cpp src/loudness.cpp src/third_party/stb_vorbis.c PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
     target_compile_options(ebur128 PRIVATE -ffp-contract=off)
 endif()
-if(UNIX AND NOT APPLE)
+if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
     target_link_options(_pydub2 PRIVATE -Wl,--exclude-libs,ALL)
 endif()
 
