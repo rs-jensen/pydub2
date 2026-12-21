@@ -20,7 +20,7 @@ _seen = ContextVar("seen", default=None)
 
 # the names ffmpeg has for the formats people write as an extension
 MUXERS = {"m4a": "ipod", "m4b": "ipod", "aac": "adts", "wma": "asf", "mka": "matroska"}
-# what a cover can go into
+# what a cover and chapters can go into
 COVERS = ("mp3", "m4a", "m4b", "mp4")
 
 
@@ -31,9 +31,47 @@ def image_type(data):
             return name
 
 
-def cover_args(cover, format):
-    args = ["-protocol_whitelist", "file", "-i", "file:" + cover, "-map", "0", "-map", "1", "-c:v", "mjpeg"]
+def cover_args(cover, format, at=1):
+    # at is which input of the command it is
+    args = ["-protocol_whitelist", "file", "-i", "file:" + cover, "-map", "0", "-map", str(at), "-c:v", "mjpeg"]
     return args + ([] if format == "mp3" else ["-disposition:v", "attached_pic"])
+
+
+def check_format(chapters, format):
+    if chapters is not None and format not in COVERS:
+        raise ValueError("chapters can go in %s, not in %s" % (", ".join(COVERS), format))
+
+
+def chapter_list(chapters, length=float("inf")):
+    # in whole ms and in order, each cut where the next one starts and at length. One with nothing left is left out
+    out = []
+    for start, end, title in chapters:
+        if not isinstance(title, str):
+            raise TypeError("a chapter is (start_ms, end_ms, title), the title is a str and not %r" % (title,))
+        if not 0 <= start <= end < float("inf"):
+            raise ValueError("a chapter cant go from %r to %r ms" % (start, end))
+        if "\0" in title:
+            raise ValueError("embedded null byte")
+        # a byte that came in as a lone surrogate, like Python does for a file name
+        title = title.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+        out.append((int(round(start)), int(round(end)), title))
+    out.sort(key=lambda x: x[0])
+    ends = [min(end, then, length) for (_, end, _), then in zip(out, [x[0] for x in out[1:]] + [length])]
+    return [(start, end, title) for (start, _, title), end in zip(out, ends) if start < end]
+
+
+def chapter_args(folder, chapters):
+    # as an input file, the command line has no room for hundreds of titles
+    if chapters[0][0]:
+        # an mp4 chapter lasts until the next and the first starts at 0, so what is before it is a chapter without a title
+        chapters = [(0, chapters[0][0], "")] + chapters
+    name = os.path.join(folder, "chapters")
+    with open(name, "w", encoding="utf-8", newline="") as f:
+        f.write(";FFMETADATA1\n")
+        # after a backslash, also an escaped one, ffmpeg takes a newline as text. A null byte ends the title there too
+        for start, end, title in chapters:
+            f.write("[CHAPTER]\nTIMEBASE=1/1000\nSTART=%d\nEND=%d\ntitle=%s\0\n" % (start, end, re.sub(r"([=;#\\\n\r])", r"\\\1", title)))
+    return ["-f", "ffmetadata", "-i", name]
 
 
 def name_of(converter):
@@ -175,14 +213,14 @@ def _to_wav(converter, path, data, format, codec, parameters, start_second, dura
 
 
 def from_wav(converter, wav, format, codec=None, bitrate=None, parameters=None, tags=None,
-             id3v2_version="4", cover=None, why=None, image=False):
+             id3v2_version="4", cover=None, why=None, image=False, chapters=None):
     if isinstance(cover, bytes) and not pydub2.strict and image_type(cover):
         with tempfile.TemporaryDirectory() as d:
             # with no extension ffmpeg looks at the bytes
             name = os.path.join(d, "cover")
             with open(name, "wb") as f:
                 f.write(cover)
-            return from_wav(converter, wav, format, codec, bitrate, parameters, tags, id3v2_version, name, why, True)
+            return from_wav(converter, wav, format, codec, bitrate, parameters, tags, id3v2_version, name, why, True, chapters)
     codec = codec or {"ogg": "libvorbis"}.get(format)
     muxer = format if pydub2.strict else MUXERS.get(format, format)
     args = ["-f", "wav", "-i", "pipe:0"]
@@ -193,7 +231,7 @@ def from_wav(converter, wav, format, codec=None, bitrate=None, parameters=None, 
                 format not in (("mp3",) if pydub2.strict else COVERS):
             raise AttributeError("Currently cover images are only supported by MP3 files. "
                                  "The allowed image formats are: .tif, .jpg, .bmp, .jpeg and .png.")
-        args += cover_args(cover, format)
+        args += cover_args(cover, format, 2 if chapters else 1)
     if codec:
         args += ["-acodec", codec]
     if bitrate is not None:
@@ -219,6 +257,10 @@ def from_wav(converter, wav, format, codec=None, bitrate=None, parameters=None, 
                 for part in wav if isinstance(wav, tuple) else (wav,):
                     f.write(part)
             args[args.index("pipe:0")], wav = os.path.join(d, "in.wav"), None
+        if chapters:
+            # the second input, the one after it is the cover
+            args[4:4] = chapter_args(d, chapters)
+            args += ["-map_chapters", "1"]
         try:
             p = run(converter, args + ["-f", muxer, name], wav, format)
         except TimeoutError as e:

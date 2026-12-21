@@ -17,7 +17,7 @@ except:
     from io import StringIO
 
 from io import BytesIO
-from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional, Tuple, Type, TypeVar, Union, cast, overload
+from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Type, TypeVar, Union, cast, overload
 
 if TYPE_CHECKING:
     import numpy
@@ -196,6 +196,13 @@ def _write_out(out_f, *parts):
         out_f.write(part)
     out_f.seek(0)
     return out_f
+
+
+def _write_mp3(out_f, mp3, chapters):
+    if not chapters:
+        return _write_out(out_f, mp3)
+    f = BytesIO(mp3)
+    return _write_out(out_f, _mp3.chapter_tag(f, chapters), f.read())
 
 
 def _export_pcm(seg, format, codec, parameters):
@@ -1464,7 +1471,8 @@ class AudioSegment(object):
     def export(self, out_f: Optional[AudioFile] = None, format: Optional[str] = None, codec: Optional[str] = None,
                bitrate: Optional[str] = None, parameters: Optional[List[str]] = None,
                tags: Optional[Dict[str, Any]] = None, id3v2_version: str = '4',
-               cover: Union[str, "os.PathLike[str]", bytes, None] = None) -> IO[bytes]:
+               cover: Union[str, "os.PathLike[str]", bytes, None] = None,
+               chapters: Optional[Sequence[Tuple[float, float, str]]] = None) -> IO[bytes]:
         """
         Export an AudioSegment to a file with given options
 
@@ -1497,6 +1505,9 @@ class AudioSegment(object):
 
         cover (file)
             Set cover for audio file from image file. (png or jpg) Also takes the bytes read_cover gives.
+
+        chapters (list of (start_ms, end_ms, title))
+            Set the chapters of an mp3, m4a, m4b or mp4 file, like the list read_chapters gives.
         """
         id3v2_allowed_versions = ['3', '4']
 
@@ -1506,6 +1517,10 @@ class AudioSegment(object):
                 ext = os.path.splitext(fsdecode(out_f))[1][1:].lower()
             ext = "aiff" if ext == "aif" else ext
             format = ext if ext in ("wav", "flac", "ogg", "opus", "mp3", "m4a", "m4b", "aac", "webm", "aiff") and not pydub2.strict else "mp3"
+
+        if chapters is not None:
+            _ffmpeg.check_format(chapters, format)
+            chapters = _ffmpeg.chapter_list(chapters, len(self))
 
         if format in ("raw", "pcm") and (codec is not None or parameters is not None):
             raise AttributeError(
@@ -1604,7 +1619,7 @@ class AudioSegment(object):
                 mp3 = _mp3.encode(pcm, self.frame_rate, self.channels, self.sample_width,
                                   bitrate, tags, id3v2_version, parameters, self.converter, cover)
                 if mp3 is not None:
-                    return _write_out(out_f, mp3)
+                    return _write_mp3(out_f, mp3, chapters)
             elif _ffmpeg.find(self.converter) is None and cover is None:
                 # with a cover, below raises pydub's error for a bad one or says ffmpeg is needed for it
                 raise tagged(FileNotFoundError("ffmpeg not found, pip install pydub2-mp3 to write mp3 without it"),
@@ -1631,12 +1646,16 @@ class AudioSegment(object):
                 raise tagged(CouldntEncodeError(str(e)), "wav", "cant_encode")
         else:
             wav = _encode(pcm, self.frame_rate, self.channels, self.sample_width, "wav")
+        if format == "mp3":
+            return _write_mp3(out_f, _ffmpeg.from_wav(self.converter, wav, format, codec, bitrate, parameters, tags,
+                                                      id3v2_version, cover, why), chapters)
         return _write_out(out_f, _ffmpeg.from_wav(self.converter, wav, format, codec, bitrate, parameters, tags,
-                                                  id3v2_version, cover, why))
+                                                  id3v2_version, cover, why, chapters=chapters))
 
     @classmethod
     def writer(cls, out_f: AudioFile, format: Optional[str] = None, bitrate: Optional[str] = None,
-               tags: Optional[Dict[str, Any]] = None, cover: Union[str, "os.PathLike[str]", bytes, None] = None) -> Writer:
+               tags: Optional[Dict[str, Any]] = None, cover: Union[str, "os.PathLike[str]", bytes, None] = None,
+               chapters: Optional[Sequence[Tuple[float, float, str]]] = None) -> Writer:
         """
         A file to write a segment at a time, for audio too long to hold in memory. Use it in a with block:
 
@@ -1646,9 +1665,10 @@ class AudioSegment(object):
 
         format is taken from the extension when left out. wav, flac, ogg, opus and mp3 are built in like in export,
         the rest goes to ffmpeg. bitrate and tags are those of export. cover is an image for mp3, m4a, m4b and mp4, a
-        path or the bytes read_cover gives.
+        path or the bytes read_cover gives. chapters is a list of (start_ms, end_ms, title) for the same formats. It is
+        read when the file is closed, so give an empty list and append to it while you write.
         """
-        return Writer(out_f, format, bitrate, tags, cover, cls.converter)
+        return Writer(out_f, format, bitrate, tags, cover, cls.converter, chapters)
 
     @classmethod
     def from_numpy(cls: Type[_S], array: numpy.ndarray, frame_rate: int) -> _S:
