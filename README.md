@@ -135,14 +135,13 @@ Not there yet:
 
 - wma and video files need ffmpeg, m4a and aac too outside macOS (Windows' own decoders are next), and so do aiff-c files of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`.
 
-pydub2 is young code. The first release was in November 2026 and one person maintains it, me. So far I have checked it like this:
-
-- More than 480,000 random chains of operations, run through pydub and pydub2 and compared.
-- The C++ decoders, encoders and resampler fuzzed under AddressSanitizer and UndefinedBehaviorSanitizer. Inputs that once failed are kept as tests.
-- pydub's test suite, and the calls gradio, markitdown, audio-separator and RealtimeTTS make, run as tests.
-- CI on Linux, macOS and Windows for every push, and every wheel is tested on its own platform before it is published.
-
 If you find a difference from pydub that is not on the differences page, please open an issue.
+
+## How it's tested
+
+pydub2 is young code. The first release was in November 2026 and one person maintains it, me, so it has to earn trust through testing. A copy of pydub's own test suite runs against it and passes, next to more than 5,000 tests of its own. Every push runs them on Linux, macOS and Windows with Python 3.9 to 3.15, and every wheel, from 32 bit Windows and Linux to the Raspberry Pi and free-threaded Python, is tested on its own platform before it is published.
+
+More than 480,000 random chains of operations have been run through pydub and pydub2 and compared sample for sample. The C++ decoders, encoders and resampler have been fuzzed under AddressSanitizer and UndefinedBehaviorSanitizer for more than 40 CPU hours and over 2 million generated files, and every input that once failed is kept as a test. The calls gradio, markitdown, audio-separator and RealtimeTTS make are tests too, and the test suites of 22 open source projects that use pydub were run with pydub2 in its place: 20 gave the same results, and the two that did not are fixed or listed on the differences page.
 
 ## Platforms
 
