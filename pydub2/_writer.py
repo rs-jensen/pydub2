@@ -206,8 +206,8 @@ class _Pipe:
             return
         try:
             os.killpg(self.proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        except (ProcessLookupError, PermissionError):
+            pass  # macOS says PermissionError for a group where all have ended and are not waited for yet
 
     def abort(self):
         if self.proc is not None:

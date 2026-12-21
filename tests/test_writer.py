@@ -348,3 +348,19 @@ def test_threads_that_share_a_writer(format):
         t.join()
     out.close()
     assert not errors
+
+
+@needs_ffmpeg
+@pytest.mark.skipif(os.name != "posix", reason="process groups")
+def test_stopping_an_ffmpeg_that_has_just_ended(tmp_path, monkeypatch):
+    def ended(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    with pytest.raises(ZeroDivisionError):
+        with AudioSegment.writer(tmp_path / "a.mka") as out:
+            out.write(sound(100))
+            monkeypatch.setattr("os.killpg", ended)
+            monkeypatch.setattr(out._sink.proc, "poll", lambda: None)
+            out._sink.proc.stdin.close()
+            1 / 0
+    assert os.listdir(tmp_path) == []
