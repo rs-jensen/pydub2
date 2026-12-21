@@ -121,8 +121,7 @@ template <class T> static void drop(T *&p) {
 
 struct MfReader {
     IMFSourceReader *r = NULL;
-    bool alac = false;
-    int bits = 16, rate = 0;
+    int rate = 0;
     size_t channels = 0, width = 2;
     uint64_t start = 0;  // the priming frames the edit list leaves out, Media Foundation does not
     uint64_t frames = 0; // where the reads stop, from the edit list or the duration, so the padding at the end stays out
@@ -167,27 +166,18 @@ struct MfReader {
             drop(s);
             fail();
         }
-        size_t in_w = alac ? (size_t)(bits + 7) / 8 : 4, count = n / in_w;
+        size_t count = n / 4;
         held.assign(count * width, 0);
         held_at = 0;
         at = frame_of(t);
         char *o = &held[0];
         for (size_t i = 0; i < count; i++) {
-            const BYTE *q = p + i * in_w;
-            if (!alac) {
-                // same rounding and clipping as ffmpegs float to s16
-                float f;
-                memcpy(&f, q, 4);
-                long v = lrintf(f * 32768.0f);
-                int16_t x = v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v;
-                memcpy(o + i * 2, &x, 2);
-            } else if (in_w == 3) {
-                // 24 bit goes into the top of 32, as ffmpeg gives it
-                o[i * 4] = 0;
-                memcpy(o + i * 4 + 1, q, 3);
-            } else {
-                memcpy(o + i * width, q, width);
-            }
+            // same rounding and clipping as ffmpegs float to s16
+            float f;
+            memcpy(&f, p + i * 4, 4);
+            long v = lrintf(f * 32768.0f);
+            int16_t x = v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v;
+            memcpy(o + i * 2, &x, 2);
         }
         b->Unlock();
         drop(b);
@@ -281,7 +271,7 @@ MfReader *mf_open(const MfIo &io, bool adts) {
     IMFSourceReader *r = d->r;
     IMFMediaType *t = NULL;
     GUID sub = GUID_NULL;
-    UINT32 ch = 0, rate = 0, bits = 0;
+    UINT32 ch = 0, rate = 0;
     if (FAILED(r->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE)) ||
         FAILED(r->SetStreamSelection((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, TRUE)) ||
         FAILED(r->GetNativeMediaType((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, &t))) {
@@ -290,15 +280,9 @@ MfReader *mf_open(const MfIo &io, bool adts) {
     t->GetGUID(MF_MT_SUBTYPE, &sub);
     t->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &ch);
     t->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate);
-    t->GetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, &bits);
     drop(t);
-    if (sub == MFAudioFormat_ALAC) {
-        d->alac = true;
-        if (bits != 16 && bits != 24 && bits != 32) {
-            fail();
-        }
-        d->bits = (int)bits;
-    } else if (sub != MFAudioFormat_AAC) {
+    // shortcut: ALAC goes to ffmpeg, Windows has a decoder for it only on some editions and it is not tested here
+    if (sub != MFAudioFormat_AAC) {
         fail();
     }
     // shortcut: more than two channels go to ffmpeg, which puts them in wav order
@@ -307,14 +291,14 @@ MfReader *mf_open(const MfIo &io, bool adts) {
     }
     d->channels = ch;
     d->rate = (int)rate;
-    d->width = d->alac && bits > 16 ? 4 : 2;
+    d->width = 2;
     IMFMediaType *o = NULL;
     if (FAILED(MFCreateMediaType(&o))) {
         fail();
     }
     o->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
-    o->SetGUID(MF_MT_SUBTYPE, d->alac ? MFAudioFormat_PCM : MFAudioFormat_Float);
-    o->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, d->alac ? bits : 32);
+    o->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
+    o->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 32);
     o->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, ch);
     o->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, rate);
     hr = r->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, NULL, o);
