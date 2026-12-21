@@ -1825,7 +1825,8 @@ struct Apple : Dec {
             fail();
         }
         frames = (uint64_t)count;
-        exact = true;
+        // the frame count comes from the packet table, which a damaged file can make up
+        exact = plausible(frames, channels * width, in.len, aac ? 64 : 20);
     }
 
     size_t read(char *out, size_t n) {

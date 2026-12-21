@@ -524,6 +524,16 @@ def test_vorbis_last_granule_near_the_int64_limits():
     assert d.read() == first
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="AudioToolbox reads caf on macOS only")
+@pytest.mark.parametrize("name", ["alac_frame_count.caf", "alac_frame_count_small.caf"])
+def test_caf_frame_count_of_a_damaged_packet_table(name):
+    # the packet table claimed 3 TB of audio and the reader made room for all of it
+    with open(os.path.join(REGRESSIONS, name), "rb") as f:
+        data = f.read()
+    code = "import _pydub2\ntry:\n _pydub2.Decoder(%r).read()\nexcept RuntimeError:\n pass" % (data,)
+    assert grows_mb(code) < 100
+
+
 def test_float_wav_frames_follow_the_sample_size():
     # 256 channels of 32 bit float with a block align of 1 counted a frame per byte, 1024 times the audio there is
     fmt = struct.pack("<HHIIHH", 3, 256, 8000, 8000, 1, 32)
