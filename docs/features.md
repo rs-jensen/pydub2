@@ -13,7 +13,7 @@ The API is pydub's. This page is about the rest: which formats need ffmpeg, the 
 | webm and matroska | built in for opus with one audio track (what browsers record), ffmpeg for the rest | built in for webm with opus and no tags, ffmpeg for the rest |
 | mp3 | built in | `pydub2-mp3` package, or ffmpeg |
 | aiff | built in for pcm, and for the aiff-c types `NONE`, `twos`, `sowt`, `fl32` and `fl64`. Every other aiff-c type (ulaw, alaw, `raw `, `in24` and so on) goes to ffmpeg | built in for 16 bit mono or stereo without tags, cover, codec, bitrate or parameters, ffmpeg for the rest |
-| m4a/aac | mono and stereo AAC built in on macOS and Windows, ALAC on macOS (new in 0.3), ffmpeg for the rest, HE-AAC too | ffmpeg |
+| m4a/aac | mono and stereo AAC built in on macOS and Windows, ALAC and caf on macOS (new in 0.3), ffmpeg for the rest, HE-AAC too | ffmpeg |
 | wma, video files | ffmpeg | ffmpeg |
 
 The ffmpeg rows need ffmpeg 3.3 or newer installed. Everything marked built in works without it. That includes
@@ -46,7 +46,7 @@ chained vorbis file or an mp3 export with unusual `parameters`.
 ## New compared with pydub
 
 Read a long file piece by piece ([more](long-files.md)). `AudioSegment.stream` yields `chunk_ms` long segments and holds
-only the current one in memory. It reads wav, flac, mp3, ogg, opus, aiff and opus in webm, and m4a and aac on macOS and Windows. A file object or a named pipe is
+only the current one in memory. It reads wav, flac, mp3, ogg, opus, aiff and opus in webm, m4a and aac on macOS and Windows, and caf on macOS. A file object or a named pipe is
 read whole first.
 
 ```python
@@ -141,7 +141,7 @@ Write 24 bit wav with `codec`. 24 bit audio is held as 32 bit, so without it you
 seg.export("out.wav", format="wav", codec="pcm_s24le")
 ```
 
-Read the stream info of a file with `mediainfo`. For wav, flac, ogg, opus, mp3, m4a, m4b and mp4 this works
+Read the stream info of a file with `mediainfo`. For wav, flac, ogg, opus, mp3, aiff, webm with opus, m4a, m4b and mp4 this works
 without ffprobe.
 
 ```python
@@ -231,7 +231,7 @@ silence.detect_speech(AudioSegment.stream("long.flac"))
 
 Set `pydub2.strict = True`, or start Python with `PYDUB2_STRICT=1`, and every load and export that pydub sends to ffmpeg goes to ffmpeg here too, with the command line pydub builds. `raw_data`, `frame_rate`, `channels` and `sample_width` are then the same bytes as pydub 0.25.1 gives, and exported files are the same bytes as pydub writes on the same machine, apart from the random stream serial ffmpeg puts in every ogg and opus file. A wav that pydub reads itself is read the way pydub reads it.
 
-It needs ffmpeg and ffprobe. Without them the call raises `FileNotFoundError` like pydub, with a note that strict mode needs ffmpeg. Those calls lose the speed and memory gains. Effects, resampling and everything else that works on samples stay as fast as before. The limits for [untrusted files](untrusted-files.md) still apply in strict mode. Set the switch once at startup and do not flip it from several threads. See [migrating.md](migrating.md#strict-mode) for when to use it.
+It needs ffmpeg and ffprobe. Without them the call raises `FileNotFoundError` like pydub, with a note that strict mode needs ffmpeg. Those calls lose the speed and memory gains. [migrating.md](migrating.md#strict-mode) says when to use it and what stays different.
 
 ## Something does not work
 
