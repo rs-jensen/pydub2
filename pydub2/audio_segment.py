@@ -1372,7 +1372,8 @@ class AudioSegment(object):
             if (sniff(data[:4096]) in ("wav", "flac", "mp3", "ogg", "opus", "aiff")  # type: ignore[index]
                     or (named or "").lower().endswith((".wav", ".flac", ".mp3", ".ogg", ".opus", ".aiff", ".aif", ".aifc"))):
                 raise CouldntDecodeError("cant read this file")
-            raise CouldntDecodeError("stream only reads wav, flac, mp3, ogg, opus, aiff and opus in webm")
+            raise CouldntDecodeError("stream only reads wav, flac, mp3, ogg, opus, aiff, opus in webm, "
+                                     "and mono or stereo m4a and aac on macOS and Windows")
 
         def run(f, *args):
             try:

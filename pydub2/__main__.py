@@ -17,7 +17,7 @@ import _pydub2
 import pydub2
 from . import _ffmpeg, _mp3, utils
 from .utils import behind_id3, chunks, damaged, native_format, what
-from .audio_segment import AudioSegment
+from .audio_segment import AudioSegment, _OWN_CODECS
 
 MIN_FFMPEG = (3, 3)
 FFMPEG_FIX = 'pip install "pydub2[ffmpeg]"'
@@ -409,7 +409,11 @@ def call(node, name, add):
     elif fmt == "mp3" and out:
         add(node, "note", "mp3 export needs ffmpeg or pip install \"pydub2[mp3]\"")
     for key in ("parameters", "codec"):
-        if arg(node, None, key) is not None:
+        value = arg(node, None, key)
+        # a codec that export handles itself does not reach ffmpeg
+        own = key == "codec" and out and text(value) is not None and (
+            text(value) == _OWN_CODECS.get(fmt) or fmt == "wav" and text(value) in ("pcm_s16le", "pcm_s24le", "pcm_s32le"))
+        if value is not None and not own:
             goes = "goes to ffmpeg" + ("" if fmt in ("wav", "flac") else ", so ffmpeg must be installed")
             if key == "parameters":
                 add(node, "strict", "parameters " + goes + ", here before the output file where they take effect, pydub puts them after it and strict mode does too")

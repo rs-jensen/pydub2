@@ -24,7 +24,7 @@ def _player(seg):
     if not os.path.dirname(PLAYER):
         PLAYER = which(PLAYER)
         if not PLAYER:
-            raise FileNotFoundError("ffplay not found, pydub2 needs it to play")
+            raise FileNotFoundError("ffplay not found, pydub2 needs it to play when simpleaudio and pyaudio are not installed")
     return PLAYER
 
 

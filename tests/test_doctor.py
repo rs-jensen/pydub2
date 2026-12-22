@@ -14,7 +14,7 @@ import pytest
 
 import pydub2
 from pydub2 import AudioSegment, _ffmpeg, _mp3, utils
-from pydub2.__main__ import FFMPEG_FIX, check_file, main, scan
+from pydub2.__main__ import FFMPEG_FIX, check_file, look, main, scan
 from pydub2.exceptions import CouldntDecodeError
 from pydub2.generators import Sine
 
@@ -629,3 +629,10 @@ def test_load_without_ffmpeg_of_a_broken_file(noffmpeg, tmp_path, kind):
     # with no name only the format says what it is
     with pytest.raises(CouldntDecodeError, match="^cant read this file$"):
         AudioSegment.from_file(io.BytesIO(b"\x01" * 500), "wav")
+
+
+def test_scan_knows_the_codecs_that_need_no_ffmpeg():
+    codec = lambda code: [f["text"] for f in look(ast.parse(code))[1] if f["text"].startswith("codec")]
+    assert codec('s.export("a.ogg", format="ogg", codec="libvorbis")') == []
+    assert codec('s.export("a.wav", codec="pcm_s24le")') == []
+    assert codec('s.export("a.ogg", format="ogg", codec="libopus")') == ["codec goes to ffmpeg, so ffmpeg must be installed"]
