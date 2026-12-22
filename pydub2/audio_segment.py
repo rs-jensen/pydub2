@@ -2103,10 +2103,10 @@ class AudioSegment(object):
         else:
             duration = end - start  # type: ignore[operator]
 
+        from_power = db_to_float(from_gain)
+
         if not duration and not len(self):
             return self  # under half a ms, pydub divides by zero frames here
-
-        from_power = db_to_float(from_gain)
 
         if duration > 100:
             data = self._coarse_fade(from_gain, to_gain, start, end, duration, from_power)

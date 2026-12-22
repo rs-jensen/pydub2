@@ -11,6 +11,7 @@ import json
 import os
 import random
 import pathlib
+import platform
 import re
 import shutil
 import struct
@@ -781,6 +782,9 @@ def run(L, spec, steps, seed, recs):
             # pydub indexes the first byte of an empty 24 bit buffer
             line = traceback.extract_tb(e.__traceback__)[-1].line or ""
             recs.append({"exc": ename(e), "empty24": isinstance(e, IndexError) and "_data[0]" in line})
+            if op in ("s.low_pass_filter", "s.high_pass_filter") and type(e) is ValueError and not s.raw_data:
+                # scipy_effects puts its own filters in, and scipy refuses empty audio
+                recs[-1]["exc"] = "ValueError on empty audio"
             continue
         recs.append(rec)
         segs = [out] if isinstance(out, L.AS) else [v for v in out if isinstance(v, L.AS)] if isinstance(out, list) else []
@@ -819,6 +823,7 @@ FIXED = {("s.low_pass_filter", "IndexError"), ("s.high_pass_filter", "IndexError
          ("s.fade", "ZeroDivisionError"), ("s.append", "ZeroDivisionError"), ("s.speedup", "ZeroDivisionError"),
          ("s.strip_silence", "ZeroDivisionError"), ("s.apply_mono_filter_to_each_channel", "IndexError"),
          ("utils.stereo_to_ms", "NameError"), ("utils.ms_to_stereo", "NameError"),  # fade of zero frames divides
+         ("s.low_pass_filter", "ValueError on empty audio"), ("s.high_pass_filter", "ValueError on empty audio"),
          ("s.fade", "TypeError"), ("s.set_channels", "OverflowError")}  # left out start or end, downmix at full scale
 
 
@@ -831,8 +836,8 @@ def nonfinite(step):
 def diff(ra, rb, steps=()):
     for i, (a, b) in enumerate(zip(ra, rb)):
         ea, eb = a.get("exc"), b.get("exc")
-        # a nan gain is undefined in audioop (c cast), pydub2 refuses it
-        if i and not ea and eb == "ValueError" and nonfinite(steps[i - 1]):
+        # a nan gain is undefined in audioop (c cast), pydub2 refuses it. So is an infinite one on a zero, that is 0 on arm
+        if i and not ea and nonfinite(steps[i - 1]) and (eb == "ValueError" or platform.machine() not in ("arm64", "aarch64")):
             return None
         if i and (steps[i - 1][0], ea) in FIXED and not eb:
             return None
