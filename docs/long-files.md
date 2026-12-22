@@ -9,7 +9,7 @@ pydub.exceptions.CouldntDecodeError: Unable to process >4GB files
 
 pydub2 needs about the size of the samples to load a file, and loads wav files over 4 GB. The [memory table](comparison.md#memory) has the numbers per call. When the audio should not be in memory at all, work on it a piece at a time.
 
-`AudioSegment.writer`, `silence.split_to_length` and `detect_speech` over a stream are new in 0.3. `AudioSegment.stream` is older.
+`AudioSegment.writer`, `silence.split_to_length`, `split_on_speech` with `max_len` and `detect_speech` over a stream are new in 0.3. `AudioSegment.stream` is older.
 
 ## Read a piece at a time
 
@@ -51,6 +51,20 @@ for piece in silence.split_to_length(seg, max_len=30000):
 ```
 
 Each cut is at the quietest place, and the pieces add up to the audio. It takes a loaded segment, so the whole file has to fit in memory.
+
+## Pieces for speech-to-text
+
+New in 0.3. 16 kHz mono in pieces of at most 30 seconds, each with its times:
+
+```python
+from pydub2 import AudioSegment, silence
+
+seg = AudioSegment.from_file("song.wav").set_channels(1).set_frame_rate(16000)
+for piece, (start, end) in silence.split_on_speech(seg, max_len=30000, return_ranges=True):
+    print(start, end, len(piece))  # ms in the recording
+```
+
+The pieces hold the speech and the short pauses in it, and long silence between pieces is left out. A full piece ends at the longest pause that leaves it two thirds full or more. Speech that runs longer than `max_len` without a pause is cut where it is quietest. The whole file has to fit in memory.
 
 ## Find speech in a long recording
 
