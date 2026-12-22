@@ -353,8 +353,11 @@ def test_cover_without_ffmpeg(tmp_path, monkeypatch, ext, codec):
 def test_cover_with_ffmpeg_goes_through_it(tmp_path):
     img = str(tmp_path / "c.png")
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=32x24", "-frames:v", "1", img], check=True)
-    streams, _ = cover_streams(chirp(secs=0.5).export(format="mp3", cover=img).read())
-    assert [s["codec_name"] for s in streams] == ["mp3", "mjpeg"]
+    for tags in (None, {}, {"title": "T"}):
+        out = chirp(secs=0.5).export(format="mp3", cover=img, tags=tags, id3v2_version="3").read()
+        assert [s["codec_name"] for s in cover_streams(out)[0]] == ["mp3", "mjpeg"]
+        # pydub gives ffmpeg the version when there is a dict of tags, also an empty one
+        assert out[3] == (4 if tags is None else 3)
 
 
 @has_mp3

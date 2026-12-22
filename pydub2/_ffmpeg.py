@@ -244,7 +244,7 @@ def from_wav(converter, wav, format, codec=None, bitrate=None, parameters=None, 
     args += parameters or []
     for k, v in (tags or {}).items():
         args += ["-metadata", "%s=%s" % (k, v)]
-    if tags and format == "mp3":
+    if tags is not None and format == "mp3":
         args += ["-id3v2_version", id3v2_version]
     if codec == "mp3" and sys.platform == "darwin":
         args += ["-write_xing", "0"]
