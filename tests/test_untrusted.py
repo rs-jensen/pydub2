@@ -293,6 +293,10 @@ def test_max_duration_on_the_ffmpeg_path(secret, monkeypatch):
     for src in (str(secret / "long.m4a"), io.BytesIO((secret / "long.m4a").read_bytes())):
         with pytest.raises(CouldntDecodeError):
             AudioSegment.from_file(src)
+    # a part as long as the limit is whole, one over it is refused and not cut
+    assert len(AudioSegment.from_file(str(secret / "long.m4a"), duration=1)) == 1000
+    with pytest.raises(CouldntDecodeError, match="max_duration"):
+        AudioSegment.from_file(str(secret / "long.m4a"), duration=2.5)
     monkeypatch.setattr(pydub2, "max_duration", 10)
     assert len(AudioSegment.from_file(str(secret / "long.m4a"))) > 2900
 
@@ -353,11 +357,12 @@ def test_ffmpeg_timeout(tmp_path, monkeypatch):
     monkeypatch.setattr(pydub2, "ffmpeg_timeout", 0.5)
     monkeypatch.setattr(utils, "_has_prober", lambda: False)
     start = time.time()
-    with pytest.raises(CouldntDecodeError):
+    with pytest.raises(CouldntDecodeError) as e:
         AudioSegment.from_file(io.BytesIO(b"not audio at all" * 10), format="m4a")
-    assert time.time() - start < 10
-    with pytest.raises(CouldntEncodeError_()):
+    assert time.time() - start < 10 and e.value.reason == "timeout"
+    with pytest.raises(CouldntEncodeError_()) as e:
         AudioSegment.silent(100, 8000).export(io.BytesIO(), "m4a")
+    assert e.value.reason == "timeout"
 
 
 def CouldntEncodeError_():

@@ -70,6 +70,16 @@ def test_flac_roundtrip(channels):
     assert p.stdout == data
 
 
+@pytest.mark.parametrize("tags", [None, {"title": "x"}])
+def test_flac_over_one_block(tmp_path, tags):
+    # the encoded file is kept in blocks of 1 MiB, noise makes it fill three
+    data = np.random.default_rng(5).integers(-32768, 32768, 1300000, "<i2").tobytes()
+    seg = pydub2.AudioSegment(data, frame_rate=44100, channels=2, sample_width=2)
+    out = seg.export(tmp_path / "a.flac", format="flac", tags=tags).read()
+    assert len(out) > 2 << 20 and pydub2.AudioSegment.from_file(tmp_path / "a.flac").raw_data == data
+    assert seg.export(io.BytesIO(), format="flac", tags=tags).read() == out
+
+
 @needs_ff
 @pytest.mark.parametrize("rate", [65535, 65536, 67685, 655351, 1048575])
 def test_flac_rates_outside_the_subset(rate):

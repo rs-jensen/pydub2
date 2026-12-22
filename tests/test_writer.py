@@ -52,7 +52,7 @@ def zeroed(data):
 def test_the_file_is_the_one_export_writes(tmp_path, monkeypatch, format, channels, width):
     # export leaves mp3 tags to ffmpeg when there is one
     monkeypatch.setattr("pydub2._ffmpeg.find", lambda converter: None)
-    seg = sound(channels=channels, width=width)
+    seg = sound(4000, channels=channels, width=width)  # over two of the blocks lame gets
     kw = {} if format == "wav" else {"bitrate": "96k", "tags": {"title": "Bog \u00e6", "artist": "A"}}
     path = tmp_path / ("a." + format)
     with AudioSegment.writer(path, **kw) as out:
@@ -223,22 +223,25 @@ def test_a_wav_over_4_gb_is_refused(tmp_path):
 
 @needs_ffmpeg
 @pytest.mark.parametrize("name", ["a.m4b", "a.m4a", "a.mka", "a.wma"])
-def test_ffmpeg_formats(tmp_path, name):
+def test_ffmpeg_formats(tmp_path, monkeypatch, name):
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path / "tmp"))
     seg = sound(channels=1)
     with AudioSegment.writer(tmp_path / name, bitrate="64k", tags={"title": "Bog"}) as out:
         for piece in cut(seg):
             out.write(piece)
     assert abs(len(AudioSegment.from_file(tmp_path / name)) - len(seg)) < 100
     assert {k.lower(): v for k, v in pydub2.read_tags(tmp_path / name).items()}["title"] == "Bog"
-    assert os.listdir(tmp_path) == [name]
+    assert sorted(os.listdir(tmp_path)) == [name, "tmp"] and os.listdir(tmp_path / "tmp") == []
 
 
 @needs_ffmpeg
-def test_ffmpeg_errors(tmp_path):
+@pytest.mark.parametrize("ms", [50000, 10])  # a short one fits in the pipe, so close finds the error
+def test_ffmpeg_errors(tmp_path, ms):
     with pytest.raises(CouldntEncodeError, match="nosuch"):
         with AudioSegment.writer(tmp_path / "a.nosuch") as out:
-            for _ in range(50):
-                out.write(sound(1000))
+            for _ in range(0, ms, 1000):
+                out.write(sound(min(ms, 1000)))
     assert os.listdir(tmp_path) == []
 
 
@@ -328,19 +331,32 @@ def test_a_name_as_long_as_it_can_be(tmp_path):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="a shell script for ffmpeg")
-def test_ffmpeg_timeout_also_holds_for_what_is_still_in_the_buffer(tmp_path, monkeypatch):
+@pytest.mark.parametrize("sizes", [(32768, 500), (500,)])
+def test_ffmpeg_timeout_also_holds_for_what_is_still_in_the_buffer(tmp_path, monkeypatch, sizes):
     fake = tmp_path / "fake"
     fake.write_text("#!/bin/sh\nsleep 30\n")
     fake.chmod(0o755)
     monkeypatch.setattr(AudioSegment, "converter", str(fake))
-    monkeypatch.setattr(pydub2, "ffmpeg_timeout", 1)
+    monkeypatch.setattr(pydub2, "ffmpeg_timeout", 0.5)
     start = time.monotonic()
     with pytest.raises(CouldntEncodeError, match="ffmpeg_timeout"):
         with AudioSegment.writer(tmp_path / "a.xyz") as out:
-            # 64 KiB fills the pipe, the rest stays in the buffer of stdin
-            for n in (32768, 500):
+            # 64 KiB fills the pipe, the rest stays in the buffer of stdin. 500 alone fit, then close waits
+            for n in sizes:
                 out.write(AudioSegment(bytes(2 * n), sample_width=2, channels=1, frame_rate=8000))
     assert time.monotonic() - start < 20
+
+
+@needs_ffmpeg
+def test_ffmpeg_timeout_counts_the_writes_and_not_the_time_between(tmp_path, monkeypatch):
+    monkeypatch.setattr(pydub2, "ffmpeg_timeout", 0.2)
+    seg = AudioSegment.silent(100, 8000)
+    with AudioSegment.writer(tmp_path / "a.mka") as out:
+        out.write(seg)
+        time.sleep(0.4)
+        monkeypatch.setattr(pydub2, "ffmpeg_timeout", None)
+        out.write(seg)
+    assert len(AudioSegment.from_file(tmp_path / "a.mka")) >= 200
 
 
 @pytest.mark.parametrize("format", ["flac", "ogg", pytest.param("mp3", marks=needs_mp3)])

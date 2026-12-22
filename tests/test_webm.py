@@ -282,9 +282,10 @@ def test_export_without_ffmpeg(tmp_path, monkeypatch, rate, channels, ms):
     assert back.channels == channels and abs(len(back.raw_data) // (4 * channels) - ms * 48) <= 1
     # what ffmpeg and pydub read from it
     same_as_libopus(tmp_path, data, back.raw_data)
-    info = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=format_name:stream=codec_name,channels",
+    info = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=format_name,duration:stream=codec_name,channels",
                            str(path)], capture_output=True, text=True, check=True).stdout.split()
     assert {"codec_name=opus", "channels=%d" % channels, "format_name=matroska,webm"} <= set(info)
+    assert abs(1000 * float(next(x for x in info if x.startswith("duration="))[9:]) - ms) < 30
 
 
 def test_export_bitrate_and_what_goes_to_ffmpeg(tmp_path, monkeypatch):

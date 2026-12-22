@@ -105,6 +105,8 @@ def test_from_mono_fill_up():
     a, b = tone(100), tone(150)
     with pytest.raises(ValueError):
         pydub2.AudioSegment.from_mono_audiosegments(a, b)
+    with pytest.raises(ValueError, match="are mono"):
+        pydub2.AudioSegment.from_mono_audiosegments(a.set_channels(2), b, fill_up=True)
     out = pydub2.AudioSegment.from_mono_audiosegments(a, b, fill_up=True)
     assert out.channels == 2 and len(out) == 150
     left, right = out.split_to_mono()
@@ -161,6 +163,9 @@ def test_numpy_round_trip():
     assert pydub2.AudioSegment.from_numpy(arr[:, 0], 8000).channels == 1
     assert pydub2.AudioSegment.from_numpy(arr.astype(np.int32), 8000).sample_width == 4
     assert pydub2.AudioSegment.from_numpy(arr.astype(np.int8), 8000).sample_width == 1
+    for bad in (arr.astype(np.uint8), arr.astype(np.uint16), arr.astype(np.int64), arr[None], arr[0, 0]):
+        with pytest.raises(ValueError, match="1d or 2d"):
+            pydub2.AudioSegment.from_numpy(bad, 8000)
 
 
 @pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
