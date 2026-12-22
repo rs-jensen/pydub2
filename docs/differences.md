@@ -253,5 +253,6 @@ The functions pydub does not have, like `stream`, `writer`, `detect_speech`, `fr
 - `speedup` is much faster on long audio, with the same output.
 - A 24 bit `AudioSegment` is widened without a Python loop.
 - `fade` with a duration far past the end of the audio and `overlay(loop=True)` give the same bytes as pydub, only faster.
+- pydub2 does not work in more than one Python interpreter in the same process, as mod_wsgi makes when it hosts several apps. Give those `WSGIApplicationGroup %{GLOBAL}`.
 
 The copy of pydub's own test suite (`tests/pydub_suite`) passes 113 of 113 tests with pydub2-mp3 installed, none are skipped.
