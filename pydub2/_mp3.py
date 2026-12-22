@@ -138,12 +138,9 @@ def encode(data, rate, channels, width, bitrate=None, tags=None, id3v2_version="
         elif not isinstance(cover, (str, os.PathLike)) or not os.fspath(cover).lower().endswith((".jpg", ".jpeg", ".png")):
             return None
         else:
-            try:
-                with open(cover, "rb") as f:
-                    art = f.read()
-            except OSError:
-                # a cover that cannot be read goes the ffmpeg way too, as before
-                return None
+            # this runs without ffmpeg only, so a cover that is not there says that and not that ffmpeg is missing
+            with open(cover, "rb") as f:
+                art = f.read()
     out_rate = nearest(out_rate)
     # the resampler here stops at a ratio of 256
     if out_rate > 256 * rate or rate > 256 * out_rate:

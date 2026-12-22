@@ -547,6 +547,7 @@ def test_ffmpeg_missing_names_the_cause(fmt, kwargs, cause, monkeypatch, tmp_pat
     monkeypatch.setitem(sys.modules, "imageio_ffmpeg", None)
     if "cover" in kwargs:
         kwargs = dict(kwargs, cover=str(tmp_path / kwargs["cover"]))
+        (tmp_path / "cover.png").write_bytes(b"no png, so lame leaves it to ffmpeg")
     with pytest.raises(FileNotFoundError, match="^ffmpeg not found, pydub2 needs it for %s. install ffmpeg" % cause) as e:
         pydub2.AudioSegment.silent(100).export(io.BytesIO(), format=fmt, **kwargs)
     assert e.value.format == fmt
