@@ -2,6 +2,8 @@ import importlib.metadata
 import io
 import json
 import math
+import os
+import runpy
 import shutil
 import subprocess
 import threading
@@ -89,6 +91,16 @@ def test_versions():
     import pydub2_mp3
     assert pydub2_mp3.lame_version == "3.100"
     assert pydub2_mp3.__version__ == importlib.metadata.version("pydub2-mp3")
+
+
+@has_mp3
+def test_pyinstaller_hook():
+    # a packed app has to hold the library, PyInstaller does not see what ctypes loads by path
+    import pydub2_mp3
+    found = importlib.metadata.distribution("pydub2-mp3").entry_points
+    folder = next(e for e in found if e.group == "pyinstaller40").load()()[0]
+    got = runpy.run_path(os.path.join(folder, "hook-pydub2_mp3.py"))["binaries"]
+    assert got == ([(pydub2_mp3.path(), "pydub2_mp3")] if pydub2_mp3.patched else [])
 
 
 @has_mp3

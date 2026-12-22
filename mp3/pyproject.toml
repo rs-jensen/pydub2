@@ -39,6 +39,9 @@ Issues = "https://github.com/rs-jensen/pydub2/issues"
 Changelog = "https://github.com/rs-jensen/pydub2/blob/main/CHANGELOG.md"
 Documentation = "https://github.com/rs-jensen/pydub2/blob/main/mp3/README.md"
 
+[project.entry-points.pyinstaller40]
+hook-dirs = "pydub2_mp3._pyinstaller:hook_dirs"
+
 [tool.scikit-build]
 minimum-version = "build-system.requires"
 wheel.packages = ["pydub2_mp3"]

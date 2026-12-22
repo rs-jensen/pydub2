@@ -47,6 +47,7 @@ What changed in each release.
 - `AudioSegment(data=...)` reads a wav with an odd sized chunk before the data. It raised `CouldntDecodeError`, like pydub.
 - `stream` reads a wav above 384 kHz.
 - `stream` with `duration` could give up to a ms more than `from_file`, when the last block was a short one.
+- An app packed with PyInstaller holds the library of `pydub2-mp3`. It was left out, and mp3 export failed.
 
 ## [0.2.1] - 2026-12-21
 

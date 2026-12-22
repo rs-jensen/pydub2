@@ -152,7 +152,7 @@ Without ffmpeg, macOS and Windows read m4a, m4b, mp4 and aac files with the deco
 - Exported ogg, opus and flac files never match ffmpeg byte for byte, but they use its settings. opus is unconstrained vbr at 64k per stream plus 32k per coupled pair (96k stereo). vorbis is q3, or ABR without slow rate management when a bitrate is given. flac is level 5 with ffmpeg's block size.
 - Sizes are within a few percent of ffmpeg's. opus at 16 kHz is within 7%. flac is within 3 percent for speech, music and noise, sometimes smaller and sometimes larger. Pure sine tones differ more: one test file came out 15 percent smaller and another 33 percent larger. We write no padding block, ffmpeg writes 8 kB.
 - vorbis tags name libVorbis. The ogg pages are cut where ffmpeg cuts them, and the last granule is the input length. ffmpeg keeps the end padding of some files, so they read back up to 32 ms too long. pydub2 reads the same length, as pydub does.
-- ogg of empty audio reads back as empty audio. ffmpeg writes no audio page at all, and pydub cannot read its own file back.
+- ogg of empty audio reads back as empty audio when ffmpeg is installed. ffmpeg writes no audio page at all, and pydub cannot read its own file back.
 - opus: the OpusHead input rate is the real rate, where ffmpeg writes the rate it resampled to (48000 for 44100). The tags name libopusenc where ffmpeg's say Lavf and Lavc.
 - opus from 11025, 22050 or 32000 Hz audio can read back up to 3 samples at 48 kHz longer or shorter than pydub's. ffmpeg resamples these rates itself before libopus, and its resampler rounds the length another way.
 - opus with 3 or 4 channels is written. ffmpeg's libopus has no channel layout for them, so pydub raises `CouldntEncodeError`.
