@@ -253,8 +253,9 @@ struct MfReader {
         to += start;
         to = frames ? std::min(to, frames) : to;
         uint64_t early = to - std::min<uint64_t>(to, 4096);
-        // near the start it reads from the first packet on, to count the packets from there
-        early = early > shift && !counted ? early - shift : 0;
+        // near the start it reads from the first packet on, to count the packets from there. A packet that begins before the
+        // edit has time 0 whatever its place, so a seek has to land well behind those
+        early = early > shift + 4096 && !counted ? early - shift : 0;
         next = early ? -1 : 0;
         PROPVARIANT v;
         PropVariantInit(&v);
