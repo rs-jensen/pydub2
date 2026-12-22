@@ -1525,7 +1525,7 @@ class AudioSegment(object):
             if isinstance(out_f, (basestring, os.PathLike)):
                 ext = os.path.splitext(fsdecode(out_f))[1][1:].lower()
             ext = "aiff" if ext == "aif" else ext
-            format = ext if ext in ("wav", "flac", "ogg", "opus", "mp3", "m4a", "m4b", "aac", "webm", "aiff") and not pydub2.strict else "mp3"
+            format = ext if ext in ("wav", "flac", "ogg", "opus", "mp3", "m4a", "m4b", "mp4", "aac", "webm", "aiff") and not pydub2.strict else "mp3"
 
         if chapters is not None:
             _ffmpeg.check_format(chapters, format)

@@ -85,3 +85,8 @@ def test_generators_make_pydubs_samples_in_the_core(name):
                     for kw in ({}, {"duty_cycle": 0.0}, {"duty_cycle": 1.0}) if name in ("Pulse", "Sawtooth") else ({},):
                         args = freq, depth, rate, vol, kw
                         assert run(generators, *args) == run(pydub_generators, *args), args
+
+
+def test_bass_and_treble_of_empty_audio():
+    seg = AudioSegment.empty()
+    assert seg.bass(3) == seg == seg.treble(3)

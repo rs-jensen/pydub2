@@ -270,3 +270,12 @@ def test_missing_and_too_big(tmp_path, monkeypatch):
     monkeypatch.setattr(pydub2, "max_file_size", 50)
     with pytest.raises(CouldntDecodeError, match="max_file_size"):
         pydub2.read_chapters(io.BytesIO(bytes(100)))
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("ext", ["m4a", "m4b", "mp4"])
+def test_export_takes_the_format_from_the_extension(tmp_path, ext):
+    path = tmp_path / ("a." + ext)
+    seg.export(path, chapters=[(0, 3000, "a")]).close()
+    assert path.read_bytes()[4:8] == b"ftyp"
+    assert pydub2.read_chapters(path) == [(0, 3000, "a")]

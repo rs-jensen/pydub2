@@ -211,6 +211,8 @@ def _shelf(seg, gain_db, freq, high):
     rate = check_rate(seg.frame_rate, "change the bass or treble")
     if not -60 <= gain_db <= 60:
         raise ValueError("gain_db must be between -60 and 60")
+    if not seg._data:
+        return seg  # AudioSegment.empty() has a rate of 1
     if not 0 < freq < rate / 2:
         raise ValueError("freq must be between 0 and half the frame rate")
     if gain_db == 0 or not seg._data:
