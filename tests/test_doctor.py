@@ -134,7 +134,7 @@ def test_error_attributes(tmp_path, monkeypatch):
     playlist.write_text("#EXTM3U\nhttp://example.com/a.mp3\n")
     with pytest.raises(CouldntDecodeError) as e:
         AudioSegment.from_file(str(playlist))
-    assert str(e.value) == "cant decode this file"
+    assert str(e.value) == "cant decode this file: a playlist (hls, dash or concat) is refused"
     assert (e.value.format, e.value.reason, e.value.hint) == ("playlist", "playlist_refused", None)
     good = tone(tmp_path / "a.flac")
     monkeypatch.setattr(pydub2, "max_duration", 0.5)
@@ -597,7 +597,9 @@ def needs_ffmpeg_files(tmp_path):
     ogg_flac = b"OggS\0\2" + bytes(20) + b"\1\x33\x7fFLAC\1\0\0\1fLaC" + bytes(38)
     return {"mulaw.wav": wav_head(7, 8000) + b"\x55" * 8000, "alaw.wav": wav_head(6, 8000) + b"\x55" * 8000,
             "adpcm.wav": adpcm, "m4a.mp3": b"\0\0\0\x18ftypM4A \0\0\0\0M4A isom" + b"\0" * 100,
-            "chained.ogg": one * 2, "chained.opus": stereo + mono, "flac.ogg": ogg_flac}
+            "chained.ogg": one * 2, "chained.opus": stereo + mono, "flac.ogg": ogg_flac,
+            # 44.1 and then 48 kHz
+            "rate.mp3": (b"\xff\xfb\x90\0" + bytes(413)) * 10 + (b"\xff\xfb\x94\0" + bytes(380)) * 10}
 
 
 def broken_files(tmp_path):
@@ -627,6 +629,9 @@ def test_load_without_ffmpeg_says_the_file_needs_it(noffmpeg, tmp_path, kind):
             loads(kind, path)
         assert isinstance(e.value, FileNotFoundError), name
         assert (e.value.reason, e.value.hint) == ("needs_ffmpeg", FFMPEG_FIX), name
+        if name not in ("m4a.mp3", "chained.opus"):  # the opus only fails when the stream gets to the second part
+            with pytest.raises(CouldntDecodeError, match="^cant read this file, from_file can with ffmpeg$"):
+                AudioSegment.stream(str(path) if kind == "path" else io.BytesIO(data))
 
 
 @pytest.mark.parametrize("kind", ["path", "file", "bytes"])

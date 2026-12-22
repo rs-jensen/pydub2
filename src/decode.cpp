@@ -950,7 +950,7 @@ struct Mp3 : Dec {
             }
             // ffmpeg resamples to the rate of the first frame, that we leave to it
             if (keep && !drmp3_hdr_compare(head, f)) {
-                fail();
+                throw std::runtime_error("the rate changes inside this mp3, ffmpeg reads it");
             }
             if (zero) {
                 fr.push_back({h, n, bad});

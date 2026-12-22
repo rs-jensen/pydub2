@@ -1100,8 +1100,8 @@ class AudioSegment(object):
                                         parameters: Optional[List[str]] = None, start_second: Optional[float] = None,
                                         duration: Optional[float] = None, **kwargs: Any) -> _S:
         """
-        Like from_file, but hands the file to ffmpeg through temporary files, as pydub's function of the same name
-        does.
+        Like from_file, but gives 16 bit for everything except a path to a pcm wav, as pydub's function of the same
+        name does.
         """
         # pydub gives 16 bit for what it hands to ffmpeg here, as it does not ask ffprobe for the width
         return cls._load(True, file, format, codec, parameters, start_second, duration, **kwargs)
@@ -1431,7 +1431,9 @@ class AudioSegment(object):
                     data = f.read(4096)
             if (sniff(data[:4096]) in ("wav", "flac", "mp3", "ogg", "opus", "aiff")  # type: ignore[index]
                     or (named or "").lower().endswith((".wav", ".flac", ".mp3", ".ogg", ".opus", ".aiff", ".aif", ".aifc"))):
-                raise CouldntDecodeError("cant read this file")
+                with open(filename, "rb") if filename is not None else BytesIO(cast(bytes, data)) as whole:
+                    more = needs_ffmpeg(whole, data[:4096])  # type: ignore[index]
+                raise CouldntDecodeError("cant read this file" + (", from_file can with ffmpeg" if more else ""))
             raise CouldntDecodeError("stream only reads wav, flac, mp3, ogg, opus, aiff, opus in webm, "
                                      "and most mono or stereo m4a and aac on macOS and Windows. from_file reads the rest with ffmpeg")
 
@@ -1922,7 +1924,9 @@ class AudioSegment(object):
         return ratio_to_db(self.max, self.max_possible_amplitude)
 
     def loudness(self) -> float:
-        """integrated loudness in LUFS (EBU R128)"""
+        """integrated loudness in LUFS (EBU R128), -inf for silence"""
+        if not self._data:
+            return -float("inf")
         rate = check_rate(self.frame_rate, "measure loudness")
         return _pydub2.loudness(self._data, rate, self.channels, self.sample_width)
 
@@ -2010,7 +2014,7 @@ class AudioSegment(object):
 
         loop (optional bool):
             Loop seg as many times as necessary to match this segment's length.
-            Overrides loops param.
+            Overrides times.
 
         times (optional int):
             Loop seg the specified number of times or until it matches this
@@ -2142,7 +2146,7 @@ class AudioSegment(object):
 
         end (int):
             default = end of the segment
-            when in this segment to start fading in milliseconds
+            when in this segment to stop fading in milliseconds
 
         duration (int):
             default = until the end of the audio segment

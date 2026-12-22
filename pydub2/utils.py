@@ -526,9 +526,14 @@ def damaged(f, head, fmt):
         return not ogg_chained(f)
     if fmt == "aiff":
         return not aifc_for_ffmpeg(f)
+    f.seek(0)
+    if fmt == "mp3":
+        try:
+            _pydub2.Decoder(f.read())
+        except RuntimeError as e:
+            return "rate changes" not in str(e)
     if fmt != "wav":
         return True
-    f.seek(0)
     try:
         # 1 MB holds what the reader looks at
         _pydub2.Decoder(f.read(1 << 20))
@@ -623,7 +628,7 @@ def source(filepath, read_ahead_limit=-1, exe=None):
     except OSError:
         head = b""
     if sniff(head) == "playlist":
-        raise tagged(CouldntDecodeError("cant decode this file"), "playlist", "playlist_refused")
+        raise tagged(CouldntDecodeError("cant decode this file: a playlist (hls, dash or concat) is refused"), "playlist", "playlist_refused")
     return ["-protocol_whitelist", "file"] + allow + ["-i", path if pydub2.strict else "file:" + path], None
 
 
@@ -674,7 +679,7 @@ def get_encoder_name() -> str:
 
 def get_player_name() -> str:
     """
-    Return enconder default application for system, either avconv or ffmpeg
+    Return player default application for system, either avplay or ffplay
     """
     path = _first(("ffplay", "avplay"))
     if path:
@@ -687,7 +692,7 @@ def get_player_name() -> str:
 
 def get_prober_name() -> str:
     """
-    Return probe application, either avconv or ffmpeg
+    Return probe application, either avprobe or ffprobe
     """
     return _first(("ffprobe", "avprobe")) or "ffprobe"
 

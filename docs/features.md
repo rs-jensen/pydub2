@@ -13,7 +13,7 @@ The API is pydub's. This page is about the rest: which formats need ffmpeg, the 
 | webm and matroska | built in for opus with one audio track (what browsers record), ffmpeg for the rest | built in for webm with opus and no tags, ffmpeg for the rest |
 | mp3 | built in | `pydub2-mp3` package, or ffmpeg |
 | aiff | built in for pcm, and for the aiff-c types `NONE`, `twos`, `sowt`, `fl32` and `fl64`. Every other aiff-c type (ulaw, alaw, `raw `, `in24` and so on) goes to ffmpeg | built in for 16 bit mono or stereo without tags, cover, codec, bitrate or parameters, ffmpeg for the rest |
-| m4a/aac | mono and stereo AAC built in on macOS and Windows, ALAC and caf on macOS (new in 0.3), ffmpeg for the rest, HE-AAC too | ffmpeg |
+| m4a/aac | mono and stereo AAC built in on macOS and Windows, ALAC and both in caf on macOS (new in 0.3), ffmpeg for the rest, HE-AAC too | ffmpeg |
 | wma, video files | ffmpeg | ffmpeg |
 
 The ffmpeg rows need ffmpeg 3.3 or newer installed. Everything marked built in works without it. That includes
@@ -234,7 +234,7 @@ silence.detect_speech(AudioSegment.stream("long.flac"))
 
 ## Exactly like pydub
 
-Set `pydub2.strict = True`, or start Python with `PYDUB2_STRICT=1`, and every load and export that pydub sends to ffmpeg goes to ffmpeg here too, with the command line pydub builds. `raw_data`, `frame_rate`, `channels` and `sample_width` are then the same bytes as pydub 0.25.1 gives, and exported files are the same bytes as pydub writes on the same machine, apart from the random stream serial ffmpeg puts in every ogg and opus file. A wav that pydub reads itself is read the way pydub reads it.
+Set `pydub2.strict = True`, or start Python with `PYDUB2_STRICT=1`, and every load and export that pydub sends to ffmpeg goes to ffmpeg here too, with the command line pydub builds. `raw_data`, `frame_rate`, `channels` and `sample_width` are then the same bytes as pydub 0.25.1 gives, and exported files are the same bytes as pydub writes on the same machine, apart from the random ids ffmpeg puts in every ogg, opus and webm file. A wav that pydub reads itself is read the way pydub reads it.
 
 It needs ffmpeg and ffprobe. Without them the call raises `FileNotFoundError` like pydub, with a note that strict mode needs ffmpeg. Those calls lose the speed and memory gains. [migrating.md](migrating.md#strict-mode) says when to use it and what stays different.
 
