@@ -15,7 +15,7 @@ needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs 
 needs_probe = pytest.mark.skipif(shutil.which("ffprobe") is None, reason="needs ffprobe")
 needs_lame = pytest.mark.skipif(not _mp3.available(), reason="needs pydub2-mp3")
 ODD = [(0, 501, "a=b;c#d\\e\\"), (501, 1000, "to\nlinjer\r\n[CHAPTER]"), (1000, 1501, "æ\u0100語\U0001f600"), (1501, 2000, ""),
-       (2000, 2500, "# ;\\\n"), (2500, 3000, " x" * 200)]
+       (2000, 2500, "# ;\\\n" + "x" * 121), (2500, 3000, " x" * 200)]
 
 
 @pytest.fixture(params=["ffmpeg", "lame"])
@@ -56,7 +56,9 @@ def test_mp3(tmp_path, way, kwargs):
         assert abs(len(AudioSegment.from_file(path)) - 3000) < 60
         if shutil.which("ffprobe"):
             # ffmpeg names a chapter without a title after its id
-            assert [(x, y, "" if t.startswith("chp") else t) for x, y, t in probe(path)] == ODD
+            got = [(x, y, "" if t.startswith("chp") else t) for x, y, t in probe(path)]
+            # 8.0 and older lose the last one, its title is over 126 bytes
+            assert got == ODD or got == ODD[:-1]
         assert pydub2.read_tags(path).get("title") == kwargs.get("tags", {}).get("title")
 
 

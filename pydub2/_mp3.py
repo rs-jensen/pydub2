@@ -184,6 +184,11 @@ def chapter_tag(f, chapters):
     def toc(name, flags, names):
         return frame(b"CTOC", name + bytes([0, flags, len(names)]) + b"".join(n + b"\0" for n in names))
 
+    def text(title):
+        # 2.3 has all letters only in utf-16. 2.4 has utf-8 too, which is shorter: ffprobe 8.0 and older lose a chapter
+        # there when its title is over 126 bytes
+        return b"\3" + title.encode() if head[3] == 4 else b"\1" + ("\ufeff" + title + "\0").encode("utf-16-le")
+
     # both the size of the tag and the times have a limit
     if len(chapters) > 255 * 255 or chapters[-1][1] >= 2 ** 32 or \
             len(old) + sum(100 + 2 * len(title.encode("utf-16-le")) for _, _, title in chapters) >= 1 << 28:
@@ -196,9 +201,8 @@ def chapter_tag(f, chapters):
     else:
         tocs = [b"toc%d" % i for i in range(len(parts))]
         new = toc(b"toc", 3, tocs) + b"".join(toc(name, 1, part) for name, part in zip(tocs, parts))
-    # utf-16 with a byte order mark is the one encoding of all letters that both 2.3 and 2.4 have
     new += b"".join(frame(b"CHAP", name + struct.pack(">xIIII", start, end, 2 ** 32 - 1, 2 ** 32 - 1) +
-                          frame(b"TIT2", b"\1" + ("\ufeff" + title + "\0").encode("utf-16-le")))
+                          frame(b"TIT2", text(title)))
                     for name, (start, end, title) in zip(names, chapters))
     return head[:6] + syncsafe(len(new) + len(old)) + new + old
 

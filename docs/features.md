@@ -106,7 +106,8 @@ pydub2.read_chapters("book.m4b")  # [(0, 61000, "song.wav"), ...]
 ```
 
 `export` takes the same list. Chapters go in mp3, m4a, m4b and mp4, other formats raise `ValueError`. mp3 with `pydub2-mp3` needs no
-ffmpeg, and `read_chapters` never does. It gives `[]` for a file without chapters and for other formats, and 4096 chapters at most.
+ffmpeg, and `read_chapters` never does. ffmpeg 8.0 and older do not show an mp3 chapter with a title over 126 bytes, unless
+it is exported with `id3v2_version="3"`. `read_chapters` gives `[]` for a file without chapters and for other formats, and 4096 chapters at most.
 
 Times are rounded to whole ms and the chapters sorted by start. A chapter ends where the next one starts at the latest, and
 at the end of the audio. One with nothing left is left out. A negative start, an end before the start or a title that is not
