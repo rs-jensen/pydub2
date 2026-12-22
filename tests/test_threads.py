@@ -2,6 +2,7 @@ import ctypes
 import hashlib
 import io
 import os
+import pickle
 import shutil
 import subprocess
 import sys
@@ -279,6 +280,14 @@ def test_summed_segment_read_by_16_threads_gives_equal_bytes():
             x.join()
         assert not errors and len(got) == 16 and all(g == want for g in got)
         assert "_parts" not in vars(seg)
+
+
+def test_pickle_while_another_thread_joins():
+    seg = (SEG[:500] + SEG[:500]).append(SEG[:500], crossfade=100)
+    parts = vars(seg)["_parts"]
+    seg._data
+    vars(seg)["_parts"] = parts  # the other thread has joined them and not dropped them yet
+    assert pickle.loads(pickle.dumps(seg)) == seg
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="no setitimer")
