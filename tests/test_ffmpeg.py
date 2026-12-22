@@ -368,3 +368,13 @@ def test_24_bit_default_track_keeps_its_bits(tmp_path, codec, name):
                     "-disposition:a", "default", path], input=pcm, check=True)
     seg = AudioSegment.from_file(path)
     assert (seg.sample_width, seg.raw_data) == (4, pcm)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="/dev/stdin")
+def test_dev_stdin_with_a_file_behind_it(tmp_path):
+    # python x.py < a.m4a: ffmpeg opens the path itself, so it needs the stdin of the program
+    path = tmp_path / "a.mka"
+    subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "sine=d=1", "-c:a", "aac", str(path)], check=True)
+    code = "from pydub2 import AudioSegment; print(len(AudioSegment.from_file('/dev/stdin')) >= 1000)"
+    with open(path, "rb") as f:
+        assert subprocess.run([sys.executable, "-c", code], stdin=f, capture_output=True, check=True).stdout.strip() == b"True"
