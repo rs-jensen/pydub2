@@ -6,7 +6,7 @@ What changed in each release.
 
 ### Added
 
-- Wheels for 32 bit Windows, and for 32 bit arm Linux (armv7, like Raspberry Pi OS) from Python 3.11. A Pyodide wheel, for Python in the browser, comes with the GitHub release: there pydub2 reads and writes wav, flac, ogg, opus and mp3 without ffmpeg.
+- Wheels for 32 bit Windows, and for 32 bit arm Linux (armv7, like Raspberry Pi OS) from Python 3.11. A Pyodide wheel, for Python in the browser, comes with the GitHub release: there pydub2 reads wav, flac, ogg, opus and mp3 and writes all of them but mp3, without ffmpeg.
 - `AudioSegment.writer(path)` writes a file a segment at a time in constant memory, the other half of `stream`. wav, flac, ogg, opus and mp3 are built in, the rest goes to ffmpeg through a pipe. An error leaves the file that was there as it was.
 - `silence.split_to_length(seg, max_len, min_len)` cuts audio into pieces of a limited length at the quietest places, and nothing is left out.
 - `silence.split_on_speech(seg, max_len=30000)` packs the speech into pieces of at most that many ms, for speech-to-text. Long silence between the pieces is left out.
@@ -24,6 +24,7 @@ What changed in each release.
 
 - An export through ffmpeg no longer holds a second copy of the audio: the samples go to ffmpeg in a file as they are, like in pydub. 10 minutes of stereo to mp3 peaked at 232 MB and now 132 MB.
 - `import pydub2` in a fresh process takes less time than `import pydub` (15 against 22 ms on an M2 Pro): subprocess, tempfile, logging, json and the other slow standard modules are imported when they are first used. In a program that has already imported those, pydub2 takes 3 to 4 ms more than pydub, which is the loading of its C++ core.
+- `python -m pydub2 doctor --scan` no longer lists `except audioop.error`, `except wave.Error` or a `codec` that `export` handles itself.
 - What pydub raises as `audioop.error` or `wave.Error` is now `pydub2.exceptions.AudioopError`, which is all three of `ValueError`, `wave.Error` and `audioop.error`, so `except audioop.error` keeps working.
 - The generators (`Sine`, `Square`, `Pulse`, `Sawtooth`, `Triangle`, `WhiteNoise`) make their samples in C++, ten times as fast as in pydub, with the same samples and the same random numbers used.
 - Reading `_data` costs about half of what a property costs, which most calls do at least once.

@@ -129,7 +129,7 @@ If you find a difference from pydub that is not on the differences page, please 
 
 ## How it's tested
 
-pydub2 is young code. The first release was in November 2026 and one person maintains it, me, so it has to earn trust through testing. A copy of pydub's own test suite runs against it and passes, next to more than 5,000 tests of its own. Every push runs them on Linux, macOS and Windows with Python 3.9 to 3.15, and every wheel, from 32 bit Windows to the Raspberry Pi and free-threaded Python, is tested on its own platform before it is published.
+pydub2 is young code. The first release was in November 2026 and one person maintains it, me, so it has to earn trust through testing. A copy of pydub's own test suite runs against it and passes, next to more than 5,000 tests of its own. Every push runs them on Linux with Python 3.9, 3.13 and 3.15, and on macOS and Windows with 3.13. Before a release the pydub2 wheels, from 32 bit Windows to free-threaded Python, are tested on their own platform, except that on 32 bit arm only the Python 3.13 wheel is run.
 
 More than 480,000 random chains of operations have been run through pydub and pydub2 and compared sample for sample. The C++ decoders, encoders and resampler have been fuzzed under AddressSanitizer and UndefinedBehaviorSanitizer for more than 40 CPU hours and over 2 million generated files, and every input that once failed is kept as a test. The calls gradio, markitdown, audio-separator and RealtimeTTS make are tests too, and the test suites of 22 open source projects that use pydub were run with pydub2 in its place: 20 gave the same results, and the two that did not are fixed or listed on the differences page.
 
@@ -137,13 +137,13 @@ More than 480,000 random chains of operations have been run through pydub and py
 
 There are wheels for CPython 3.9 to 3.15 and for the free threaded 3.14t and 3.15t, on:
 
-- Linux x86-64, arm64, glibc and musl (Alpine), and 32 bit arm (armv7, Raspberry Pi OS) from Python 3.11
+- Linux x86-64, arm64, glibc and musl (Alpine), and 32 bit arm (armv7, Raspberry Pi OS) from Python 3.11 (no free threaded ones)
 - macOS, Intel and Apple silicon
 - Windows x86-64 and x86, and Windows arm64 from Python 3.11
 
 The 32 bit arm, 32 bit Windows and Pyodide wheels are new in 0.3.
 
-`pydub2-mp3` has a wheel for the same platforms that works with every Python version, and `pydub2-compat` is pure Python. A Pyodide wheel for Python in the browser is attached to each GitHub release, where pydub2 reads and writes wav, flac, ogg, opus and mp3 without ffmpeg. Anywhere else pip builds from source, which needs CMake 3.28 or newer, a C++17 compiler and network access to download the codec libraries.
+`pydub2-mp3` has a wheel for the same platforms that works with every Python version, and `pydub2-compat` is pure Python. A Pyodide wheel for Python in the browser is attached to each GitHub release, where pydub2 reads wav, flac, ogg, opus and mp3 and writes all of them but mp3, without ffmpeg. Anywhere else pip builds from source, which needs CMake 3.28 or newer, a C++17 compiler and network access to download the codec libraries.
 
 wav, flac, aiff and ogg vorbis, the effects, resampling, `time_stretch`, `pitch_shift` and `loudness` give the same bytes on every platform, and a test checks that. mp3 and opus decoding and lossy encoding differ a little between platforms, as they do with ffmpeg.
 

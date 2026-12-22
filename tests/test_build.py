@@ -65,6 +65,8 @@ def test_versions_agree():
         if path.exists():
             found[name] = re.search(r'^version = "([^"]+)"', path.read_text(encoding="utf-8"), re.M).group(1)
     found["pydub2.__version__"] = pydub2.__version__
+    # the sdist name in the build instructions
+    found["README.md"] = re.search(r"pydub2-([\d.]+)\.tar\.gz", (ROOT / "README.md").read_text(encoding="utf-8")).group(1)
     assert len(set(found.values())) == 1, found
 
 
