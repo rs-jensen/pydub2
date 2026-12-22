@@ -152,7 +152,9 @@ endif()
 # audioop does not fuse the two products in tomono, so neither do we
 if(MSVC)
     set_source_files_properties(src/pcm.cpp PROPERTIES COMPILE_OPTIONS "/O2;/fp:strict")
-    set_source_files_properties(src/decode.cpp src/stretch.cpp src/vad.cpp PROPERTIES COMPILE_OPTIONS /O2)
+    set_source_files_properties(src/decode.cpp src/vad.cpp PROPERTIES COMPILE_OPTIONS /O2)
+    # /Ot takes back the /Os of nanobind, with that 32 bit x86 sums some floats with more digits and a few samples are 1 off
+    set_source_files_properties(src/stretch.cpp PROPERTIES COMPILE_OPTIONS "/O2;/Ot")
 else()
     set_source_files_properties(src/vad.cpp PROPERTIES COMPILE_OPTIONS -O3)
     set_source_files_properties(src/pcm.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off")
