@@ -1,5 +1,8 @@
+import ast
+import importlib.metadata
 import importlib.util
 import os
+import runpy
 import subprocess
 import sys
 
@@ -71,6 +74,24 @@ def test_off_switch(tmp_path):
     assert "real pydub" in r.stderr
 
 
+def test_pyinstaller_hooks(monkeypatch):
+    # a packed app reads no .pth file, import pydub packed the real pydub or none
+    found = importlib.metadata.distribution("pydub2-compat").entry_points
+    folder = next(e for e in found if e.group == "pyinstaller40").load()()[0]
+    hook = runpy.run_path(os.path.join(folder, "pre_safe_import_module", "hook-pydub.py"))["pre_safe_import_module"]
+    got = []
+    api = type("Api", (), {"add_alias_module": lambda self, *a: got.append(a)})()
+    monkeypatch.delenv("PYDUB2_COMPAT", raising=False)
+    hook(api)
+    monkeypatch.setenv("PYDUB2_COMPAT", "0")
+    hook(api)
+    assert got == [("pydub2", "pydub")]
+    with open(os.path.join(folder, "rthooks.dat"), encoding="utf-8") as f:
+        rthook = ast.literal_eval(f.read())["pydub2"][0]
+    with open(os.path.join(folder, "rthooks", rthook), encoding="utf-8") as f:
+        assert f.read() == "import pydub2_compat\n"
+
+
 def test_pydub2_import_fails(tmp_path):
     files = {"pydub2/__init__.py": "raise ImportError('boom')", "pydub/__init__.py": "x = 'real'"}
     r = run("import pydub; print(pydub.x)", tmp_path, files)
@@ -83,6 +104,24 @@ def test_inside_pytest():
     from pydub import AudioSegment
 
     assert AudioSegment is pydub2.AudioSegment
+
+
+def test_pyinstaller_hooks(monkeypatch):
+    # a packed app reads no .pth file, import pydub packed the real pydub or none
+    found = importlib.metadata.distribution("pydub2-compat").entry_points
+    folder = next(e for e in found if e.group == "pyinstaller40").load()()[0]
+    hook = runpy.run_path(os.path.join(folder, "pre_safe_import_module", "hook-pydub.py"))["pre_safe_import_module"]
+    got = []
+    api = type("Api", (), {"add_alias_module": lambda self, *a: got.append(a)})()
+    monkeypatch.delenv("PYDUB2_COMPAT", raising=False)
+    hook(api)
+    monkeypatch.setenv("PYDUB2_COMPAT", "0")
+    hook(api)
+    assert got == [("pydub2", "pydub")]
+    with open(os.path.join(folder, "rthooks.dat"), encoding="utf-8") as f:
+        rthook = ast.literal_eval(f.read())["pydub2"][0]
+    with open(os.path.join(folder, "rthooks", rthook), encoding="utf-8") as f:
+        assert f.read() == "import pydub2_compat\n"
 
 
 def test_pydub2_import_fails_without_stderr(tmp_path):

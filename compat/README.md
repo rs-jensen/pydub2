@@ -8,7 +8,7 @@ and the same for `pydub.utils`, `silence`, `effects`, `generators`, `playback`, 
 
 It is opt in. pydub2 alone never takes over the name `pydub`. Install it with `pip install pydub2-compat`.
 The real pydub can stay installed, gradio and others depend on it and pip will keep installing it.
-No files go into a `pydub/` folder. The package is one `.pth` file and one small import hook.
+No files go into a `pydub/` folder. The package is one `.pth` file, one small import hook and what PyInstaller needs to know about them.
 pydub2 is only imported when something imports `pydub`.
 
 To turn it off set `PYDUB2_COMPAT=0` in the environment, or `pip uninstall pydub2-compat`.
@@ -18,6 +18,8 @@ Things to know:
 
 - It needs the `.pth` file to be read, so it does not work with `python -S`. With `pip install --user`
   it does not work under `python -I`. Normal installs and venvs are fine.
+- A packed app reads no `.pth` file. PyInstaller is told by the package, and the app then holds pydub2 and not pydub, so set
+  `PYDUB2_COMPAT=0` when you pack to get pydub. With other packers, `import pydub2_compat` first in your app and include all of `pydub2`.
 - `pip list` and `importlib.metadata.version("pydub")` still report the real pydub if it is installed.
 - Without the real pydub, `importlib.metadata.version("pydub")` raises `PackageNotFoundError` and `pip show pydub` finds nothing.
 - pip does not know that this stands in for pydub. A package that requires pydub makes pip install the real pydub, and `pip check` complains about it while only pydub2-compat is installed.
