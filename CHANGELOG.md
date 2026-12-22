@@ -29,6 +29,8 @@ What changed in each release.
 - An export through ffmpeg no longer holds a second copy of the audio. 10 minutes of stereo to mp3 peaked at 232 MB and now 132 MB.
 - Faster, with the same samples: the generators are ten times as fast as in pydub, fades up to 100 ms and crossfades 15 to 20 times as fast,
   `speedup` takes a hundredth of the time it takes in pydub, and `overlay` a tenth of what it took here.
+- Much faster on long audio, with the same samples: joining many clips with a crossfade or with `len()` in the loop, `strip_silence`, `detect_silence` and loops over each ms.
+  `time_stretch`, `pitch_shift`, aiff export and `from_numpy` with floats use less than half the memory.
 - `import pydub2` in a fresh process takes less time than `import pydub` (15 against 22 ms on an M2 Pro).
   Where the slow standard modules are imported already, pydub2 takes 3 to 4 ms more than pydub.
 

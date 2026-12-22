@@ -45,7 +45,7 @@ void stretch(const Audio &a, double rate, const Cancel &cancel, const Alloc &all
     // zeros around the input, so no window or search reads outside it
     long long pad = d, total = pad + std::max(n, at(last) + d + len) + 1;
 
-    char *out = alloc((size_t)(m * ch * w));
+    char *out = alloc((uint64_t)(m * ch * w));
     double full = (double)(1LL << (8 * w - 1));
     // the samples are read where they are and the output is written as it gets done, only the mix is held as floats
     auto x = [&](long long i, long long c) { return (float)get(a.data.data() + (i * ch + c) * w, a.width) / (float)full; };
