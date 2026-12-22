@@ -481,6 +481,39 @@ def test_ffmpeg_ends_while_a_process_forked_since_it_began_lives(tmp_path):
 
 
 @needs_fork
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+@pytest.mark.filterwarnings("ignore:.*multi-threaded:DeprecationWarning")
+def test_ffmpeg_ends_while_processes_forked_as_it_starts_live():
+    # one of them could get the pipes before they were known, about one in fifty did
+    blob, stop, kids = SEG.export(io.BytesIO(), format="ac3").read(), [], []
+
+    def load():
+        while not stop:
+            AudioSegment.from_file(io.BytesIO(blob), format="ac3")
+
+    ts = [threading.Thread(target=load, daemon=True) for _ in range(2)]
+    for x in ts:
+        x.start()
+    for _ in range(100):
+        pid = os.fork()
+        if not pid:
+            time.sleep(60)
+            os._exit(0)
+        kids.append(pid)
+        time.sleep(0.02)
+    stop.append(1)
+    for x in ts:
+        x.join(20)
+    hangs = any(x.is_alive() for x in ts)
+    for pid in kids:
+        os.kill(pid, 9)
+        os.waitpid(pid, 0)
+    for x in ts:
+        x.join()
+    assert not hangs
+
+
+@needs_fork
 @pytest.mark.parametrize("ext", ["wav", "flac", "m4a"])
 def test_a_forked_process_that_ends_leaves_the_writer_alone(tmp_path, ext):
     # it left the with block too and removed the file, so the audio of the first process was lost

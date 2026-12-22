@@ -18,7 +18,7 @@ shutil, subprocess, tempfile = (Lazy(n) for n in ("shutil", "subprocess", "tempf
 from . import _ffmpeg, _mp3
 from .exceptions import CouldntEncodeError, InvalidTag, tagged
 from .logging_utils import log_conversion
-from .utils import NOWINDOW, _own_files, fsdecode, timeout
+from .utils import NOWINDOW, _own_files, _start, fsdecode, timeout
 
 if TYPE_CHECKING:
     from .audio_segment import AudioSegment
@@ -157,12 +157,11 @@ class _Pipe:
             self.err = open(os.path.join(self.dir, "err"), "w+b")
             # a group of its own, so a kill also stops what a wrapper script around ffmpeg started, as in utils.run
             try:
-                self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self.err,
-                                             creationflags=NOWINDOW, start_new_session=os.name == "posix")
+                self.proc = _start(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self.err,
+                                   creationflags=NOWINDOW, start_new_session=os.name == "posix")
             except OSError as e:
                 self.err.close()
                 raise tagged(CouldntEncodeError(_ffmpeg.cant_start(e)), format, "cant_start")
-            _own_files.add(self.proc.stdin)
         except BaseException:
             self.abort()
             raise
