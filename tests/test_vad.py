@@ -81,7 +81,15 @@ def test_threshold_changes_the_ranges():
     low = _pydub2.detect_speech(data, rate, 1, 2, 0.1, 250, 100)
     high = _pydub2.detect_speech(data, rate, 1, 2, 0.99, 250, 100)
     assert len(low) == len(high) == 1
-    assert low[0][0] <= high[0][0] and low[0][1] > high[0][1] + 1000
+    assert low[0][0] <= high[0][0] and low[0][1] > high[0][1]
+
+
+def test_speech_ends_at_a_low_threshold():
+    # at 0.15 and below nothing ended it, so one range ran to the end of the audio
+    x = np.concatenate([np.zeros(rate * 2), talk(2), np.zeros(rate * 8)])
+    data = (x * 32767).astype("<i2").tobytes()
+    for threshold in (0.05, 0.1, 0.15):
+        assert _pydub2.detect_speech(data, rate, 1, 2, threshold, 250, 100)[-1][1] < 6000
 
 
 def test_min_speech_len():
