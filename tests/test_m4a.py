@@ -258,7 +258,8 @@ def test_very_many_fragments_go_to_ffmpeg(files, tmp_path, no_ffmpeg):
     ffmpeg("-i", files["wav"], "-c:a", "aac", "-movflags", "+empty_moov", "-frag_duration", "300000", path)
     data = open(path, "rb").read()
     empty = struct.pack(">I4s", 8, b"moof")
-    assert AudioSegment.from_file(BytesIO(data + empty * 9)).frame_count() > 57330
+    if MAC:  # Media Foundation takes no empty one
+        assert AudioSegment.from_file(BytesIO(data + empty * 9)).frame_count() > 57330
     with pytest.raises(FileNotFoundError, match="ffmpeg"):
         AudioSegment.from_file(BytesIO(data + empty * 32768))
 
