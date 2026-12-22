@@ -108,3 +108,16 @@ def test_damaged_m4a_raises(files, no_ffmpeg):
     # ffmpeg might read what AudioToolbox refuses, so it says ffmpeg is missing
     with pytest.raises(FileNotFoundError, match="ffmpeg"):
         AudioSegment.from_file(__import__("io").BytesIO(data[:600]), format="m4a")
+
+
+@pytest.mark.skipif(not MAC, reason="AudioToolbox stops at the junk")
+def test_aac_with_junk_in_the_middle_is_not_cut_short(files, no_ffmpeg):
+    # everything after the junk was left out without a word
+    data = open(files["adts"], "rb").read()
+    half = data.index(data[:2], len(data) // 2)
+    with pytest.raises(FileNotFoundError, match="ffmpeg"):
+        AudioSegment.from_file(__import__("io").BytesIO(data[:half] + bytes(500) + data[half:]), format="aac")
+    # a cut last frame and a tag at the end are no damage
+    whole = len(AudioSegment.from_file(files["adts"]))
+    for end in (data + b"TAG" + bytes(125), data[:-5]):
+        assert 0 <= whole - len(AudioSegment.from_file(__import__("io").BytesIO(end), format="aac")) < 25

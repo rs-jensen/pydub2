@@ -1786,6 +1786,42 @@ struct Apple : Dec {
         return (SInt64)((Input *)u)->len;
     }
 
+    // the length of the ADTS frame that starts here, 0 when none does
+    static size_t adts(const uint8_t *p, size_t left) {
+        return left >= 7 && p[0] == 0xff && (p[1] & 0xf6) == 0xf0 ? (size_t)(p[3] & 3) << 11 | (size_t)p[4] << 3 | p[5] >> 5 : 0;
+    }
+
+    // AudioToolbox stops at the first junk between two ADTS frames as if the file ended there. True when frames follow
+    bool stopped() {
+        AudioFileTypeID type = 0;
+        UInt32 n = sizeof(type);
+        if (AudioFileGetProperty(file, kAudioFilePropertyFileFormat, &n, &type) || type != kAudioFileAAC_ADTSType) {
+            return false;
+        }
+        UInt64 count = 0;
+        n = sizeof(count);
+        if (AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &n, &count) || !count) {
+            return false;
+        }
+        AudioBytePacketTranslation last{};
+        last.mPacket = (SInt64)count - 1;
+        n = sizeof(last);
+        if (AudioFileGetProperty(file, kAudioFilePropertyPacketToByte, &n, &last) || last.mByte < 0 || !seek_to(&in, (uint64_t)last.mByte)) {
+            return false;
+        }
+        // shortcut: junk of over 1 MB hides what is after it, read on in pieces to see past it
+        std::vector<uint8_t> b((size_t)std::min<uint64_t>(in.len - in.pos, 1 << 20));
+        b.resize(in_read(&in, b.data(), b.size()));
+        for (size_t i = 0; i < b.size(); i++) {
+            // two in a row, two bytes that look like a header can be anywhere
+            size_t k = adts(&b[i], b.size() - i);
+            if (k >= 7 && k < b.size() - i && adts(&b[i + k], b.size() - i - k) >= 7) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void init() {
         AudioStreamBasicDescription f{};
         UInt32 n = sizeof(f);
@@ -1793,7 +1829,7 @@ struct Apple : Dec {
         UInt32 m = sizeof(count);
         if (AudioFileOpenWithCallbacks(&in, at, NULL, size, NULL, 0, &file) || ExtAudioFileWrapAudioFileID(file, false, &ext) ||
             ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileDataFormat, &n, &f) ||
-            ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileLengthFrames, &m, &count) || count < 0) {
+            ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileLengthFrames, &m, &count) || count < 0 || stopped()) {
             fail();
         }
         // shortcut: more than two channels go to ffmpeg, which puts them in wav order. Reorder here to keep them
