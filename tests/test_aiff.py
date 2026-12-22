@@ -748,3 +748,21 @@ def test_a_wrong_size_in_fver_does_not_hide_the_format(noffmpeg, tmp_path):
     path = write(tmp_path, form(body, b"AIFC"))
     assert AudioSegment.from_file(path).frame_count() == 100
     assert utils.mediainfo(path)["sample_rate"] == "44100"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a sparse file")
+def test_over_2_gb(tmp_path):
+    # the sound was cut at 2 GB, without a word
+    path, n = str(tmp_path / "big.aiff"), 3 << 28
+    try:
+        with open(path, "wb") as f:
+            f.write(b"FORM" + struct.pack(">I", 46 + n * 4) + b"AIFF" + comm(2, n, 16, 48000) +
+                    b"SSND" + struct.pack(">III", 8 + n * 4, 0, 0))
+            f.seek(f.tell() + n * 4 - 192000)
+            f.write(b"\1\2\3\4")
+            f.truncate(54 + n * 4)
+        part = AudioSegment.from_file(path, start_second=n / 48000 - 2)
+        assert len(part) == 2000
+        assert part.raw_data.index(b"\2\1\4\3") == 192000
+    finally:
+        os.remove(path)

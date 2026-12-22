@@ -386,6 +386,7 @@ struct Aiff : Dec {
                 }
                 break;
             }
+            uint32_t whole = size;
             size = (int32_t)size < 0 ? 0x7fffffff : size;
             left = (int32_t)((uint32_t)left - (size + 8));
             if (tag == 0x434f4d4d) { // COMM
@@ -448,7 +449,7 @@ struct Aiff : Dec {
                 if (size < 8) {
                     fail();
                 }
-                data_end = pos + size;
+                data_end = pos + whole; // the sound itself is not cut at 2 GB
                 uint64_t off = get(4);
                 get(4);
                 data = pos + off;
