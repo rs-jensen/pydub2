@@ -361,7 +361,7 @@ _starting = threading.RLock()
 def _start(command, **kwargs):
     with _starting:
         p = subprocess.Popen(command, **kwargs)
-        if p.stdin:
+        if getattr(p, "stdin", None):  # the Popen of a test may have none
             _own_files.add(p.stdin)
     return p
 
