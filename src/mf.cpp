@@ -161,7 +161,8 @@ struct MfReader {
         DWORD flags = 0;
         LONGLONG t = 0;
         IMFSample *s = NULL;
-        if (FAILED(r->ReadSample((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, NULL, &flags, &t, &s))) {
+        if (FAILED(r->ReadSample((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, NULL, &flags, &t, &s)) || (flags & MF_SOURCE_READERF_ERROR)) {
+            drop(s);
             fail();
         }
         if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
@@ -180,7 +181,7 @@ struct MfReader {
                 fail();
             }
         }
-        if (flags & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR)) {
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
             end = true;
         }
         if (!s) {
