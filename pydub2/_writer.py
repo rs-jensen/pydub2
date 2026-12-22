@@ -7,7 +7,7 @@ import signal
 import threading
 import warnings
 from math import ceil, gcd
-from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Optional, Sequence, Tuple, TypeVar, Union
+from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Iterable, Optional, Tuple, TypeVar, Union
 
 import _pydub2
 from ._lazy import Lazy
@@ -276,7 +276,7 @@ class Writer:
 
     def __init__(self, out_f: Any, format: Optional[str] = None, bitrate: Any = None, tags: Optional[Dict[str, Any]] = None,
                  cover: Any = None, converter: Any = "ffmpeg",
-                 chapters: Optional[Sequence[Tuple[float, float, str]]] = None) -> None:
+                 chapters: Optional[Iterable[Tuple[float, float, str]]] = None) -> None:
         self._lock = threading.RLock()
         self._busy = False
         self._f: Optional[IO[bytes]] = None
@@ -296,7 +296,10 @@ class Writer:
         self._format = {"aif": "aiff", "wave": "wav"}.get(format, format)
         if cover is not None and self._format not in _ffmpeg.COVERS:
             raise ValueError("a cover can go in %s, not in %s" % (", ".join(_ffmpeg.COVERS), self._format))
+        # an empty list is refused too when the format has no room for chapters, it can be filled while the file is written
         _ffmpeg.check_format(chapters, self._format)
+        if chapters is not None and not hasattr(chapters, "__getitem__"):
+            chapters = list(chapters)  # a generator can only be read once
         _ffmpeg.chapter_list(chapters or ())
         self._chapters = chapters
         if cover is not None and not isinstance(cover, bytes):
