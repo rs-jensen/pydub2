@@ -1,6 +1,7 @@
 """What AudioSegment.writer gives: a file written a piece at a time, so a long one is never held in memory."""
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import signal
@@ -169,7 +170,11 @@ class _Pipe:
         self.proc.wait()
         self.err.seek(0)
         text = self.err.read().decode(errors="ignore").strip()
-        raise tagged(CouldntEncodeError("ffmpeg cant write this: " + (text + _ffmpeg.unseen(text, self.dir) or "code %d" % self.proc.returncode)),
+        code = self.proc.returncode
+        if not text:
+            # its words are in the same folder, so there are none when the disk is full. A code near 256 is a negative errno
+            text = "code %d" % code + (" (%s)" % os.strerror(256 - code) if 200 < code < 256 else "")
+        raise tagged(CouldntEncodeError("ffmpeg cant write this: " + text + _ffmpeg.unseen(text, self.dir)),
                      self.format, "cant_encode")
 
     def write(self, f, data):
@@ -433,14 +438,22 @@ class Writer:
             elif self._seeks:
                 self._f.seek(0)  # ready to read, like export leaves it
             if self._part is not None:
-                if os.path.exists(self._path):
+                # some drives have no chmod, that is no reason to lose the audio
+                with contextlib.suppress(OSError):
                     shutil.copymode(self._path, self._part)
                 try:
                     os.replace(self._part, self._path)
-                except PermissionError:
-                    # Windows, while another program has the old file open. Writing into it works then, as export does
-                    shutil.copyfile(self._part, self._path)
-                    os.unlink(self._part)
+                except OSError:
+                    # Windows, while another program has the old file open, or a file mounted by itself in a container.
+                    # Writing into it works then, as export does. All the audio is in part, so that stays when it does not
+                    if not os.path.exists(self._part):
+                        raise
+                    part, self._part = self._part, None
+                    try:
+                        shutil.copyfile(part, self._path)
+                    except OSError as e:
+                        raise OSError(e.errno, "%s, the finished file is kept as %s" % (e.strerror, part), self._path)
+                    os.unlink(part)
                 self._part = None
             self._f = None
         except BaseException as e:

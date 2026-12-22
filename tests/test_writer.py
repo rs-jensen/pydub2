@@ -1,3 +1,4 @@
+import errno
 import io
 import os
 import random
@@ -305,6 +306,17 @@ def test_ffmpeg_that_cannot_start_or_is_stopped_leaves_nothing(tmp_path, monkeyp
     assert os.listdir(tmp_path) == ["tmp"] and os.listdir(tmp_path / "tmp") == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="runs a shell script")
+def test_a_full_disk_is_named_when_ffmpeg_says_nothing(tmp_path, monkeypatch):
+    fake = tmp_path / "ffmpeg"
+    fake.write_text("#!/bin/sh\ncat > /dev/null\nexit $((256 - %d))\n" % errno.ENOSPC)
+    fake.chmod(0o755)
+    monkeypatch.setattr(AudioSegment, "converter", str(fake))
+    with pytest.raises(CouldntEncodeError, match="No space left on device"):
+        with AudioSegment.writer(tmp_path / "a.m4a") as out:
+            out.write(sound(100))
+
+
 def test_a_partial_frame_is_left_out_also_when_converting():
     a, b = sound(100), sound(100, channels=1)
     buf = io.BytesIO()
@@ -420,9 +432,11 @@ def test_a_read_only_file_is_refused(tmp_path):
     path.chmod(0o644)
 
 
-def test_an_old_file_that_is_open_elsewhere(tmp_path, monkeypatch):
+# EBUSY is what a file mounted by itself in a container gives
+@pytest.mark.parametrize("code", [errno.EACCES, errno.EBUSY])
+def test_an_old_file_that_is_open_elsewhere(tmp_path, monkeypatch, code):
     def refuse(a, b):
-        raise PermissionError(13, "Access is denied")
+        raise OSError(code, "refused")
 
     path = tmp_path / "a.wav"
     path.write_bytes(b"old")
@@ -430,6 +444,35 @@ def test_an_old_file_that_is_open_elsewhere(tmp_path, monkeypatch):
     with AudioSegment.writer(path) as out:
         out.write(sound(100))
     assert AudioSegment.from_file(path) == sound(100) and os.listdir(tmp_path) == ["a.wav"]
+
+
+def test_a_disk_without_chmod(tmp_path, monkeypatch):
+    # a Windows drive in WSL and some network drives refuse it, that threw the finished file away
+    def refuse(*a, **kw):
+        raise PermissionError(1, "Operation not permitted")
+
+    path = tmp_path / "a.wav"
+    path.write_bytes(b"old")
+    monkeypatch.setattr("os.chmod", refuse)
+    with AudioSegment.writer(path) as out:
+        out.write(sound(100))
+    assert AudioSegment.from_file(path) == sound(100)
+
+
+def test_a_finished_file_that_cannot_be_put_in_place_is_kept(tmp_path, monkeypatch):
+    def refuse(a, b):
+        raise PermissionError(13, "Access is denied")
+
+    path = tmp_path / "a.wav"
+    path.write_bytes(b"old")
+    monkeypatch.setattr("os.replace", refuse)
+    monkeypatch.setattr("shutil.copyfile", refuse)
+    out = AudioSegment.writer(path)
+    out.write(sound(100))
+    with pytest.raises(PermissionError, match="kept as .*part"):
+        out.close()
+    part, = tmp_path.glob("*.part")
+    assert AudioSegment.from_file(part) == sound(100) and path.read_bytes() == b"old"
 
 
 def test_close_from_inside_a_write_is_refused():

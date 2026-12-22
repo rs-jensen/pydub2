@@ -642,7 +642,7 @@ def test_load_without_ffmpeg_of_a_broken_file(noffmpeg, tmp_path, kind):
     for name, data in files.items():
         path = tmp_path / name
         path.write_bytes(data)
-        with pytest.raises(CouldntDecodeError, match="^cant read this file$") as e:
+        with pytest.raises(CouldntDecodeError, match="^cant read this file%s$" % ("" if data else ". there is nothing in it")) as e:
             loads(kind, path)
         assert not isinstance(e.value, FileNotFoundError), name
         assert (e.value.reason, e.value.hint) == ("cant_decode", None), name

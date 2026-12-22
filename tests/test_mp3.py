@@ -369,3 +369,11 @@ def test_cover_lame_cant_take_needs_ffmpeg(tmp_path, monkeypatch, name, data):
     monkeypatch.setattr(_ffmpeg, "find", lambda converter: None)
     with pytest.raises(FileNotFoundError, match="for the cover"):
         chirp(secs=0.2).export(format="mp3", cover=str(tmp_path / name))
+
+
+@has_mp3
+def test_a_cover_that_is_not_there_is_named_without_ffmpeg(tmp_path, monkeypatch):
+    # it said that ffmpeg was needed for the cover
+    monkeypatch.setattr(AudioSegment, "converter", "no-such-ffmpeg")
+    with pytest.raises(FileNotFoundError, match="c.jpg"):
+        chirp(secs=0.2).export(format="mp3", cover=str(tmp_path / "c.jpg"))
