@@ -1920,9 +1920,11 @@ static bool child(Input *in, const Box &of, const char *type, Box *b) {
 }
 
 // False for an mp4 the decoders of the system never come back from: AudioToolbox goes round and round over a box whose 64
-// bit size is negative, and it makes a list of all packets a fragment claims, where a few bytes can ask for 2^32
+// bit size is negative, and it makes a list of all packets a fragment claims, where a few bytes can ask for 2^32.
+// An hour in fragments of 0.1 s took it 19 s to open, and the time grows with the square of their number
 static bool mp4_boxes(Input *in, uint64_t at, uint64_t end, uint64_t *packets, int level = 0) {
     static const char *const holders[] = {"moov", "trak", "mdia", "minf", "stbl", "mvex", "moof", "traf"};
+    int fragments = 0;
     while (at + 8 <= end) {
         uint8_t h[16], n[8];
         if (!read_at(in, at, h, 8)) {
@@ -1943,6 +1945,9 @@ static bool mp4_boxes(Input *in, uint64_t at, uint64_t end, uint64_t *packets, i
         }
         uint64_t next = at + std::min(size, end - at);
         if (!memcmp(h + 4, "trun", 4) && read_at(in, at + head, n, 8) && (*packets += be32(n + 4)) > in->len) {
+            return false;
+        }
+        if (!memcmp(h + 4, "moof", 4) && ++fragments > 32768) {
             return false;
         }
         bool holds = std::any_of(holders, holders + 8, [&](const char *t) { return !memcmp(h + 4, t, 4); });

@@ -252,6 +252,17 @@ def test_a_fragment_that_claims_billions_of_packets(files, tmp_path, no_ffmpeg):
         AudioSegment.from_file(BytesIO(data))
 
 
+def test_very_many_fragments_go_to_ffmpeg(files, tmp_path, no_ffmpeg):
+    # AudioToolbox needs time by the square of their number, minutes for an hour of small ones
+    path = str(tmp_path / "a.mp4")
+    ffmpeg("-i", files["wav"], "-c:a", "aac", "-movflags", "+empty_moov", "-frag_duration", "300000", path)
+    data = open(path, "rb").read()
+    empty = struct.pack(">I4s", 8, b"moof")
+    assert AudioSegment.from_file(BytesIO(data + empty * 9)).frame_count() > 57330
+    with pytest.raises(FileNotFoundError, match="ffmpeg"):
+        AudioSegment.from_file(BytesIO(data + empty * 32768))
+
+
 def test_a_box_with_a_negative_size(files, no_ffmpeg):
     # AudioToolbox went round between the same two boxes for ever. From a subprocess, a hang cannot be stopped in here
     data = open(files["aac"], "rb").read()
