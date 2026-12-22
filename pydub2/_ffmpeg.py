@@ -214,6 +214,9 @@ def _to_wav(converter, path, data, format, codec, parameters, start_second, dura
     return bytes(wav)
 
 
+CANT_START = "cant start ffmpeg (%s), tags that are too long for the command line can cause this"
+
+
 def from_wav(converter, wav, format, codec=None, bitrate=None, parameters=None, tags=None,
              id3v2_version="4", cover=None, why=None, image=False, chapters=None):
     if isinstance(cover, bytes) and not pydub2.strict and image_type(cover):
@@ -270,8 +273,7 @@ def from_wav(converter, wav, format, codec=None, bitrate=None, parameters=None, 
         except OSError as e:
             if find(converter) is None:
                 raise
-            raise tagged(CouldntEncodeError("cant start ffmpeg (%s), tags that are too long for the command line can cause this" % e),
-                         format, "cant_start")
+            raise tagged(CouldntEncodeError(CANT_START % e), format, "cant_start")
         if p.returncode != 0:
             raise tagged(CouldntEncodeError(
                 "Encoding failed. ffmpeg/avlib returned error code: {0}\n\nCommand:{1}\n\nOutput from ffmpeg/avlib:\n\n{2}"

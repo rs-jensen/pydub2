@@ -282,6 +282,22 @@ def test_an_empty_segment_in_the_middle_changes_nothing():
     assert AudioSegment.from_file(buf) == seg + seg
 
 
+@needs_ffmpeg
+def test_ffmpeg_that_cannot_start_or_is_stopped_leaves_nothing(tmp_path, monkeypatch):
+    # tags too long for the command line gave the OSError of Popen and on Windows left a folder in temp
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    seg = AudioSegment.silent(500)
+    with pytest.raises(CouldntEncodeError, match="too long for the command line"):
+        with AudioSegment.writer(tmp_path / "a.m4a", tags={"comment": "x" * 3_000_000}) as out:
+            out.write(seg)
+    with pytest.raises(KeyError):
+        with AudioSegment.writer(tmp_path / "a.m4a") as out:
+            out.write(seg)
+            raise KeyError
+    assert os.listdir(tmp_path) == ["tmp"] and os.listdir(tmp_path / "tmp") == []
+
+
 def test_a_partial_frame_is_left_out_also_when_converting():
     a, b = sound(100), sound(100, channels=1)
     buf = io.BytesIO()

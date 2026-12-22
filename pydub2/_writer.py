@@ -5,6 +5,7 @@ import functools
 import os
 import signal
 import threading
+import time
 import warnings
 from math import ceil, gcd
 from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Iterable, Optional, Tuple, TypeVar, Union
@@ -154,8 +155,12 @@ class _Pipe:
             # into a file, a pipe nobody reads fills up and stops ffmpeg
             self.err = open(os.path.join(self.dir, "err"), "w+b")
             # a group of its own, so a kill also stops what a wrapper script around ffmpeg started, as in utils.run
-            self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self.err,
-                                         creationflags=NOWINDOW, start_new_session=os.name == "posix")
+            try:
+                self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self.err,
+                                             creationflags=NOWINDOW, start_new_session=os.name == "posix")
+            except OSError as e:
+                self.err.close()
+                raise tagged(CouldntEncodeError(_ffmpeg.CANT_START % e), format, "cant_start")
         except BaseException:
             self.abort()
             raise
@@ -238,6 +243,12 @@ class _Pipe:
                 pass
             self.err.close()
         self.rmtree(self.dir, ignore_errors=True)
+        for _ in range(20):
+            if os.name == "posix" or not os.path.exists(self.dir):
+                break
+            # ffmpeg from Chocolatey is a small program that starts the real one, which holds the file a moment longer
+            time.sleep(0.05)
+            self.rmtree(self.dir, ignore_errors=True)
 
 
 _F = TypeVar("_F", bound=Callable[..., Any])
