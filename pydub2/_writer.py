@@ -135,7 +135,8 @@ class _Pipe:
             raise tagged(FileNotFoundError(text), format, "needs_ffmpeg", hint)
         self.format, self.converter, self.chapters = format, converter, None
         self.dir = tempfile.mkdtemp()
-        self.proc = None
+        # a writer still open at exit is dropped when nothing can be imported anymore
+        self.rmtree, self.proc = shutil.rmtree, None
         try:
             self.name = os.path.join(self.dir, "out")
             if isinstance(cover, bytes):
@@ -236,7 +237,7 @@ class _Pipe:
             except OSError:
                 pass
             self.err.close()
-        shutil.rmtree(self.dir, ignore_errors=True)
+        self.rmtree(self.dir, ignore_errors=True)
 
 
 _F = TypeVar("_F", bound=Callable[..., Any])
