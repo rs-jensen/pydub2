@@ -470,6 +470,18 @@ def test_overlay_matches_pydub(kw, ms):
     assert base.overlay(over, **kw).raw_data == tb.overlay(to, **kw).raw_data
 
 
+@pytest.mark.parametrize("ms, kw", [(100, {}), (100, dict(loop=True, gain_during_overlay=-6)), (300, dict(position=250))])
+def test_overlay_of_a_wav_that_stops_inside_its_last_frame(ms, kw):
+    def out(cls):
+        seg = cls(bytes(range(1, 201)) * 32, sample_width=2, frame_rate=8000, channels=2)
+        buf = io.BytesIO()
+        seg.export(buf, format="wav")
+        cut = cls.from_file(io.BytesIO(buf.getvalue()[:-3]), format="wav")
+        assert len(cut.raw_data) % 4
+        return (seg * 2)[:ms].overlay(cut, **kw).raw_data, cut.overlay(seg[:ms // 2]).raw_data
+    assert out(AudioSegment) == out(pydub.AudioSegment)
+
+
 def test_overlay_with_an_empty_clip():
     base = clip(300)
     assert base.overlay(base[:0], loop=True).raw_data == base.raw_data

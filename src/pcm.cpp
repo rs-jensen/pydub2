@@ -289,8 +289,9 @@ void lin2lin(std::string_view data, size_t width, size_t new_width, const Alloc 
 
 void mix(std::string_view head, std::string_view tail, std::string_view over, size_t width, size_t n, bool gain, double factor,
          const Alloc &alloc) {
-    check(tail, width);
-    check(over, width);
+    // like in pydub only what is mixed has to be whole, a cut last frame past it does no harm
+    check(tail.substr(0, n), width);
+    check(over.substr(0, n), width);
     if (n > tail.size() || n % width || (n && over.empty())) {
         throw std::invalid_argument("bad length to mix");
     }
