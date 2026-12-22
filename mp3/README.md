@@ -10,6 +10,8 @@ The wheel holds only `libmp3lame` (LAME 3.100, encoder only) and has no Python e
 
 `pydub2_mp3.path()` gives the path to the library.
 
+Nuitka leaves the library out of a standalone app, add `--include-data-files="$(python -c "import pydub2_mp3; print(pydub2_mp3.path())")"=pydub2_mp3/`.
+
 ## Building with the system LAME
 
 To build without downloading LAME, for example for a distro package, set `PYDUB2_SYSTEM_LIBS=ON`. Then nothing is built: the package only records where the system `libmp3lame` is, and `pydub2_mp3.path()` returns that path. You need the LAME development files (`apt install libmp3lame-dev` on Debian and Ubuntu).

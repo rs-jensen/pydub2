@@ -35,8 +35,11 @@ Issues = "https://github.com/rs-jensen/pydub2/issues"
 Changelog = "https://github.com/rs-jensen/pydub2/blob/main/CHANGELOG.md"
 Documentation = "https://github.com/rs-jensen/pydub2/blob/main/compat/README.md"
 
+[project.entry-points.pyinstaller40]
+hook-dirs = "pydub2_compat_pyinstaller:hook_dirs"
+
 [tool.hatch.build.targets.wheel]
-include = ["pydub2_compat.py"]
+include = ["pydub2_compat.py", "pydub2_compat_pyinstaller"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "pydub2_compat.pth" = "pydub2_compat.pth"
