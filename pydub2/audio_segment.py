@@ -389,9 +389,9 @@ def _aiff_head(pcm, rate, channels):
 
 
 def _aiff_big_endian(pcm):
-    out = bytearray(pcm)
-    out[0::2], out[1::2] = pcm[1::2], pcm[0::2]
-    return out
+    out = array.array("h", pcm)
+    out.byteswap()
+    return memoryview(out).cast("B")
 
 
 AUDIO_FILE_EXT_ALIASES = {
@@ -984,6 +984,13 @@ class AudioSegment(object):
         being returned by an operation that would alters the current one,
         since AudioSegment objects are immutable.
         """
+        if type(self) is AudioSegment and type(data) is bytes and not overrides and self.sample_width != 3:
+            # what the rest of this and __init__ come to, slicing in a loop spends most of its time there
+            out = AudioSegment.__new__(AudioSegment)
+            out.__dict__.update(sample_width=self.sample_width, frame_rate=self.frame_rate, channels=self.channels,
+                                frame_width=self.frame_width, _data=data)
+            return out
+
         # accept lists of data chunks
         if isinstance(data, list):
             data = b''.join(data)
