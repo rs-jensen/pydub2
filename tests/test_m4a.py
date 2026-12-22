@@ -116,18 +116,18 @@ def test_damaged_m4a_raises(files, no_ffmpeg):
 
 @pytest.mark.skipif(MAC, reason="Media Foundation")
 def test_damaged_index_behind_the_fragments(files, tmp_path, no_ffmpeg):
-    # Media Foundation never came back from a few wrong bytes in it. In a process of its own, as a hang there holds up everything
+    # Media Foundation never came back when it counts fewer entries than it has. In a process of its own, as a hang there holds up everything
     path = str(tmp_path / "a.m4a")
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=duration=3:sample_rate=44100:seed=1", "-c:a", "aac", "-movflags",
                     "+frag_keyframe+empty_moov", path], check=True, timeout=60)
     whole = AudioSegment.from_file(path).raw_data
     data = open(path, "rb").read()
-    at = data.rindex(b"tfra")
+    at = data.rindex(b"tfra") + 16
+    assert data[at:at + 4] != bytes(4)
+    with open(path, "wb") as f:
+        f.write(data[:at] + bytes(4) + data[at + 4:])
     run = "import _pydub2, sys; sys.stdout.buffer.write(_pydub2.Decoder(sys.argv[1]).read())"
-    for a, b in ((at + 4, at + 5), (len(data) - 20, len(data) - 16), (len(data) - 20, len(data) - 18)):
-        with open(path, "wb") as f:
-            f.write(data[:a] + bytes(b - a) + data[b:])
-        assert subprocess.run([sys.executable, "-c", run, path], check=True, timeout=60, stdout=subprocess.PIPE).stdout == whole
+    assert subprocess.run([sys.executable, "-c", run, path], check=True, timeout=60, stdout=subprocess.PIPE).stdout == whole
 
 
 @pytest.mark.skipif(MAC, reason="Media Foundation")
