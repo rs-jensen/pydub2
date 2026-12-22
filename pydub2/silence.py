@@ -283,8 +283,7 @@ def detect_leading_silence(sound: AudioSegment, silence_threshold: float = -50.0
     chunk_size - chunk size for interating over the segment in ms
     """
     trim_ms = 0 # ms
-    if chunk_size <= 0: # to avoid infinite loop, also under python -O
-        raise ValueError("chunk_size must be above 0")
+    assert chunk_size > 0 # to avoid infinite loop
     while sound[trim_ms:trim_ms+chunk_size].dBFS < silence_threshold and trim_ms < len(sound):
         trim_ms += chunk_size
 

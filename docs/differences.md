@@ -23,7 +23,6 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 - `stream` raises `CouldntDecodeError` for a wav with an odd chunk that has no pad byte after it. `from_file` reads such a file like pydub does.
 - ffmpeg cannot read some wav from a pipe that has no whole frame and an odd chunk without its pad byte or a chunk after the data, so pydub raises `CouldntDecodeError` for them. pydub2 reads them.
 - A wav with a sample rate or a channel count of 0 raises `CouldntDecodeError`. pydub reads such a wav path whole into a segment that `len` cannot measure, and otherwise raises, not always `CouldntDecodeError`.
-- `detect_leading_silence` with a `chunk_size` of 0 or less raises `ValueError`, where pydub raises `AssertionError`.
 
 ### How the samples differ
 
