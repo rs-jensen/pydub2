@@ -129,7 +129,7 @@ class _Mp3:
 class _Pipe:
     # every other format, ffmpeg gets the pcm as it comes
     def __init__(self, converter, rate, channels, width, format, bitrate, tags, cover):
-        why = None if format != "mp3" or _mp3.available() else "mp3, or pip install pydub2-mp3,"
+        why = None if format != "mp3" or _mp3.available() else "mp3 without pydub2-mp3"
         exe = _ffmpeg.find(converter)
         if exe is None:
             text, hint = _ffmpeg.missing(converter, why or format)

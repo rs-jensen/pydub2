@@ -250,6 +250,10 @@ def test_no_ffmpeg(tmp_path, monkeypatch):
     with pytest.raises(FileNotFoundError, match="m4b"):
         with AudioSegment.writer(tmp_path / "a.m4b") as out:
             out.write(sound(100))
+    monkeypatch.setattr(_mp3, "available", lambda: False)
+    with pytest.raises(FileNotFoundError, match="needs it for mp3 without pydub2-mp3. install ffmpeg"):
+        with AudioSegment.writer(tmp_path / "a.mp3") as out:
+            out.write(sound(100))
     assert os.listdir(tmp_path) == []
 
 
