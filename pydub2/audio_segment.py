@@ -2014,7 +2014,7 @@ class AudioSegment(object):
 
         loop (optional bool):
             Loop seg as many times as necessary to match this segment's length.
-            Overrides loops param.
+            Overrides times.
 
         times (optional int):
             Loop seg the specified number of times or until it matches this
@@ -2146,7 +2146,7 @@ class AudioSegment(object):
 
         end (int):
             default = end of the segment
-            when in this segment to start fading in milliseconds
+            when in this segment to stop fading in milliseconds
 
         duration (int):
             default = until the end of the audio segment
