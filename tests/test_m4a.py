@@ -183,7 +183,8 @@ def like_ffmpeg(path, monkeypatch, off=1, refuse=False, pad=1024):
         a, b = whole.get_array_of_samples(), want.get_array_of_samples()
         # an older ffmpeg leaves the padding of the last packet on
         assert abs(len(a) - len(b)) <= pad * whole.channels
-        assert max(abs(x - y) for x, y in zip(a, b)) <= off
+        bad = [i for i, (x, y) in enumerate(zip(a, b)) if abs(x - y) > off]
+        assert not bad, (len(bad), bad[0], bad[-1], len(a), len(b), whole.channels)
         end = len(whole) - 300
         for at in (100, end // 2, end):
             at -= at % 10  # a whole number of frames at 44100

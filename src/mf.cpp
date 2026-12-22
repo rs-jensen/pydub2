@@ -310,7 +310,16 @@ MfReader *mf_open(const MfIo &io, bool adts) {
     t->GetGUID(MF_MT_SUBTYPE, &sub);
     t->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &ch);
     t->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate);
+    // 12 bytes about the format, then the AudioSpecificConfig of the file
+    UINT8 c[64] = {};
+    UINT32 n = 0;
+    t->GetBlob(MF_MT_USER_DATA, c, sizeof(c), &n);
     drop(t);
+    // shortcut: HE-AAC goes to ffmpeg, Media Foundation gives it without treble and stereo at half the rate. The config
+    // names it as its type (5 or 29) or behind the one of plain AAC
+    if (c[12] >> 3 == 5 || c[12] >> 3 == 29 || (c[14] == 0x56 && c[15] == 0xe5 && c[16] & 0x80)) {
+        fail();
+    }
     // shortcut: ALAC goes to ffmpeg, Windows has a decoder for it only on some editions and it is not tested here
     if (sub != MFAudioFormat_AAC) {
         fail();

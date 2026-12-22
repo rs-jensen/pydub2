@@ -2248,6 +2248,11 @@ struct Windows : Dec {
         }
         int base = 0;
         uint64_t blocks = adts ? adts_blocks(&in, &base) : 0;
+        // shortcut: an aac file does not say that it is HE-AAC, whose headers give half the rate, so up to 24000 it goes to
+        // ffmpeg. Look in the packets if people miss plain AAC at those rates
+        if (adts && base <= 24000) {
+            fail();
+        }
         seek_to(&in, 0);
         MfIo io{&in, in_read, seek_cb, in.len};
         r = mf_open(io, adts);
@@ -2274,9 +2279,8 @@ struct Windows : Dec {
             mf_trim(r, first, last == UINT64_MAX ? 0 : last - first, shift, counted);
             mf_info(r, &rate, &channels, &width, &frames);
         }
-        if (adts && base) {
-            // the rate of HE-AAC is twice that of its headers, and so are the frames
-            mf_trim(r, 0, blocks * 1024 * (uint64_t)rate / (uint64_t)base, 0, true);
+        if (adts) {
+            mf_trim(r, 0, blocks * 1024, 0, true);
             mf_info(r, &rate, &channels, &width, &frames);
         }
         // the duration comes from the header, which a damaged file can make up
