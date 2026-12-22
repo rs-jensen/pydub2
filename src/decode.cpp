@@ -1223,14 +1223,18 @@ static int64_t vorbis_len(Input &in, std::vector<Page> &pages) {
             break;
         }
         const uint8_t *buf = (const uint8_t *)pg.data();
-        // ffmpeg drops a page cut off by the end of the file and ends there
-        if (r < 0 && in.pos == in.len) {
-            break;
-        }
         // junk after the last page ends the file. a broken page with more pages after it is damage, ffmpeg looks for
         // the next page and keeps decoding, stb would stop there and drop the rest
         if (r < 0) {
-            return id_after(in, at, "OggS") ? -2 : -1;
+            // ffmpeg drops a page cut off by the end of the file and ends there, unless it runs over another page
+            bool cut = in.pos == in.len;
+            if (id_after(in, at + cut, "OggS")) {
+                return -2;
+            }
+            if (cut) {
+                break;
+            }
+            return -1;
         }
         if (page && (memcmp(buf + 14, serial, 4) || buf[5] & 2)) {
             return -2;
@@ -1497,11 +1501,11 @@ struct Vorbis : Dec {
             if (sync) {
                 sync = 0;
                 int64_t loc = stb_vorbis_get_sample_offset64(v);
-                if (loc < 0) {
+                pos = (uint64_t)loc + shift - nk;
+                if (loc < 0 || pos > target) {
                     restart(); // damage, count from the start
                     continue;
                 }
-                pos = (uint64_t)loc + shift - nk;
             }
             size_t c = channels;
             left.resize(nk * c);

@@ -1099,6 +1099,34 @@ def test_flac_with_a_short_other_kind_joined_on():
             _pydub2.decode(first + other)
 
 
+def ogg_pages(m):
+    return [x.start() for x in re.finditer(b"OggS\0", m)] + [len(m)]
+
+
+def test_vorbis_seek_over_two_damaged_pages():
+    # it landed behind both, half a second or more too late
+    m = bytearray(_pydub2.encode(random.Random(1).randbytes(RATE * 2 * 8), RATE, 1, 2, "ogg"))
+    p = ogg_pages(m)
+    for k in (4, 5):
+        m[p[k] + 22] ^= 1
+    whole = _pydub2.decode(bytes(m))[0]
+    d = _pydub2.Decoder(bytes(m))
+    for at in range(0, len(whole) // 4 - 1000, RATE // 5):
+        d.seek(at)
+        assert d.read(1000) == whole[at * 4:(at + 1000) * 4], at
+
+
+def test_vorbis_page_that_runs_over_the_last_one():
+    # a piece missing near the end: the page before it took in the pages behind it, and they were left out
+    m = _pydub2.encode(random.Random(1).randbytes(RATE * 2 * 3), RATE, 1, 2, "ogg")
+    p = ogg_pages(m)
+    k = max(range(2, len(p) - 2), key=lambda i: p[i + 1] - p[i])
+    last = len(m) - (p[k + 1] - p[k]) // 2
+    end = m[p[-2]:] if p[-2] >= last else m[p[-2]:p[-2] + 200]
+    with pytest.raises(RuntimeError):
+        _pydub2.decode(m[:p[k] + 300] + end)
+
+
 def pcm_wav(data, rate=48000, channels=2, bits=16, fmt_tag=1):
     align = channels * bits // 8
     return (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " +
