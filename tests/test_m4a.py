@@ -169,7 +169,7 @@ def ffmpeg(*args):
     subprocess.run(["ffmpeg", "-y", "-v", "error", *args], check=True, timeout=60)
 
 
-def like_ffmpeg(path, monkeypatch, off=1, refuse=False, pad=1024):
+def like_ffmpeg(path, monkeypatch, off=1, refuse=False, pad=1024, head=0):
     # the same sound at the same place as ffmpeg gives, or with refuse an error that asks for ffmpeg
     want = ffmpeg_reads(path)
     with monkeypatch.context() as m:
@@ -183,7 +183,7 @@ def like_ffmpeg(path, monkeypatch, off=1, refuse=False, pad=1024):
         a, b = whole.get_array_of_samples(), want.get_array_of_samples()
         # an older ffmpeg leaves the padding of the last packet on
         assert abs(len(a) - len(b)) <= pad * whole.channels
-        bad = [i for i, (x, y) in enumerate(zip(a, b)) if abs(x - y) > off]
+        bad = [i for i, (x, y) in enumerate(zip(a, b)) if abs(x - y) > off and i >= head * whole.channels]
         assert not bad, (len(bad), bad[0], bad[-1], len(a), len(b), whole.channels)
         end = len(whole) - 300
         for at in (100, end // 2, end):
@@ -218,7 +218,8 @@ def test_cut_aac_starts_where_the_edit_says(files, tmp_path, monkeypatch, no_ima
     path, one = str(tmp_path / "a.mp4"), str(tmp_path / "one.m4a")
     ffmpeg("-i", files["wav"], "-c:a", "aac", "-aac_pns", "0", one)
     ffmpeg(*(args if args[0] == "-ss" else []), "-i", one, "-c", "copy", *(args if args[0] != "-ss" else []), path)
-    like_ffmpeg(path, monkeypatch)
+    # the first packet needs the one before the cut, Media Foundation fills that in differently
+    like_ffmpeg(path, monkeypatch, head=0 if MAC else 1024)
 
 
 def test_an_edit_far_into_the_file(files, tmp_path, monkeypatch, no_imageio_ffmpeg):
