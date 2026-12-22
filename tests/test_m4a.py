@@ -114,6 +114,35 @@ def test_damaged_m4a_raises(files, no_ffmpeg):
         AudioSegment.from_file(__import__("io").BytesIO(data[:600]), format="m4a")
 
 
+@pytest.mark.skipif(MAC, reason="Media Foundation")
+def test_damaged_index_behind_the_fragments(files, tmp_path, no_ffmpeg):
+    # Media Foundation never came back from a few wrong bytes in it. In a process of its own, as a hang there holds up everything
+    path = str(tmp_path / "a.m4a")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=duration=3:sample_rate=44100:seed=1", "-c:a", "aac", "-movflags",
+                    "+frag_keyframe+empty_moov", path], check=True, timeout=60)
+    whole = AudioSegment.from_file(path).raw_data
+    data = open(path, "rb").read()
+    at = data.rindex(b"tfra")
+    run = "import _pydub2, sys; sys.stdout.buffer.write(_pydub2.Decoder(sys.argv[1]).read())"
+    for a, b in ((at + 4, at + 5), (len(data) - 20, len(data) - 16), (len(data) - 20, len(data) - 18)):
+        with open(path, "wb") as f:
+            f.write(data[:a] + bytes(b - a) + data[b:])
+        assert subprocess.run([sys.executable, "-c", run, path], check=True, timeout=60, stdout=subprocess.PIPE).stdout == whole
+
+
+@pytest.mark.skipif(MAC, reason="Media Foundation")
+def test_seek_behind_damage_is_not_empty(files, tmp_path, no_ffmpeg):
+    path = str(tmp_path / "a.m4a")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=8", "-c:a", "aac", "-movflags", "+faststart", path], check=True)
+    data = open(path, "rb").read()
+    with open(path, "wb") as f:
+        f.write(data[:len(data) // 2] + bytes(len(data) - len(data) // 2))
+    try:
+        assert len(AudioSegment.from_file(path, start_second=6)) == len(AudioSegment.from_file(path)[6000:])
+    except FileNotFoundError as e:
+        assert "ffmpeg" in str(e)
+
+
 def test_aac_of_silence_and_then_sound_keeps_its_end(tmp_path, monkeypatch, no_imageio_ffmpeg):
     # the frames of silence are a few bytes, a length guessed from the first ones is far off
     from pydub2.generators import WhiteNoise

@@ -2575,8 +2575,23 @@ struct Windows : Dec {
         if (adts && base <= 24000) {
             fail();
         }
+        // one wrong byte in the index behind the fragments (mfra) and Media Foundation never comes back. Nothing here needs
+        // it, so the file ends before it. In a file too broken to find it, only its last box (mfro) says it is there
+        uint64_t len = in.len, at = 0, was = 1;
+        Box b;
+        uint8_t tail[16];
+        while (!adts && at != was) {
+            was = at;
+            if (next_box(&in, &at, in.len, "mfra", &b)) {
+                len = b.body - 8;
+                break;
+            }
+        }
+        if (!adts && len == in.len && read_at(&in, len - 16, tail, 16) && !memcmp(tail + 4, "mfro", 4)) {
+            fail();
+        }
         seek_to(&in, 0);
-        MfIo io{&in, in_read, seek_cb, in.len};
+        MfIo io{&in, in_read, seek_cb, len};
         r = mf_open(io, adts);
         mf_info(r, &rate, &channels, &width, &frames);
         if (!adts) {
