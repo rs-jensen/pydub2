@@ -141,6 +141,20 @@ def test_silence_with_a_partial_last_frame(frames, extra):
     assert run(AudioSegment, silence) == run(OldSegment, old_silence)
 
 
+def test_a_subclass_with_its_own_rms_gets_pydubs_ranges():
+    # those take the slow path
+    class Sub(AudioSegment):
+        rms = property(lambda self: AudioSegment.rms.fget(self))
+
+    r = np.random.default_rng(3)
+    for i in range(60):
+        loud = np.repeat(r.random(25) < 0.3, 10)  # 250 ms with blips of 10
+        data = (loud * r.integers(2000, 9000, 250)).astype("<i2").tobytes()
+        args = int(r.integers(1, 40)), -30, int(r.integers(1, 15))
+        kw = dict(sample_width=2, frame_rate=1000, channels=1)
+        assert silence.detect_silence(Sub(data, **kw), *args) == old_silence.detect_silence(OldSegment(data, **kw), *args), args
+
+
 def check_packed(seg, speech, max_len, keep_silence):
     got = silence.split_on_speech(seg, keep_silence, return_ranges=True, max_len=max_len)
     covered, at = set(), 0
@@ -181,6 +195,9 @@ def test_split_on_speech_max_len_breaks_at_the_longest_pause(monkeypatch):
     speech[:] = [[1000, 4000]]
     ranges = check_packed(seg, speech, 1000, 100)
     assert (ranges[0][0], ranges[-1][1]) == (900, 4100)
+    # speech that fits without its padding is not cut for it, each side gets half of what is left
+    speech[:] = [[1000, 1900]]
+    assert check_packed(seg, speech, 1000, 100) == [(950, 1950)]
 
 
 def test_split_on_speech_max_len():

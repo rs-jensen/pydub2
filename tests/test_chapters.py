@@ -88,6 +88,8 @@ def test_many(tmp_path):
     for name in ("a.mp3", "a.m4b"):
         for path in both(tmp_path / name, many):
             assert pydub2.read_chapters(path) == many
+            # a table of contents takes 255, the 256th is the first in the next one
+            assert name != "a.mp3" or path.read_bytes().count(b"chp255\0") == 2
 
 
 def test_no_chapters_changes_nothing(tmp_path, way):
@@ -120,9 +122,9 @@ def test_mp4_starts_at_zero(tmp_path):
 
 
 @needs_lame
-def test_mp3_keeps_gaps_and_has_limits(way):
-    chapters = [(700, 1000, "a"), (1500, 2000, "b")]
-    assert pydub2.read_chapters(seg.export(format="mp3", chapters=chapters)) == chapters
+def test_mp3_keeps_gaps_and_has_limits(tmp_path, way):
+    for path in both(tmp_path / "a.mp3", [(700, 1000, "a"), (1500, 9000, "past the end"), (9000, 9500, "gone")]):
+        assert pydub2.read_chapters(path) == [(700, 1000, "a"), (1500, 3000, "past the end")]
     for bad in ([(0, 2 ** 32, "a")], [(0, 1, "a" * (1 << 27))], [(i, i + 1, "") for i in range(255 * 255 + 1)]):
         with pytest.raises(CouldntEncodeError):
             _mp3.chapter_tag(io.BytesIO(), bad)

@@ -48,6 +48,10 @@ def test_bass_and_treble(gain, width):
         assert abs(gain_at(seg, out, at) - gain) < 0.4
         assert abs(gain_at(seg, out, other)) < 0.2
         assert abs(gain_at(seg, out, mid) - gain / 2) < 0.5
+        # an octave past the middle the slope is that of the cookbook's analog shelf with a slope of 1
+        a, s = 10 ** (gain / 40), 2j
+        want = 20 * np.log10(abs(a * (s * s + (2 * a) ** 0.5 * s + a) / (a * s * s + (2 * a) ** 0.5 * s + 1)))
+        assert abs(gain_at(seg, out, mid * 2 if out is low else mid / 2) - want) < 0.2
         assert len(out.raw_data) == len(seg.raw_data)
 
 

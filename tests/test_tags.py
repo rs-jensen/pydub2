@@ -423,8 +423,8 @@ def test_id3_of_ffmpeg(tmp_path, monkeypatch, name, version, v1):
         pytest.skip(CANT)
     args = [x for k, v in sets[name].items() for x in ("-metadata", "%s=%s" % (k, v))]
     p = str(tmp_path / "a.mp3")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", *args, "-id3v2_version", version,
-                    "-write_id3v1", v1, p], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", "-ac", "2", *args, "-id3v2_version",
+                    version, "-write_id3v1", v1, p], check=True)  # of a stereo file ffprobe gives the encoder too
     same_as_ffprobe(p, monkeypatch)
 
 
