@@ -415,6 +415,17 @@ def test_alac_cut_and_joined(files, tmp_path, no_ffmpeg):
     assert AudioSegment.from_file(path, start_second=3, duration=0.5).raw_data == (wav * 3)[3000:3500].raw_data
 
 
+@pytest.mark.skipif(not MAC, reason="ALAC goes to ffmpeg on Windows")
+def test_alac_with_the_padding_tag_of_another_length(files, tmp_path, no_ffmpeg):
+    # afconvert writes the tag for ALAC too, and a joined file that kept the one of the first part ended after that part
+    path = str(tmp_path / "a.m4a")
+    ffmpeg("-i", files["wav"], "-c:a", "alac", path)
+    want = AudioSegment.from_file(path)
+    with_smpb(path, 0, 0, 20000)
+    assert AudioSegment.from_file(path).raw_data == want.raw_data
+    assert b"".join(c.raw_data for c in AudioSegment.stream(path, 77)) == want.raw_data
+
+
 def test_joined_aac_of_two_rates_goes_to_ffmpeg(files, tmp_path, no_ffmpeg):
     # all of it was read at the rate of the first
     other = str(tmp_path / "b.aac")

@@ -2409,7 +2409,9 @@ struct Apple : Dec {
         if (aac && m.tagged(f.mSampleRate) && t.mPrimingFrames == (SInt64)m.front) {
             return;
         }
-        uint64_t first, last, all = aac || !table ? packets * f.mFramesPerPacket : (uint64_t)(t.mPrimingFrames + t.mNumberValidFrames);
+        // the table of ALAC comes from the tag too, and in a joined file that can be the one of the first part
+        bool stale = m.tag && !m.frag && m.total * f.mSampleRate / m.scale > (double)m.front + (double)m.valid + m.back + f.mFramesPerPacket;
+        uint64_t first, last, all = aac || !table || stale ? packets * f.mFramesPerPacket : (uint64_t)(t.mPrimingFrames + t.mNumberValidFrames);
         m.range(f.mSampleRate, aac ? f.mFramesPerPacket : 0, &first, &last);
         last = std::min(all, last);
         if ((all && first >= last) || first > INT32_MAX) {
