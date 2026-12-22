@@ -172,11 +172,11 @@ def test_mediainfo_without_ffprobe(tmp_path, monkeypatch):
 def test_mediainfo_of_m4a_without_ffprobe(tmp_path, monkeypatch):
     path = tmp_path / "a.m4a"
     make(path, "-c:a", "aac")
-    want = pydub.utils.mediainfo_json(str(path))["streams"][0]
+    want = pydub.utils.mediainfo_json(str(path))["streams"][0], pydub.utils.mediainfo(str(path))
     no_ffprobe(monkeypatch)
-    for got in (utils2.mediainfo_json(str(path))["streams"][0], utils2.mediainfo(str(path))):
+    for got, theirs in zip((utils2.mediainfo_json(str(path))["streams"][0], utils2.mediainfo(str(path))), want):
         assert got["codec_name"] == "aac"
-        assert str(got["bits_per_sample"]) == str(want["bits_per_sample"])
+        assert got["bits_per_sample"] == theirs["bits_per_sample"]
 
 
 def test_mediainfo_chunks_and_tags_without_ffprobe(tmp_path, monkeypatch):
