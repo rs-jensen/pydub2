@@ -216,6 +216,21 @@ def test_fade_without_a_position_takes_the_whole_segment(ms, given):
     assert seg.fade(to_gain=-6, **given).raw_data == want.raw_data
 
 
+@pytest.mark.parametrize("given", [dict(start=-100000), dict(end=-100000)])
+def test_fade_without_a_position_stays_inside_the_segment(given):
+    # a fade longer than the audio was made here, and start=-10**9 never came back
+    seg = clip(AudioSegment, 2, 1, 8000, 8000)
+    inside = {k: 0 for k in given}
+    assert seg.fade(to_gain=-6, **given).raw_data == seg.fade(to_gain=-6, **inside).raw_data
+
+
+@pytest.mark.parametrize("ms", [50, 1000])
+def test_fade_from_before_the_beginning_to_a_given_end_is_pydubs(ms):
+    kw = dict(to_gain=-6, start=-3 * ms, end=ms // 2)
+    seg = clip(AudioSegment, 2, 1, ms * 8, 8000)
+    assert outcome(lambda: seg.fade(**kw)) == outcome(lambda: clip(pydub.AudioSegment, 2, 1, ms * 8, 8000).fade(**kw))
+
+
 @pytest.mark.parametrize("width", [1, 2, 4])
 def test_gain_to_a_target_on_silence(width):
     # what everybody writes to match a loudness, dBFS of silence is -inf

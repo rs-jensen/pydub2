@@ -2118,10 +2118,11 @@ class AudioSegment(object):
         if duration is not None and duration < 0:
             raise InvalidDuration("duration must be a positive integer")
 
-        if duration is None:
-            # the documented defaults, pydub raises TypeError when one of the two is left out
-            start = 0 if start is None else start
-            end = len(self) if end is None else end
+        if duration is None and (start is None or end is None):
+            # the documented defaults, pydub raises TypeError when one of the two is left out. the one that is given stays
+            # inside the audio, or start=-10**9 is a fade of 10**9 ms
+            start = 0 if start is None else max(start, 0)
+            end = len(self) if end is None else max(end, 0)
 
         if duration:
             if start is not None:
