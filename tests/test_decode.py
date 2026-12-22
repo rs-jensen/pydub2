@@ -1103,6 +1103,22 @@ def ogg_pages(m):
     return [x.start() for x in re.finditer(b"OggS\0", m)] + [len(m)]
 
 
+def test_opus_seek_over_damage():
+    # the seek failed on the broken page and the part came out empty
+    m = _pydub2.encode(random.Random(1).randbytes(48000 * 2 * 8), 48000, 1, 2, "opus")
+    p = ogg_pages(m)
+    failed = 0
+    for page in range(3, len(p) - 2):
+        d = _pydub2.Decoder(m[:p[page] + 500] + bytes(9) + m[p[page] + 509:])
+        for sec in range(7):
+            try:
+                d.seek(sec * 48000 + 24000)
+                assert len(d.read(4800)) == 4800 * 4, (page, sec)
+            except RuntimeError:
+                failed += 1
+    assert failed
+
+
 def test_vorbis_seek_over_two_damaged_pages():
     # it landed behind both, half a second or more too late
     m = bytearray(_pydub2.encode(random.Random(1).randbytes(RATE * 2 * 8), RATE, 1, 2, "ogg"))

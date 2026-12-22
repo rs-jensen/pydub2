@@ -1645,6 +1645,10 @@ struct Opus : Dec {
         // libopus needs about half a second to decode the same bits as a read from the start, give it two
         uint64_t back = std::min<uint64_t>(to, 96000);
         end = op_pcm_seek(of, (ogg_int64_t)(to - back)) != 0;
+        // past the end is the end, anything else is damage on the way there
+        if (end && to - back <= frames) {
+            fail();
+        }
         std::vector<char> tmp(4096 * channels * 4);
         while (back && !end) {
             size_t k = read(tmp.data(), (size_t)std::min<uint64_t>(back, 4096));
