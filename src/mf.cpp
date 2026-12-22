@@ -320,6 +320,10 @@ MfReader *mf_open(const MfIo &io, bool adts) {
     if (c[12] >> 3 == 5 || c[12] >> 3 == 29 || (c[14] == 0x56 && c[15] == 0xe5 && c[16] & 0x80)) {
         fail();
     }
+    // up to 24000 it can also be in the packets alone, only a config that says it is not there tells
+    if (!adts && rate <= 24000 && !(c[14] == 0x56 && c[15] == 0xe5)) {
+        fail();
+    }
     // shortcut: ALAC goes to ffmpeg, Windows has a decoder for it only on some editions and it is not tested here
     if (sub != MFAudioFormat_AAC) {
         fail();

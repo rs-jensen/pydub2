@@ -17,7 +17,7 @@ What changed in each release.
 - `pydub2.read_chapters(path)` gives the chapters of an mp3, m4a, m4b or mp4 file, and `export` and `writer` write them with `chapters`. With `writer` the list can grow while the file is written.
 - `export("book.m4b")` and `export("book.mp4")` without a `format` write m4b and mp4, where they wrote mp3 data.
 - `silence.detect_speech` also takes the pieces of `AudioSegment.stream(path)`, so a recording of any length is gone through in little memory. The ranges are the same as on the whole file.
-- On macOS without ffmpeg, m4a, m4b, mp4, aac and caf (AAC and ALAC, mono and stereo) are read with the decoders macOS has, and `stream` reads them there with or without ffmpeg. ALAC gives exactly the samples that were encoded, AAC within 1 of it for most files. With ffmpeg, `from_file` still uses it, as its AAC decoder gives the same bytes on every load.
+- On macOS without ffmpeg, m4a, m4b, mp4, aac and caf (AAC and ALAC, mono and stereo) are read with the decoders macOS has, and `stream` reads them there with or without ffmpeg. ALAC gives exactly the samples that were encoded, AAC within 1 of it for most files. An aac file with an id3 tag in front, like a radio rip, loads too. With ffmpeg, `from_file` still uses it, as its AAC decoder gives the same bytes on every load.
 - Windows without ffmpeg reads AAC in m4a, m4b, mp4 and aac files too, mono and stereo, with the decoder in Media Foundation. ALAC and HE-AAC still need ffmpeg there.
 
 ### Changed

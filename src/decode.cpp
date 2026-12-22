@@ -62,6 +62,7 @@ struct Input {
     FILE *f = NULL;
     const uint8_t *buf = NULL;
     uint64_t len = 0, pos = 0;
+    uint64_t base = 0; // where the audio starts in f, behind a tag
 };
 
 static size_t in_read(void *u, void *out, size_t n) {
@@ -92,7 +93,7 @@ static uint32_t le32(const uint8_t *p) {
 
 static bool in_seek(Input *in, int64_t off, int origin) {
     int64_t at = off + (origin == SEEK_SET ? 0 : origin == SEEK_CUR ? (int64_t)in->pos : (int64_t)in->len);
-    if (at < 0 || at > (int64_t)in->len || (in->f && fseeko(in->f, at, SEEK_SET))) {
+    if (at < 0 || at > (int64_t)in->len || (in->f && fseeko(in->f, (int64_t)in->base + at, SEEK_SET))) {
         return false;
     }
     in->pos = (uint64_t)at;
@@ -1855,6 +1856,14 @@ static bool child(Input *in, const Box &of, const char *type, Box *b) {
     return next_box(in, &at, of.end, type, b);
 }
 
+// faac writes its name into its first packet and starts with 1024 frames of nothing, which ffmpeg leaves out by that name
+static bool faac(Input *in, uint64_t at) {
+    char h[48] = {};
+    std::string s(h, seek_to(in, at) ? in_read(in, h, sizeof(h)) : 0);
+    size_t p = s.find("libfaac ");
+    return p != std::string::npos && p + 8 < s.size() && s[p + 8] >= '0' && s[p + 8] <= '9';
+}
+
 // What an mp4 says about the packets of its sound track: which part of them is the sound. AudioToolbox and Media
 // Foundation read little of it or guess, so it is read here, as ffmpeg reads it
 struct Mp4 {
@@ -1863,6 +1872,7 @@ struct Mp4 {
     bool frag = false;                // in fragments, the packets are not all in stts
     bool odd = false;                 // packets of different lengths before the last one, as in joined files
     bool tag = false;                 // iTunSMPB
+    bool named = false;               // by faac
     uint64_t from = 0, dur = 0, front = 0, valid = 0;
     std::vector<std::pair<uint32_t, uint32_t>> stts; // packets, length of each
     double total = 0;
@@ -1914,6 +1924,12 @@ struct Mp4 {
             stts.push_back({be32(&b[i * 8]), be32(&b[i * 8 + 4])});
             total += (double)stts[i].first * stts[i].second;
             odd = odd || (stts[i].second != stts[0].second && (i + 1 < count || stts[i].first > 1));
+        }
+        // where the sound starts, co64 has it in 8 bytes
+        bool wide = child(in, stbl, "co64", &x);
+        size_t n = wide ? 16 : 12;
+        if ((wide || child(in, stbl, "stco", &x)) && x.end - x.body >= n && read_at(in, x.body, h, n)) {
+            named = faac(in, wide ? (uint64_t)be32(h + 8) << 32 | be32(h + 12) : be32(h + 8));
         }
         return edits(in, sound) && smpb(in, moov);
     }
@@ -1999,6 +2015,7 @@ struct Mp4 {
     // the frames of the sound, first to before last. last is UINT64_MAX for up to the end
     void range(double rate, uint32_t fpp, uint64_t *first, uint64_t *last) const {
         *first = edit ? frame((double)from, false, rate, fpp) : 0;
+        *first = named ? std::max<uint64_t>(*first, 1024) : *first;
         *last = frag ? UINT64_MAX : frame(edit && dur ? (double)from + (double)dur * scale / movie : total, true, rate, fpp);
     }
 
@@ -2070,6 +2087,7 @@ struct Apple : Dec {
     // in its last bits from run to run. ALAC comes as the integers it holds
     bool aac = true;
     bool joined = false; // ALAC packets of different lengths, AudioToolbox seeks as if they were all the same
+    bool probe = false;  // opened by hidden
     // the cut where AudioToolbox does not take one: frames before the start and frames left to read
     uint64_t lead = 0, left = UINT64_MAX;
 
@@ -2106,6 +2124,86 @@ struct Apple : Dec {
         return !AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &n, &count) && adts_blocks(&in, &r) > count + 1;
     }
 
+    bool packet(SInt64 i, std::vector<uint8_t> &p) {
+        UInt32 most = 0, n = sizeof(most), one = 1;
+        if (AudioFileGetProperty(file, kAudioFilePropertyPacketSizeUpperBound, &n, &most) || !most || most > 1 << 24) {
+            return false;
+        }
+        p.resize(n = most);
+        AudioStreamPacketDescription d{};
+        if (AudioFileReadPacketData(file, false, &n, &d, i, &one, p.data()) || one != 1 || n < d.mDataByteSize) {
+            return false;
+        }
+        p.resize(n);
+        return true;
+    }
+
+    // HE-AAC does not have to say in the header that it is, nor that it is stereo. AudioToolbox finds that out for ADTS
+    // only, so some packets from the start, the middle and the end are read that way. In files of an old encoder it leaves
+    // out the upper half and the stereo without an error, then there is nothing at all in the upper half
+    bool hidden(const AudioStreamBasicDescription &core, const AudioStreamBasicDescription &f, SInt64 packets) {
+        static const int rates[] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
+        if (probe || core.mSampleRate > 24000) {
+            return false;
+        }
+        const size_t taps = 63, most = 64 * 2048;
+        double fir[taps], sum = 0, high = 0, n_all = 0;
+        for (size_t k = 0; k < taps; k++) {
+            // a high pass from a bit above the middle on, windowed sinc
+            double x = (double)k - (taps - 1) / 2.0, pi = 3.14159265358979323846;
+            fir[k] = ((x ? -sin(pi * 0.56 * x) / (pi * x) : 1 - 0.56)) * (0.54 - 0.46 * cos(2 * pi * (double)k / (taps - 1)));
+        }
+        size_t i = 0, ch = core.mChannelsPerFrame;
+        while (i < 13 && rates[i] != core.mSampleRate) {
+            i++;
+        }
+        for (int part = 0; i < 13 && part < 3; part++) {
+            std::vector<uint8_t> all, p;
+            SInt64 from = std::max<SInt64>(0, packets - 64) * part / 2;
+            for (SInt64 k = from; k < std::min(packets, from + 64) && packet(k, p); k++) {
+                size_t n = p.size() + 7;
+                const uint8_t h[7] = {0xff, 0xf1, (uint8_t)(0x40 | i << 2 | ch >> 2), (uint8_t)(ch << 6 | n >> 11), (uint8_t)(n >> 3),
+                                      (uint8_t)(n << 5 | 0x1f), 0xfc};
+                all.insert(all.end(), h, h + 7);
+                all.insert(all.end(), p.begin(), p.end());
+            }
+            Apple d;
+            d.probe = true;
+            d.in.buf = all.data();
+            d.in.len = all.size();
+            d.init();
+            if (d.rate > f.mSampleRate) {
+                return true;
+            }
+            if (d.rate == core.mSampleRate) {
+                return false;
+            }
+            std::vector<int16_t> o(most * d.channels);
+            size_t n = d.read((char *)o.data(), most) / 2 / d.channels;
+            for (size_t k = 0; k < n; k++) {
+                // it gives two channels for mono too, then they are the same
+                if (d.channels > f.mChannelsPerFrame && abs(o[2 * k] - o[2 * k + 1]) > 2) {
+                    return true;
+                }
+                // the decoder starts in the middle of the sound, that clicks
+                if (k < 8192) {
+                    continue;
+                }
+                double v = o[k * d.channels], y = 0;
+                for (size_t j = 0; j < taps; j++) {
+                    y += fir[j] * o[(k - j) * d.channels];
+                }
+                sum += v * v;
+                high += y * y;
+            }
+            n_all += (double)(n - std::min<size_t>(n, 8192));
+        }
+        if (sum > n_all * 100 * 100 && high < n_all) {
+            return true;
+        }
+        return i == 13;
+    }
+
     // which part of the packets of an mp4 is sound. AudioToolbox makes up 2112 frames to leave out when it finds none or
     // does not like the edit, cuts joined files short and does not read the edit of ALAC
     void cut(const AudioStreamBasicDescription &f, SInt64 *count) {
@@ -2114,34 +2212,32 @@ struct Apple : Dec {
         AudioFilePacketTableInfo t{};
         UInt64 packets = 0;
         UInt32 a = sizeof(type), b = sizeof(t), c = sizeof(packets), d = sizeof(core);
-        if (AudioFileGetProperty(file, kAudioFilePropertyFileFormat, &a, &type)) {
+        if (AudioFileGetProperty(file, kAudioFilePropertyFileFormat, &a, &type) ||
+            AudioFileGetProperty(file, kAudioFilePropertyDataFormat, &d, &core)) {
             fail();
         }
-        if (type == kAudioFileAAC_ADTSType || type == kAudioFileCAFType) {
+        if (AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &c, &packets) || packets > (UInt64)1 << 40 ||
+            (aac && hidden(core, f, (SInt64)packets))) {
+            fail();
+        }
+        if (type == kAudioFileAAC_ADTSType) {
+            if (faac(&in, 0) && *count > 1024) {
+                lead = 1024;
+                *count = (SInt64)(left = (uint64_t)*count - lead);
+            }
+            return;
+        }
+        if (type == kAudioFileCAFType) {
             return;
         }
         Mp4 m;
-        if (!m.read(&in) || AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &c, &packets) || packets > (UInt64)1 << 40 ||
-            AudioFileGetProperty(file, kAudioFilePropertyDataFormat, &d, &core) || !core.mFramesPerPacket ||
-            f.mFramesPerPacket < core.mFramesPerPacket) {
-            fail();
-        }
-        // HE-AAC that says so only in its packets is read here without its treble, and as mono when it is stereo
-        if (aac && m.scale == 2 * f.mSampleRate) {
+        if (!m.read(&in) || !core.mFramesPerPacket || f.mFramesPerPacket < core.mFramesPerPacket) {
             fail();
         }
         // of a file cut off in its last packets AudioToolbox leaves out up to four whole ones, further in it refuses it
-        UInt32 most = 0, got = 0, one = packets > 0, e = sizeof(most);
-        if (one) {
-            if (AudioFileGetProperty(file, kAudioFilePropertyPacketSizeUpperBound, &e, &most) || !most || most > in.len) {
-                fail();
-            }
-            std::vector<char> last_one(got = most);
-            AudioStreamPacketDescription desc{};
-            if (AudioFileReadPacketData(file, false, &got, &desc, (SInt64)packets - 1, &one, last_one.data()) || one != 1 ||
-                got < desc.mDataByteSize) {
-                fail();
-            }
+        std::vector<uint8_t> p;
+        if (packets && !packet((SInt64)packets - 1, p)) {
+            fail();
         }
         // ALAC whose last packet is full has no table
         bool table = !AudioFileGetProperty(file, kAudioFilePropertyPacketTableInfo, &b, &t);
@@ -2301,6 +2397,7 @@ struct Windows : Dec {
         }
         int base = 0;
         uint64_t blocks = adts ? adts_blocks(&in, &base) : 0;
+        bool named = adts && faac(&in, 0);
         // shortcut: an aac file does not say that it is HE-AAC, whose headers give half the rate, so up to 24000 it goes to
         // ffmpeg. Look in the packets if people miss plain AAC at those rates
         if (adts && base <= 24000) {
@@ -2319,7 +2416,7 @@ struct Windows : Dec {
             uint32_t up = most != m.stts.end() && (double)most->second * rate / m.scale > 1536 ? 2 : 1;
             uint64_t first, last;
             m.range(rate, 1024 * up, &first, &last);
-            uint64_t shift = first;
+            uint64_t shift = m.edit ? m.frame((double)m.from, false, rate, 1024 * up) : 0;
             if (m.tagged(rate, up)) {
                 first = m.front * up;
                 last = first + m.valid * up;
@@ -2333,7 +2430,8 @@ struct Windows : Dec {
             mf_info(r, &rate, &channels, &width, &frames);
         }
         if (adts) {
-            mf_trim(r, 0, blocks * 1024, 0, true);
+            uint64_t first = named && blocks > 1 ? 1024 : 0;
+            mf_trim(r, first, blocks * 1024 - first, 0, true);
             mf_info(r, &rate, &channels, &width, &frames);
         }
         // the duration comes from the header, which a damaged file can make up
@@ -2363,7 +2461,27 @@ static bool flac_at(Input &in, uint64_t at) {
     return is;
 }
 
+#if defined(__APPLE__) || defined(_WIN32)
+// radio rips and podcasts put an id3v2 tag in front of aac (ADTS), which the decoders of the system do not skip
+static void behind_tag(Input &in) {
+    uint64_t at = mp3_id3(in);
+    uint8_t h[2];
+    if (at && read_at(&in, at, h, 2) && h[0] == 0xff && (h[1] & 0xf6) == 0xf0) {
+        in.len -= at;
+        if (in.f) {
+            in.base = at;
+        } else {
+            in.buf += at;
+        }
+    }
+    seek_to(&in, 0);
+}
+#endif
+
 static std::unique_ptr<Decoder> detect(Input in) {
+#if defined(__APPLE__) || defined(_WIN32)
+    behind_tag(in);
+#endif
     uint8_t h[512];
     size_t len = in_read(&in, h, sizeof(h));
     seek_to(&in, 0);
