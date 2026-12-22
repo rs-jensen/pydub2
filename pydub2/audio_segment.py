@@ -77,6 +77,8 @@ APPLE_FORMATS = {"m4a": ("m4a", "mp4", "m4b", "m4v", "mov", "3gp", "3g2", "ipod"
 
 # a subclass that has its own version of one of these builds its sums like pydub, through _spawn
 _SPAWN_HOOKS = ("__new__", "__init__", "__setattr__", "_data", "_spawn")
+# and with its own version of one of these it is sliced through __getitem__
+_SLICE_HOOKS = ("__getitem__", "_parse_position", "frame_count", "__len__", "_piece")
 
 
 def _hooked(cls, names=_SPAWN_HOOKS):
@@ -750,11 +752,49 @@ class AudioSegment(object):
             return d["_data"]
         datas = []
         while parts:
-            parts, data = parts
+            parts, data, _ = parts
             datas.append(data)
         d["_data"] = data = b"".join(reversed(datas))
         d.pop("_parts", None)
         return data
+
+    def _size(self):
+        """len(self._data), known without joining the parts of an append."""
+        d = self.__dict__
+        parts = None if "_data" in d else d.get("_parts")
+        return parts[2] if parts else len(self._data)
+
+    def _plus(self, parts, *more):
+        """A segment like this one from parts and then more, joined when _data is first read."""
+        for data in more:
+            parts = (parts, data, len(data) + (parts[2] if parts else 0))
+        cls = type(self)
+        out = cls.__new__(cls)  # type: ignore[call-overload]
+        out.__dict__.update(sample_width=self.sample_width, frame_rate=self.frame_rate, channels=self.channels,
+                            _parts=parts, frame_width=self.frame_width)
+        return out
+
+    def _cut_end(self, ms):
+        """(the parts of self[:-ms], self[-ms:]), or None when the parts have to be joined for it."""
+        if self.frame_rate < 2000 or _hooked(type(self), _SLICE_HOOKS + _SPAWN_HOOKS):
+            return None
+        fw, size = self.frame_width, self._size()
+        start, end = self._parse_position(-ms) * fw, self._parse_position(len(self)) * fw
+        if size % fw or not 0 <= start < min(size, end):
+            return None
+        d = self.__dict__
+        parts, tail = None if "_data" in d else d.get("_parts"), []
+        parts = parts or (None, self._data, size)
+        while parts and parts[2] > start:
+            before, data, stop = parts
+            keep = start - (stop - len(data))
+            if keep > 0:
+                before = (before, memoryview(data)[:keep], start)
+                data = memoryview(data)[keep:]
+            tail.append(data)
+            parts = before
+        # len is rounded to whole ms, a slice to the end is cut or filled up to that
+        return parts, self._spawn(b"".join(reversed(tail))[:end - start] + bytes(max(0, end - size)))
 
     def __reduce_ex__(self, protocol):
         # a copy or a pickle holds the bytes like in pydub, not the parts
@@ -1737,7 +1777,11 @@ class AudioSegment(object):
         if ms is not None:
             return ms * (self.frame_rate / 1000.0)
         else:
-            return float(len(self._data) // self.frame_width)
+            try:
+                size = len(self.__dict__["_data"])
+            except KeyError:
+                size = self._size()
+            return float(size // self.frame_width)
 
     def set_sample_width(self: _S, sample_width: int) -> _S:
         """The same audio with 1, 2, 3 or 4 bytes per sample. 3 is kept as 4, as in pydub."""
@@ -2019,15 +2063,11 @@ class AudioSegment(object):
             cls = type(seg1)
             if _hooked(cls):
                 return seg1._spawn(seg1._data + seg2._data)
-            # joined on first read of _data, so seg += chunk in a loop stays linear. _parts is (the parts before, the last one)
+            # joined on first read of _data, so seg += chunk in a loop stays linear. _parts is (the parts before, the last
+            # one, the size of it all)
             d = seg1.__dict__
             parts = None if "_data" in d else d.get("_parts")
-            if not parts:
-                parts = (None, seg1._data)
-            out = cls.__new__(cls)  # type: ignore[call-overload]
-            out.__dict__.update(sample_width=seg1.sample_width, frame_rate=seg1.frame_rate, channels=seg1.channels,
-                                _parts=(parts, seg2._data), frame_width=seg1.frame_width)
-            return out
+            return seg1._plus(parts, seg2._data) if parts else seg1._plus(None, seg1._data, seg2._data)
         elif crossfade > len(self):
             raise ValueError("Crossfade is longer than the original AudioSegment ({}ms > {}ms)".format(
                 crossfade, len(self)
@@ -2037,18 +2077,23 @@ class AudioSegment(object):
                 crossfade, len(seg)
             ))
 
+        cut = seg1._cut_end(crossfade)
         if equal_power:
-            a, b = bytes(seg1._piece(-crossfade, None)), bytes(seg2._piece(None, crossfade))
+            a, b = bytes(cut[1]._data if cut else seg1._piece(-crossfade, None)), bytes(seg2._piece(None, crossfade))
             # the two can differ by a frame, and the last one of a raw segment can be cut short
             n = min(len(a), len(b)) // seg1.frame_width * seg1.frame_width
             mix = a[:len(a) - n] + _pydub2.crossfade(a[len(a) - n:], b[:n], seg1.sample_width, seg1.channels) + b[n:]
         else:
-            xf = seg1[-crossfade:].fade(to_gain=-120, start=0, end=float('inf'))
+            xf = (cut[1] if cut else seg1[-crossfade:]).fade(to_gain=-120, start=0, end=float('inf'))
             xf *= seg2[:crossfade].fade(from_gain=-120, start=0, end=float('inf'))
             mix = xf._data
 
-        parts = [seg1._piece(None, -crossfade), mix, seg2._piece(crossfade, None)]
+        rest = seg2._piece(crossfade, None)
         # max_file_size held the result when it was read back from a temporary file, so it still does
+        if cut:
+            check_size((cut[0][2] if cut[0] else 0) + len(mix) + len(rest), limits())
+            return seg1._plus(cut[0], mix, rest)
+        parts = [seg1._piece(None, -crossfade), mix, rest]
         check_size(sum(map(len, parts)), limits())
         return seg1._spawn(data=parts)
 
@@ -2058,7 +2103,7 @@ class AudioSegment(object):
         if (type(start) is not int or type(duration) is not int or start < 0 or self.frame_rate < 500
                 or type(self.sample_width) is not int or type(self.channels) is not int
                 or self.frame_width != self.sample_width * self.channels or len(self._data) % self.frame_width
-                or _hooked(cls, ("__getitem__", "_parse_position", "frame_count", "__len__", "_piece") + _SPAWN_HOOKS)):
+                or _hooked(cls, _SLICE_HOOKS + _SPAWN_HOOKS)):
             return None
         try:
             to_power = db_to_float(to_gain)

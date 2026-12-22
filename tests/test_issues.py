@@ -413,6 +413,28 @@ def test_joined_segment_after_first_read_has_data_in_dict_and_no_parts(join):
     assert sorted(vars(x)) == sorted(vars(y))
 
 
+@pytest.mark.parametrize("rate, channels, width", [(44100, 2, 2), (11025, 1, 1), (22050, 6, 4), (1500, 1, 2)])
+def test_append_loop_with_crossfades_and_len_same_as_pydub(rate, channels, width):
+    new, old = both(*noise(4000, channels, rate, width))
+    x, y = new[:200], old[:200]
+    # odd positions so the lengths are no whole ms, and crossfades that reach back over several short parts
+    for i, xf in enumerate([0, 0, 50, 0, 120, 7.5, 150, 0, 33, 90]):
+        a = i * 31 * channels * width
+        b = a + (149 + 977 * (i % 3)) * channels * width
+        for m, seg in ((pydub2, new), (pydub, old)):
+            clip = seg._spawn(seg.raw_data[a:b])
+            if len(clip) < xf:
+                clip = clip + seg[:160]
+            if m is pydub2:
+                x = x.append(clip, crossfade=xf)
+            else:
+                y = y.append(clip, crossfade=xf)
+        assert (len(x), x.duration_seconds) == (len(y), y.duration_seconds)
+    # still in parts, so a loop that asks for the length does not copy the whole audio each time round
+    assert ("_parts" in vars(x)) == (rate > 2000)
+    assert x.raw_data == y.raw_data
+
+
 def subclass(m, **body):
     return type("K", (m.AudioSegment,), body)
 
