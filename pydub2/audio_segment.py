@@ -1753,10 +1753,14 @@ class AudioSegment(object):
         """array is (n,) or (n, channels), int8/16/32 as is, float32/64 in -1..1 becomes 16 bit"""
         import numpy as np
         array = np.asarray(array)
-        if array.dtype.kind == "f":
+        if array.dtype.kind == "f" and array.ndim in (1, 2):
             # float16 has no 32767, it rounds it to 32768 and that wraps around
-            array = array.astype(np.promote_types(array.dtype, np.float32), copy=False)
-            array = np.rint(np.clip(array, -1, 1) * 32767).astype(np.int16)
+            kind = np.promote_types(array.dtype, np.float32)
+            # a block at a time, the steps on a long array would each hold a copy of it
+            out = np.empty(array.shape, np.int16)
+            for i in range(0, len(array), 65536):
+                out[i:i + 65536] = np.rint(np.clip(array[i:i + 65536].astype(kind, copy=False), -1, 1) * 32767)
+            array = out
         if array.dtype not in (np.int8, np.int16, np.int32) or array.ndim not in (1, 2):
             raise ValueError("need a 1d or 2d array of int8, int16, int32, float32 or float64")
         return cls(np.ascontiguousarray(array).tobytes(), sample_width=array.dtype.itemsize,

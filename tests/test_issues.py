@@ -435,6 +435,22 @@ def test_append_loop_with_crossfades_and_len_same_as_pydub(rate, channels, width
     assert x.raw_data == y.raw_data
 
 
+@pytest.mark.parametrize("dtype", ["f2", "f4", "f8"])
+@pytest.mark.parametrize("shape", [(1000001,), (700000, 2), (0, 2)])
+def test_from_numpy_float_in_blocks(dtype, shape):
+    x = (np.random.default_rng(1).standard_normal(shape) * 0.6).astype(dtype)
+    want = np.rint(np.clip(x.astype(np.promote_types(dtype, "f4")), -1, 1) * 32767).astype("<i2")
+    tracemalloc.start()
+    try:
+        got = pydub2.AudioSegment.from_numpy(x, 44100)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert got.raw_data == want.tobytes()
+    # the result twice and the steps of one block
+    assert peak < 2 * want.nbytes + 65536 * 2 * 8 * 4
+
+
 def subclass(m, **body):
     return type("K", (m.AudioSegment,), body)
 
