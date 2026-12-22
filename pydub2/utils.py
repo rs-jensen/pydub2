@@ -1767,7 +1767,7 @@ def read_chapters(filepath: Any) -> List[Tuple[int, int, str]]:
         return sorted((x for x in found if x[0] <= x[1]), key=lambda x: x[0])
 
 
-# the names ffprobe gives the atoms of an mp4 file, and the language codes of QuickTime before they were iso codes
+# the names ffprobe gives the atoms of an mp4 file
 _MP4_NAMES = {k.encode("latin-1"): v.encode() for k, v in (x.split("=") for x in (
     "©nam=title ©ART=artist ©aut=artist aART=album_artist ©alb=album ©wrt=composer ©com=composer ©gen=genre gnre=genre "
     "©day=date trkn=track disk=disc ©cmt=comment ©inf=comment desc=description ldes=synopsis cprt=copyright ©cpy=copyright "
@@ -1779,17 +1779,13 @@ _MP4_NAMES = {k.encode("latin-1"): v.encode() for k, v in (x.split("=") for x in
     "©hst=host_computer ©mak=make manu=make ©mod=model modl=model ©ope=original_artist ©req=playback_requirements "
     "©src=original_source ©st3=subtitle ©trk=track ©url=URL ©wrn=warning ©chp=chapter FIRM=firmware HMMT=hilights "
     "@PRM=premiere_version @PRQ=quicktime_version XMP_=xmp").split())}
-_MAC_LANGS = (
-    "eng,fra,ger,ita,dut,sve,spa,dan,por,nor,heb,jpn,ara,fin,gre,ice,mlt,tur,hr ,chi,urd,hin,tha,kor,lit,pol,hun,est,lav,"
-    "smi,fo ,per,rus,chi,,iri,alb,ron,ces,slk,slv,yid,sr ,mac,bul,ukr,bel,uzb,kaz,aze,aze,arm,geo,mol,kir,tgk,tuk,mon,,"
-    "pus,kur,kas,snd,tib,nep,san,mar,ben,asm,guj,pa ,ori,mal,kan,tam,tel,sin,bur,khm,lao,vie,ind,tgl,may,may,amh,tir,orm,"
-    "som,swa,kin,run,nya,mlg,epo" + "," * 34 + "wel,baq,cat,lat,que,grn,aym,tat,uig,dzo,jav").split(",")
-
 
 def _mp4_lang(code):
-    if code >= 0x400 and code != 0x7fff:
-        return "".join(chr(0x60 + (code >> n & 31)) for n in (10, 5, 0))
-    return _MAC_LANGS[code] if code < len(_MAC_LANGS) else ""
+    # shortcut: of the numbers QuickTime had before the iso codes only English, which Apple still writes. Old mov files
+    # can have the others
+    if not code:
+        return "eng"
+    return "".join(chr(0x60 + (code >> n & 31)) for n in (10, 5, 0)) if code >= 0x400 and code != 0x7fff else ""
 
 
 def _mp4_value(atom, kind, d):
@@ -1850,17 +1846,6 @@ def _mp4_udta(at, take, i, end, tags):
     for atom, a, b in _mp4_boxes(at, i, end):
         if atom == b"meta":
             _mp4_meta(at, take, a, b, tags)
-        elif atom == b"loci":
-            # the place of 3gpp: language, name, role, then longitude, latitude and altitude
-            d = take(a + 4, min(b - a - 4, 1024))
-            stop = d.find(b"\0", 2)
-            if stop >= 0 and len(d) >= stop + 14:
-                lon, lat, alt = (x / 65536 for x in struct.unpack_from(">iii", d, stop + 2))
-                value = b"%+08.4f%+09.4f" % (lat, lon) + (b"%+f" % alt if alt else b"") + b"/" + d[2:stop]
-                code = _mp4_lang(int.from_bytes(d[:2], "big"))
-                if code and code != "und":
-                    dict_set(*tags, b"location-" + code.encode(), value, keep=True)
-                dict_set(*tags, b"location", value, keep=True)
         elif atom in _MP4_NAMES:
             # QuickTime: length, language and text, or the text alone
             n, code = struct.unpack(">HH", at(a, 4).ljust(4, b"\0"))
@@ -1904,7 +1889,6 @@ def _mp4_trak(at, take, i, end, qt):
             _mp4_udta(at, take, a, b, tags)
         if name != b"mdia":
             continue
-        kind = b""
         for name, x, y in _mp4_boxes(at, a, b):
             if name == b"mdhd":
                 d = at(x, 34)
@@ -1913,20 +1897,11 @@ def _mp4_trak(at, take, i, end, qt):
                 if lang:
                     dict_set(*tags, b"language", lang.encode())
             elif name == b"hdlr":
-                kind = at(x + 8, 4)
                 handler(x, y)
             elif name == b"minf":
                 for name, p, q in _mp4_boxes(at, x, y):
                     if name == b"hdlr":
                         handler(p, q)
-                    elif name == b"stbl" and kind in (b"soun", b"vide"):
-                        e = at(_mp4_box(at, [b"stsd"], p, q)[0] + 8, 82)
-                        if qt and len(e) >= 24:
-                            text = "".join(chr(c) if chr(c).isalnum() and c < 128 or c and chr(c) in ". -_" else "[%d]" % c
-                                           for c in e[20:24])
-                            dict_set(*tags, b"vendor_id", text.encode())
-                        if kind == b"vide" and len(e) == 82:
-                            dict_set(*tags, b"encoder", e[51:51 + min(e[50], 31)].split(b"\0")[0])
     return tags[0]
 
 

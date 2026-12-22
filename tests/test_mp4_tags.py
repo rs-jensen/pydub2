@@ -112,7 +112,7 @@ def test_other_places(no_ffmpeg):
             quick(b"\xa9nam", b"track"), brand=b"qt  ")
     got = pydub2.read_tags(io.BytesIO(d))
     want = {"title": "T", "title-eng": "T", "artist": "A\u00e4", "artist-eng": "A\u00e4", "date": "2020", "com.apple.quicktime.make": "v",
-            "vendor_id": "[0][0][0][0]", "major_brand": "qt  "}
+            "major_brand": "qt  "}
     assert {k: got[k] for k in want} == want
     assert "out of range" not in got.values()
     # a codec that is not told apart: no name for it, the tags are there all the same
@@ -129,7 +129,7 @@ def test_no_moov_and_strict(no_ffmpeg, monkeypatch):
 
 def test_every_cut_and_flipped_byte(no_ffmpeg):
     d = mp4(meta(*ITEMS[:6], free(b"ASIN", b"B0")) + meta(box(nums(1), data(b"v")), handler=b"mdta", keys=[b"k"])
-            + quick(b"\xa9nam", b"T") + box(b"loci", nums(0), b"\x15\xc7p\0\0" + nums(1 << 16, 2 << 16, 0)), wrap=big)
+            + quick(b"\xa9nam", b"T"), wrap=big)
     for i in range(len(d)):
         for bad in (d[:i], d[:i] + b"\xff" + d[i + 1:], d[:i] + b"\0" + d[i + 1:], d[:i] + b"\1" + d[i + 1:]):
             f = io.BytesIO(bad)
@@ -161,19 +161,19 @@ def run(*command):
 
 KEYS = ("title artist album album_artist composer genre date track disc comment description copyright encoder compilation "
         "lyrics grouping sort_name sort_artist synopsis show episode_id network season_number episode_sort media_type "
-        "gapless_playback location").split()
+        "gapless_playback").split()
 
 
 @pytest.fixture(scope="module")
 def made(tmp_path_factory):
     d = tmp_path_factory.mktemp("tags")
     tone = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1.3"]
-    tags = [x for k in KEYS for x in ("-metadata", "%s=%s" % (k, {"track": "1/10", "disc": "2", "location": "+55.6+012.5/"}.get(k, "1 " + k)))]
+    tags = [x for k in KEYS for x in ("-metadata", "%s=%s" % (k, {"track": "1/10", "disc": "2"}.get(k, "1 " + k)))]
     plain = ["-metadata", "title=\u00e6 " + "x" * 30000]
-    for name, args in [("aac.m4a", tags), ("alac.m4a", ["-c:a", "alac", "-movflags", "+faststart"] + tags), ("loci.mp4", tags),
+    for name, args in [("aac.m4a", tags), ("alac.m4a", ["-c:a", "alac", "-movflags", "+faststart"] + tags), ("a.mp4", tags),
                        ("frag.mp4", ["-movflags", "frag_keyframe+empty_moov"] + plain), ("long.m4b", ["-ac", "2", "-ar", "22050"] + plain),
                        ("mdta.mp4", ["-movflags", "use_metadata_tags", "-metadata", "own=v"] + tags),
-                       ("quick.mov", ["-movie_timescale", "1000"] + tags), ("none.m4a", ["-map_metadata", "-1", "-fflags", "+bitexact"])]:
+                       ("none.m4a", ["-map_metadata", "-1", "-fflags", "+bitexact"])]:
         run(*tone, *args, str(d / name))
     if sys.platform == "darwin":
         run(*tone, str(d / "tone.wav"))
