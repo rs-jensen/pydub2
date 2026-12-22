@@ -1542,6 +1542,10 @@ class AudioSegment(object):
 
         int(self.frame_count())  # pydub calls it for the wav header and a subclass can override it
 
+        # a program or a subclass can put its own codec here
+        if codec is None and (format != "wav" or parameters is not None):
+            codec = self.DEFAULT_CODECS.get(format)
+
         if codec is not None or parameters is not None or format != "wav":
             args = [] if parameters is None else list(parameters)
             if codec is not None:

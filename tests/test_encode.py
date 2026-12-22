@@ -548,3 +548,12 @@ def test_ogg_of_loud_audio_with_many_channels():
     seg = pydub2.AudioSegment(data, sample_width=4, channels=6, frame_rate=44100)
     back = pydub2.AudioSegment.from_file(io.BytesIO(seg.export(format="ogg").read()))
     assert back.channels == 6 and len(back) > 0
+
+
+@needs_ff
+def test_default_codecs_of_the_class_is_used(monkeypatch):
+    # pydub reads DEFAULT_CODECS on every export, so changing it picks the codec
+    monkeypatch.setitem(pydub2.AudioSegment.DEFAULT_CODECS, "ogg", "libopus")
+    seg = pydub2.AudioSegment.silent(100)
+    assert b"OpusHead" in seg.export(format="ogg").read()
+    assert b"vorbis" in seg.export(format="ogg", codec="libvorbis").read()

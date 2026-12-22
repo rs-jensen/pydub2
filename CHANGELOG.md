@@ -30,6 +30,7 @@ What changed in each release.
 
 ### Fixed
 
+- A changed `AudioSegment.DEFAULT_CODECS`, or one a subclass has, picks the codec of `export` as in pydub, where it did nothing and ogg was written as vorbis.
 - `stream` reads a wav above 384 kHz, as `from_file` does.
 - A caf or m4a whose packet table claims far more audio than the file holds no longer makes the reader ask for room for all of it. Found by fuzzing.
 - `AudioSegment(data=...)` reads a wav with a chunk of odd size and its pad byte before the data, where it raised `CouldntDecodeError` like pydub.
