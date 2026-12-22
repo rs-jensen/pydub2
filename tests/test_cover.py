@@ -109,3 +109,14 @@ def test_any_image_ffmpeg_reads(tmp_path, format):
 def test_image_bytes_on_a_format_without_covers():
     with pytest.raises(AttributeError, match="only supported by MP3"):
         seg.export(format="flac", cover=PNG)
+
+
+def test_cover_in_an_unsynchronised_v23_tag():
+    # 2.3 puts a zero after each ff in the whole tag, and the frame size is the one before that
+    image = b"\xff\xd8\xff\xe0" + b"\xff\x00\xff\xe1ab" * 50 + b"\xff\xd9"
+    data = b"\0image/jpeg\0\3\0" + image
+    title = b"\0after"
+    body = b"APIC" + len(data).to_bytes(4, "big") + b"\0\0" + data + b"TIT2" + len(title).to_bytes(4, "big") + b"\0\0" + title
+    body = body.replace(b"\xff", b"\xff\0")
+    head = b"ID3\3\0\x80" + bytes(len(body) >> k & 127 for k in (21, 14, 7, 0))
+    assert pydub2.read_cover(io.BytesIO(head + body)) == image

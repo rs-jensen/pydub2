@@ -1567,7 +1567,7 @@ def _pictures(f, at, size):
             spans = [_Span(at, i, n) for cid, i, n in aiff_chunks(at) if cid == b"ID3 "]
         end = [0]
         for tag in spans or [f]:
-            for name, d in islice(_id3v2_frames(tag, end, [MAX_COVER]), MAX_FRAMES):
+            for name, d in islice(_id3v2_frames(tag, end, [MAX_COVER], True), MAX_FRAMES):
                 if name in (b"APIC", b"PIC") and len(d) > 5:
                     i = 4 if name == b"PIC" else d.find(b"\0", 1) + 1
                     if i and i < len(d):
