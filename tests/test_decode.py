@@ -575,6 +575,8 @@ def test_flac_cut_in_the_first_frame(tmp_path):
         except Exception:
             with pytest.raises(pydub2.exceptions.CouldntDecodeError):
                 pydub2.AudioSegment.from_file(path)
+            with pytest.raises(pydub2.exceptions.CouldntDecodeError):
+                pydub2.AudioSegment.from_file(path, start_second=1)
             with pytest.raises(RuntimeError):
                 _pydub2.decode(data)
             assert name in ("10 bytes", "half", "one short"), name
@@ -1088,11 +1090,75 @@ def test_flac_with_another_kind_joined_on_goes_to_ffmpeg():
         _pydub2.decode(first + noise.export(format="flac").read())
 
 
+def test_flac_with_a_short_other_kind_joined_on():
+    # under 64 frames of another rate and channel count were left out, and another depth came out as noise
+    pcm = random.Random(1).randbytes(RATE * 4)
+    first = _pydub2.encode(pcm, RATE, 2, 2, "flac")
+    for other in (_pydub2.encode(pcm, 22050, 1, 2, "flac"), _pydub2.encode(pcm, RATE, 2, 4, "flac")):
+        with pytest.raises(RuntimeError):
+            _pydub2.decode(first + other)
+
+
+def ogg_pages(m):
+    return [x.start() for x in re.finditer(b"OggS\0", m)] + [len(m)]
+
+
+def test_opus_seek_over_damage():
+    # the seek failed on the broken page and the part came out empty
+    m = _pydub2.encode(random.Random(1).randbytes(48000 * 2 * 8), 48000, 1, 2, "opus")
+    p = ogg_pages(m)
+    failed = 0
+    for page in range(3, len(p) - 2):
+        d = _pydub2.Decoder(m[:p[page] + 500] + bytes(9) + m[p[page] + 509:])
+        for sec in range(7):
+            try:
+                d.seek(sec * 48000 + 24000)
+                assert len(d.read(4800)) == 4800 * 4, (page, sec)
+            except RuntimeError:
+                failed += 1
+    assert failed
+
+
+def test_vorbis_seek_over_two_damaged_pages():
+    # it landed behind both, half a second or more too late
+    m = bytearray(_pydub2.encode(random.Random(1).randbytes(RATE * 2 * 8), RATE, 1, 2, "ogg"))
+    p = ogg_pages(m)
+    for k in (4, 5):
+        m[p[k] + 22] ^= 1
+    whole = _pydub2.decode(bytes(m))[0]
+    d = _pydub2.Decoder(bytes(m))
+    for at in range(0, len(whole) // 4 - 1000, RATE // 5):
+        d.seek(at)
+        assert d.read(1000) == whole[at * 4:(at + 1000) * 4], at
+
+
+def test_vorbis_page_that_runs_over_the_last_one():
+    # a piece missing near the end: the page before it took in the pages behind it, and they were left out
+    m = _pydub2.encode(random.Random(1).randbytes(RATE * 2 * 3), RATE, 1, 2, "ogg")
+    p = ogg_pages(m)
+    k = max(range(2, len(p) - 2), key=lambda i: p[i + 1] - p[i])
+    last = len(m) - (p[k + 1] - p[k]) // 2
+    end = m[p[-2]:] if p[-2] >= last else m[p[-2]:p[-2] + 200]
+    with pytest.raises(RuntimeError):
+        _pydub2.decode(m[:p[k] + 300] + end)
+
+
 def pcm_wav(data, rate=48000, channels=2, bits=16, fmt_tag=1):
     align = channels * bits // 8
     return (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " +
             struct.pack("<IHHIIHH", 16, fmt_tag, channels, rate, rate * align, align, bits) +
             b"data" + struct.pack("<I", len(data)) + data)
+
+
+def test_24_bit_wav_that_never_got_its_size(tmp_path):
+    # a recorder that crashed leaves 0 there. pydub fails on it and hands it to ffmpeg, here it was empty
+    m = bytearray(pcm_wav(random.Random(1).randbytes(6000), bits=24))
+    m[40:44] = bytes(4)
+    p = save(tmp_path, "a.wav", bytes(m))
+    want = AudioSegment.from_file(p)
+    assert len(want.raw_data) == 8000
+    assert pydub2.AudioSegment.from_file(p).raw_data == want.raw_data
+    assert pydub2.AudioSegment.from_wav(p).raw_data == want.raw_data
 
 
 def coded_wav(tmp_path, kind):

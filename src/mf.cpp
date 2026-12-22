@@ -182,6 +182,10 @@ struct MfReader {
             }
         }
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
+            // nothing at all after a seek to a place inside the file: the packets there are damaged
+            if (!s && next < 0 && from < frames) {
+                fail();
+            }
             end = true;
         }
         if (!s) {

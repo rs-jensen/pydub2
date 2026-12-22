@@ -517,7 +517,8 @@ def _own_wav(head, flen, read_at):
     fmt = [x for x in h if x.id == b"fmt "][0]
     align, bits = struct.unpack_from("<HH", head, fmt.position + 20)
     pos, size = h[-1].position + 8, h[-1].size
-    if size == 0xffffffff or head[:4] == b"RF64":
+    # pydub fails on 24 bit without data, so ffmpeg reads a recording that never got its size
+    if size == 0xffffffff or head[:4] == b"RF64" or size == 0 and bits == 24:
         return None, b""
     n = max(0, min(size, flen - pos))
     cut = pos if size == 0 else None
