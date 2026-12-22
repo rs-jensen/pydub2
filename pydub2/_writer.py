@@ -7,7 +7,7 @@ import signal
 import threading
 import warnings
 from math import ceil, gcd
-from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Optional, TypeVar, Union
+from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Optional, Sequence, Tuple, TypeVar, Union
 
 import _pydub2
 from ._lazy import Lazy
@@ -133,7 +133,7 @@ class _Pipe:
         if exe is None:
             text, hint = _ffmpeg.missing(converter, why or format)
             raise tagged(FileNotFoundError(text), format, "needs_ffmpeg", hint)
-        self.format = format
+        self.format, self.converter, self.chapters = format, converter, None
         self.dir = tempfile.mkdtemp()
         self.proc = None
         try:
@@ -197,9 +197,25 @@ class _Pipe:
             raise tagged(CouldntEncodeError("cant encode this file: ffmpeg took longer than ffmpeg_timeout"), self.format, "timeout")
         if code:
             self.fail()
+        if self.chapters:
+            self.add_chapters()
         with open(self.name, "rb") as done:
             shutil.copyfileobj(done, f, 1 << 20)
         self.abort()
+
+    def add_chapters(self):
+        # ffmpeg reads the chapters before the audio, when they are not known yet, so they go in with a copy of the file
+        name = os.path.join(self.dir, "whole")
+        try:
+            p = _ffmpeg.run(self.converter, ["-v", "error", "-i", self.name] + _ffmpeg.chapter_args(self.dir, self.chapters) +
+                            ["-map", "0", "-map_chapters", "1", "-c", "copy", "-f", _ffmpeg.MUXERS.get(self.format, self.format), name],
+                            None, self.format)
+        except TimeoutError as e:
+            raise tagged(CouldntEncodeError("cant encode this file: " + str(e)), self.format, "timeout")
+        if p.returncode:
+            raise tagged(CouldntEncodeError("ffmpeg cant write the chapters: " + p.stderr.decode(errors="ignore").strip()),
+                         self.format, "cant_encode")
+        self.name = name
 
     def kill(self):
         if os.name != "posix":
@@ -242,11 +258,14 @@ class Writer:
     """
 
     def __init__(self, out_f: Any, format: Optional[str] = None, bitrate: Any = None, tags: Optional[Dict[str, Any]] = None,
-                 cover: Any = None, converter: Any = "ffmpeg") -> None:
+                 cover: Any = None, converter: Any = "ffmpeg",
+                 chapters: Optional[Sequence[Tuple[float, float, str]]] = None) -> None:
         self._lock = threading.RLock()
         self._f: Optional[IO[bytes]] = None
         self._part: Optional[str] = None
         self._sink: Any = None
+        self._body: Any = None
+        self._frames = 0
         self._like: Optional[AudioSegment] = None
         self._converter = converter
         path = None if hasattr(out_f, "write") else fsdecode(out_f)
@@ -259,6 +278,9 @@ class Writer:
         self._format = {"aif": "aiff", "wave": "wav"}.get(format, format)
         if cover is not None and self._format not in _ffmpeg.COVERS:
             raise ValueError("a cover can go in %s, not in %s" % (", ".join(_ffmpeg.COVERS), self._format))
+        _ffmpeg.check_format(chapters, self._format)
+        _ffmpeg.chapter_list(chapters or ())
+        self._chapters = chapters
         if cover is not None and not isinstance(cover, bytes):
             with open(cover, "rb") as image:
                 cover = image.read()
@@ -288,6 +310,9 @@ class Writer:
             raise ValueError("%s needs a file that can seek, its header is written last" % self._format)
         if not self._own and self._seeks:
             self._f.seek(0)  # written from the start, like export
+        if chapters is not None and self._format == "mp3":
+            # the chapters go before the audio and are known after it
+            self._body = tempfile.TemporaryFile()
 
     def _open_sink(self, seg):
         from .audio_segment import _bits_per_second, _vorbis_tags
@@ -324,6 +349,9 @@ class Writer:
             raise ValueError("this writer is closed")
         if not isinstance(seg, AudioSegment):
             raise TypeError("write takes an AudioSegment, not %s" % type(seg).__name__)
+        if self._chapters:
+            # a bad one is better found now than when all is written
+            _ffmpeg.chapter_list(self._chapters[-1:])
         fw = seg.channels * seg.sample_width
         data = seg._data[:len(seg._data) // fw * fw]
         if not data:
@@ -338,7 +366,8 @@ class Writer:
             if (seg.channels, seg.frame_rate, seg.sample_width) != (like.channels, like.frame_rate, like.sample_width):
                 seg = seg._spawn(data).set_channels(like.channels).set_frame_rate(like.frame_rate).set_sample_width(like.sample_width)
                 data = seg._data
-            self._sink.write(self._f, data)
+            self._sink.write(self._body or self._f, data)
+            self._frames += len(data) // (like.channels * like.sample_width)
         except BaseException as e:
             self._drop()
             if type(e) is RuntimeError:
@@ -355,7 +384,18 @@ class Writer:
                 if self._like is None:
                     raise ValueError("no audio was written")
                 self._sink = self._open_sink(self._like)
-            self._sink.finish(self._f)
+            chapters = []
+            if self._chapters is not None and self._like is not None:
+                chapters = _ffmpeg.chapter_list(self._chapters, round(1000 * self._frames / self._like.frame_rate))
+                if self._body is None:
+                    self._sink.chapters = chapters
+            self._sink.finish(self._body or self._f)
+            if self._body is not None:
+                self._body.seek(0)
+                if chapters:
+                    self._f.write(_mp3.chapter_tag(self._body, chapters))
+                shutil.copyfileobj(self._body, self._f, 1 << 20)
+                self._body.close()
             if self._own:
                 self._f.close()
             elif self._seeks:
@@ -383,6 +423,8 @@ class Writer:
         try:
             if isinstance(self._sink, _Pipe):
                 self._sink.abort()
+            if self._body is not None:
+                self._body.close()
             if self._own and f is not None:
                 f.close()
         finally:

@@ -25,7 +25,7 @@ that can seek is measured from where it stands to its end, because that is what 
 exception, it is read from the start as in pydub, and so are `mediainfo` and `mediainfo_json`, so those
 measure the whole file. A pipe or a socket is read in pieces and stops one byte past the limit, and so
 does a file that grows after it was measured. This covers `from_file`, `stream`, `AudioSegment(data=file)`,
-`mediainfo` and `mediainfo_json`. It cannot be worked out from `max_bytes`, because tags, cover art
+`mediainfo`, `mediainfo_json`, `read_tags`, `read_cover` and `read_chapters`. It cannot be worked out from `max_bytes`, because tags, cover art
 and padding can make a file far larger than its audio, so set it to the largest upload you accept.
 
 Never build `format`, `codec`, `parameters`, `cover` or `AudioSegment.converter` from user input, they

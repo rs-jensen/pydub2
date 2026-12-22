@@ -13,6 +13,7 @@ re = Lazy("re")
 
 from . import _ffmpeg
 from .exceptions import CouldntEncodeError
+from .utils import _syncsafe, syncsafe
 
 RATES = [44100, 48000, 32000, 22050, 24000, 16000, 11025, 12000, 8000]
 
@@ -166,6 +167,40 @@ def encode(data, rate, channels, width, bitrate=None, tags=None, id3v2_version="
     end, head = lame.finish()
     mp3 += end
     return head + memoryview(mp3)[len(head):]
+
+
+def chapter_tag(f, chapters):
+    """The id3 tag at the start of the mp3 f with the chapters in it. f is then at what comes after the tag."""
+    head = f.read(10)
+    if head[:3] != b"ID3":
+        f.seek(0)
+        head = b"ID3\3" + bytes(6)
+    old = f.read(_syncsafe(head[6:10]))
+
+    def frame(name, data):
+        # 2.4 has 7 bits of the size in a byte, 2.3 all 8
+        return name + (syncsafe(len(data)) if head[3] == 4 else len(data).to_bytes(4, "big")) + bytes(2) + data
+
+    def toc(name, flags, names):
+        return frame(b"CTOC", name + bytes([0, flags, len(names)]) + b"".join(n + b"\0" for n in names))
+
+    # both the size of the tag and the times have a limit
+    if len(chapters) > 255 * 255 or chapters[-1][1] >= 2 ** 32 or \
+            len(old) + sum(100 + 2 * len(title.encode("utf-16-le")) for _, _, title in chapters) >= 1 << 28:
+        raise CouldntEncodeError("the chapters are too many or too long for mp3")
+    names = [b"chp%d" % i for i in range(len(chapters))]
+    # a table of contents holds 255 at most, more chapters get one for each 255 and one with those in it
+    parts = [names[i:i + 255] for i in range(0, len(names), 255)]
+    if len(parts) == 1:
+        new = toc(b"toc", 3, names)
+    else:
+        tocs = [b"toc%d" % i for i in range(len(parts))]
+        new = toc(b"toc", 3, tocs) + b"".join(toc(name, 1, part) for name, part in zip(tocs, parts))
+    # utf-16 with a byte order mark is the one encoding of all letters that both 2.3 and 2.4 have
+    new += b"".join(frame(b"CHAP", name + struct.pack(">xIIII", start, end, 2 ** 32 - 1, 2 ** 32 - 1) +
+                          frame(b"TIT2", b"\1" + ("\ufeff" + title + "\0").encode("utf-16-le")))
+                    for name, (start, end, title) in zip(names, chapters))
+    return head[:6] + syncsafe(len(new) + len(old)) + new + old
 
 
 class BadCover(Exception):
