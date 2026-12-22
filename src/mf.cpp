@@ -187,6 +187,7 @@ struct MfReader {
         held_at = 0;
         // Media Foundation leaves the priming frames of the edit list out of the sample times, and gives the first packet
         // time 0 like the second, so from the start of the file the packets are counted
+        bool lost = next < 0 && t <= 0; // a seek goes to a place after the ones with time 0
         at = next >= 0 ? next : frame_of(t) + (int64_t)shift;
         next = at + (int64_t)(count / channels);
         int64_t off = at - frame_of(t);
@@ -195,7 +196,7 @@ struct MfReader {
             known = true;
         }
         // when the count and the times do not fit, Media Foundation left out packets or cut differently
-        if (!counted && t > 0 && std::abs(off - (int64_t)shift) > 512) {
+        if (!counted && (lost || (t > 0 && std::abs(off - (int64_t)shift) > 512))) {
             b->Unlock();
             drop(b);
             drop(s);
@@ -253,8 +254,8 @@ struct MfReader {
         to += start;
         to = frames ? std::min(to, frames) : to;
         uint64_t early = to - std::min<uint64_t>(to, 4096);
-        // near the start it reads from the first packet on, to count the packets from there
-        early = early > shift && !counted ? early - shift : 0;
+        // near the start it reads from the first packet on and counts, as all times before the edit can be 0
+        early = early > shift + 4096 && !counted ? early - shift : 0;
         next = early ? -1 : 0;
         PROPVARIANT v;
         PropVariantInit(&v);
