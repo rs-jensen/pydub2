@@ -69,6 +69,16 @@ def test_normalize_lufs_keeps_the_peak_under_full_scale():
     out = effects.normalize(new, target_lufs=-60)
     assert abs(_pydub2.loudness(out.raw_data, 8000, 1, 2) + 60) < 0.1
 
+
+@pytest.mark.parametrize("ms,amp", [(100, 3000), (399, 3000), (2000, 5)])
+def test_normalize_lufs_of_a_short_or_very_quiet_clip(ms, amp):
+    # loudness() is -inf for these, and they came out at full scale
+    pcm = array.array("h", (round(amp * math.sin(i * 0.13)) for i in range(48 * ms)))
+    new = AudioSegment(data=pcm.tobytes(), sample_width=2, frame_rate=48000, channels=1)
+    assert new.loudness() == -math.inf
+    out = effects.normalize(new, target_lufs=-23)
+    assert abs((out * 20).loudness() + 23) < 0.3
+
 def test_speedup():
     new, old = pair()
     same(effects.speedup(new), old_effects.speedup(old))

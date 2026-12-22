@@ -302,7 +302,7 @@ Ranges Speech::finish(double threshold, int min_speech_ms, int min_silence_ms, c
 
     // get_speech_timestamps from silero with no padding and no max speech length, in samples
     long long min_speech = 16LL * min_speech_ms, min_silence = 16LL * min_silence_ms;
-    double neg = threshold - 0.15;
+    double neg = std::max(threshold - 0.15, 0.01); // at 0 or below no speech would end
     Ranges out;
     bool on = false;
     long long start = 0, temp_end = 0;
