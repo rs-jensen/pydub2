@@ -146,18 +146,17 @@ elseif(WIN32)
     target_link_libraries(_pydub2 PRIVATE delayimp)
     target_link_options(_pydub2 PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
 endif()
-# the vad loops only vectorise well at -O3
-if(NOT MSVC)
-    set_source_files_properties(src/vad.cpp PROPERTIES COMPILE_OPTIONS -O3)
-endif()
-# audioop does not fuse the two products in tomono, so neither do we
-# nanobind builds for size, the sample loops need the vectoriser
+# nanobind builds for size, that makes the decoders and the sample loops up to several times slower
 if(MSVC)
+    set_source_files_properties(src/decode.cpp src/encode.cpp src/loudness.cpp src/resample.cpp src/silence.cpp src/stretch.cpp
+        src/third_party/stb_vorbis.c src/vad.cpp PROPERTIES COMPILE_OPTIONS /O2)
+    # audioop does not fuse the two products in tomono, so neither do we
     set_source_files_properties(src/pcm.cpp PROPERTIES COMPILE_OPTIONS "/O2;/fp:strict")
 else()
-    set_source_files_properties(src/pcm.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off")
+    set_source_files_properties(src/decode.cpp src/encode.cpp src/resample.cpp src/silence.cpp src/vad.cpp PROPERTIES COMPILE_OPTIONS -O3)
     # arm64 compilers fuse multiply and add, without that stretch, loudness and ogg vorbis give the same numbers as on x86_64
-    set_source_files_properties(src/stretch.cpp src/loudness.cpp src/third_party/stb_vorbis.c PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+    set_source_files_properties(src/pcm.cpp src/stretch.cpp src/loudness.cpp src/third_party/stb_vorbis.c PROPERTIES
+        COMPILE_OPTIONS "-O3;-ffp-contract=off")
     target_compile_options(ebur128 PRIVATE -ffp-contract=off)
 endif()
 if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
