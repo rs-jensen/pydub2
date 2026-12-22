@@ -1722,7 +1722,9 @@ class AudioSegment(object):
             try:
                 wav = (_pydub2.wav_head(pcm, round(self.frame_rate), self.channels, self.sample_width), pcm)
             except RuntimeError as e:
-                raise tagged(CouldntEncodeError(str(e)), "wav", "cant_encode")
+                text = "ffmpeg gets the audio as a wav, which holds 4 GB at most. AudioSegment.writer writes longer audio" \
+                    if len(pcm) >= 2 ** 32 - 36 else str(e)
+                raise tagged(CouldntEncodeError(text), "wav", "cant_encode")
         else:
             wav = _encode(pcm, self.frame_rate, self.channels, self.sample_width, "wav")
         if format == "mp3":

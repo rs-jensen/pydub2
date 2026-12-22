@@ -57,7 +57,7 @@ static void put16(std::string &s, size_t v) {
 // same bytes as the wave module writes for pydub
 std::string wav_head(const Audio &a) {
     if (a.data.size() > UINT32_MAX - 36) {
-        throw std::runtime_error("too long for wav");
+        throw std::runtime_error("a wav file holds 4 GB at most, flac has room for more");
     }
     uint32_t n = (uint32_t)a.data.size();
     std::string out = "RIFF";
