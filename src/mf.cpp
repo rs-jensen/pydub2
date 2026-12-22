@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -125,8 +126,8 @@ struct MfReader {
     InStream *s = NULL;
     int rate = 0;
     size_t channels = 0, width = 2;
-    uint64_t start = 0;  // the priming frames the edit list leaves out, Media Foundation does not
-    uint64_t frames = 0; // where the reads stop, from the edit list or the duration, so the padding at the end stays out
+    uint64_t start = 0;  // the priming frames the edit list or a tag leaves out, Media Foundation does not
+    uint64_t frames = 0; // where the reads stop, counted from the packets and the edit list, 0 for the end of the file, so the padding at the end stays out
     std::string held;    // decoded and converted, from held_at on not given out yet
     size_t held_at = 0;
     int64_t at = 0;      // the frame number in the file of held[held_at], the priming frames included
@@ -134,7 +135,8 @@ struct MfReader {
 
     uint64_t from = 0;   // frames before this one are dropped: the priming samples and what a seek reads early
     bool end = false;
-    bool adts = false;   // no index in the file, so a seek by time lands where Media Foundation guesses
+    uint64_t shift = 0;  // the start of the edit list, the sample times count from there
+    bool counted = false; // the times are no frame numbers, or in ADTS a guess of Media Foundation. A seek reads from the start
 
     ~MfReader() {
         drop(r);
@@ -183,8 +185,15 @@ struct MfReader {
         held_at = 0;
         // Media Foundation leaves the priming frames of the edit list out of the sample times, and gives the first packet
         // time 0 like the second, so from the start of the file the packets are counted
-        at = next >= 0 ? next : frame_of(t) + (int64_t)start;
+        at = next >= 0 ? next : frame_of(t) + (int64_t)shift;
         next = at + (int64_t)(count / channels);
+        // when the count and the times do not fit, Media Foundation left out packets or cut differently
+        if (!counted && t > 0 && std::abs(at - frame_of(t) - (int64_t)shift) > 512) {
+            b->Unlock();
+            drop(b);
+            drop(s);
+            fail();
+        }
         char *o = &held[0];
         for (size_t i = 0; i < count; i++) {
             // same rounding and clipping as ffmpegs float to s16
@@ -230,12 +239,13 @@ struct MfReader {
     }
 
     void seek(uint64_t to) {
-        // from a few packets early, so the decoder has settled where the read starts, as in a read from the start
+        // from early on, so the decoder has settled where the read starts, as in a read from the start. HE-AAC has no
+        // treble and no stereo before the next header, which comes every 40 packets or so
         to += start;
         to = frames ? std::min(to, frames) : to;
-        uint64_t early = to - std::min<uint64_t>(to, 4096);
+        uint64_t early = to - std::min<uint64_t>(to, 96000);
         // near the start it reads from the first packet on, to count the packets from there
-        early = early > start && !adts ? early - start : 0;
+        early = early > shift && !counted ? early - shift : 0;
         next = early ? -1 : 0;
         PROPVARIANT v;
         PropVariantInit(&v);
@@ -271,7 +281,6 @@ MfReader *mf_open(const MfIo &io, bool adts) {
         fail();
     }
     std::unique_ptr<MfReader> d(new MfReader);
-    d->adts = adts;
     d->s = new InStream(io);
     IMFByteStream *bs = NULL;
     HRESULT hr = MFCreateMFByteStreamOnStream(d->s, &bs);
@@ -344,9 +353,11 @@ void mf_seek(MfReader *d, uint64_t frame) {
     d->seek(frame);
 }
 
-void mf_trim(MfReader *d, uint64_t skip, uint64_t len) {
+void mf_trim(MfReader *d, uint64_t skip, uint64_t len, uint64_t shift, bool counted) {
     d->start = d->from = skip;
-    d->frames = len ? skip + len : d->frames;
+    d->frames = len ? skip + len : 0;
+    d->shift = shift;
+    d->counted = counted;
 }
 
 void mf_info(const MfReader *d, int *rate, size_t *channels, size_t *width, uint64_t *frames) {

@@ -1,8 +1,11 @@
 # without ffmpeg macOS reads m4a, aac and caf with AudioToolbox and Windows m4a and aac with Media Foundation. With
 # ffmpeg, and elsewhere, they go to ffmpeg
+import os
 import shutil
+import struct
 import subprocess
 import sys
+from io import BytesIO
 
 import pytest
 
@@ -157,3 +160,210 @@ def test_m4a_without_an_edit_list_keeps_its_start(files, tmp_path, monkeypatch, 
     assert abs(len(got) - len(want)) <= 2 * 1024 and max(abs(x - y) for x, y in zip(got, want)) <= 1
     assert close(AudioSegment.from_file(path, start_second=0.4, duration=0.5), whole[400:900])
     assert close(whole._spawn(b"".join(c.raw_data for c in AudioSegment.stream(path, 300))), whole)
+
+
+HE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "he_aac_v2.m4a")  # 5 s from afconvert
+
+
+def ffmpeg(*args):
+    subprocess.run(["ffmpeg", "-y", "-v", "error", *args], check=True, timeout=60)
+
+
+def like_ffmpeg(path, monkeypatch, off=1, refuse=False, pad=1024):
+    # the same sound at the same place as ffmpeg gives, or with refuse an error that asks for ffmpeg
+    want = ffmpeg_reads(path)
+    with monkeypatch.context() as m:
+        m.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")
+        try:
+            whole = AudioSegment.from_file(path)
+        except FileNotFoundError as e:
+            assert refuse and "ffmpeg" in str(e)
+            return None
+        assert (whole.frame_rate, whole.channels) == (want.frame_rate, want.channels)
+        a, b = whole.get_array_of_samples(), want.get_array_of_samples()
+        # an older ffmpeg leaves the padding of the last packet on
+        assert abs(len(a) - len(b)) <= pad * whole.channels
+        assert max(abs(x - y) for x, y in zip(a, b)) <= off
+        end = len(whole) - 300
+        for at in (100, end // 2, end):
+            at -= at % 10  # a whole number of frames at 44100
+            assert close(AudioSegment.from_file(path, start_second=at / 1000, duration=0.2), whole[at:at + 200])
+        assert close(whole._spawn(b"".join(c.raw_data for c in AudioSegment.stream(path, 77))), whole)
+    return whole
+
+
+def edits(path, *new):
+    # writes these over the edits of the file, (length, start) in frames
+    data = bytearray(open(path, "rb").read())
+    at = data.index(b"elst") + 4
+    assert data[at] == 0 and struct.unpack(">I", data[at + 4:at + 8])[0] == len(new)
+    for i, e in enumerate(new):
+        struct.pack_into(">II", data, at + 8 + 12 * i, *e)
+    open(path, "wb").write(data)
+
+
+def test_joined_aac_keeps_its_end(files, tmp_path, monkeypatch, no_imageio_ffmpeg):
+    # the packets at the seams say they are shorter than what they decode to, 62 ms went missing for two seams
+    path, names = str(tmp_path / "a.m4a"), tmp_path / "list.txt"
+    ffmpeg("-i", files["wav"], "-c:a", "aac", "-aac_pns", "0", str(tmp_path / "one.m4a"))
+    names.write_text("file 'one.m4a'\n" * 6)
+    ffmpeg("-f", "concat", "-safe", "0", "-i", str(names), "-c", "copy", path)
+    # a decoder can make a few samples of a seam differently
+    like_ffmpeg(path, monkeypatch, off=200)
+
+
+@pytest.mark.parametrize("args", [["-ss", "0.5"], ["-ss", "0.31", "-t", "0.6"], ["-movflags", "+frag_keyframe+delay_moov"]])
+def test_cut_aac_starts_where_the_edit_says(files, tmp_path, monkeypatch, no_imageio_ffmpeg, args):
+    path, one = str(tmp_path / "a.mp4"), str(tmp_path / "one.m4a")
+    ffmpeg("-i", files["wav"], "-c:a", "aac", "-aac_pns", "0", one)
+    ffmpeg(*(args if args[0] == "-ss" else []), "-i", one, "-c", "copy", *(args if args[0] != "-ss" else []), path)
+    like_ffmpeg(path, monkeypatch)
+
+
+def test_an_edit_far_into_the_file(files, tmp_path, monkeypatch, no_imageio_ffmpeg):
+    # as in a video cut with -c copy, whose sound starts at the keyframe before the cut
+    path = str(tmp_path / "a.m4a")
+    ffmpeg("-i", files["wav"], "-c:a", "aac", "-aac_pns", "0", "-movie_timescale", "44100", path)
+    edits(path, (22050, 20000))
+    assert like_ffmpeg(path, monkeypatch, refuse=not MAC) or not MAC
+
+
+def test_several_edits_go_to_ffmpeg(files, tmp_path, no_ffmpeg):
+    # only the first was read
+    path = str(tmp_path / "a.m4a")
+    ffmpeg("-itsoffset", "0.5", "-i", files["wav"], "-c:a", "aac", "-movie_timescale", "44100", path)
+    assert abs(len(AudioSegment.from_file(path)) - 1300) < 30
+    edits(path, (10000, 1024), (10000, 30000))
+    with pytest.raises(FileNotFoundError, match="ffmpeg"):
+        AudioSegment.from_file(path)
+    with pytest.raises(pydub2.exceptions.CouldntDecodeError):
+        AudioSegment.stream(path)
+
+
+def test_the_default_track_is_read(files, tmp_path, monkeypatch, no_imageio_ffmpeg):
+    path, other = str(tmp_path / "a.mp4"), str(tmp_path / "b.wav")
+    AudioSegment.from_file(files["wav"])[:700].export(other, format="wav")
+    for first, second in (("default", "0"), ("0", "default")):
+        ffmpeg("-i", files["wav"], "-i", other, "-map", "0", "-map", "1", "-c:a", "aac", "-aac_pns", "0",
+               "-disposition:a:0", first, "-disposition:a:1", second, path)
+        got = like_ffmpeg(path, monkeypatch, refuse=second == "default")
+        assert (got is None) == (second == "default")
+
+
+def test_the_padding_tag_of_itunes(files, tmp_path, no_ffmpeg):
+    # iTunes and afconvert say what to leave out in a tag, not in an edit. Windows gave the priming frames as sound
+    path = str(tmp_path / "a.m4a")
+    ffmpeg("-i", files["wav"], "-c:a", "aac", "-aac_pns", "0", path)
+    want = AudioSegment.from_file(path)
+    ffmpeg("-i", files["wav"], "-c:a", "aac", "-aac_pns", "0", "-use_editlist", "0", path)
+    data = bytearray(open(path, "rb").read())
+    n = int(want.frame_count())
+    text = b" 00000000 %08X %08X %016X" % (1024, -(n + 1024) % 1024, n) + b" 00000000" * 8
+
+    def box(kind, body):
+        return struct.pack(">I", len(body) + 8) + kind + body
+    tag = box(b"----", box(b"mean", bytes(4) + b"com.apple.iTunes") + box(b"name", bytes(4) + b"iTunSMPB") +
+              box(b"data", struct.pack(">II", 1, 0) + text))
+    # moov, udta, meta and ilst are the last things in the file, one in the other
+    for kind in (b"moov", b"udta", b"meta", b"ilst"):
+        at = data.rindex(kind) - 4
+        size = struct.unpack(">I", data[at:at + 4])[0]
+        assert at + size == len(data)
+        struct.pack_into(">I", data, at, size + len(tag))
+    open(path, "wb").write(data + tag)
+    whole = AudioSegment.from_file(path)
+    assert close(whole, want)
+    assert close(AudioSegment.from_file(path, start_second=0.9, duration=0.2), whole[900:1100])
+
+
+@pytest.mark.skipif(not MAC, reason="ALAC goes to ffmpeg on Windows")
+def test_alac_cut_and_joined(files, tmp_path, no_ffmpeg):
+    # the edit was not read, up to 93 ms from before the cut came along. A seek after a seam was off by a part of a packet
+    wav = AudioSegment.from_file(files["wav"])
+    path = str(tmp_path / "a.m4a")
+    ffmpeg("-ss", "0.5", "-i", files["alac"], "-c", "copy", path)
+    assert AudioSegment.from_file(path).raw_data == wav[500:].raw_data
+    ffmpeg("-ss", "0.5", "-t", "0.4", "-i", files["alac"], "-c", "copy", path)
+    # this one has no short packet at the end, and AudioToolbox does not take the edit then
+    cut = AudioSegment.from_file(path)
+    # -c copy keeps the last packet whole
+    assert 400 <= len(cut) < 500 and cut.raw_data == wav[500:].raw_data[:len(cut.raw_data)]
+    assert AudioSegment.from_file(path, start_second=0.1, duration=0.2).raw_data == cut[100:300].raw_data
+    assert b"".join(c.raw_data for c in AudioSegment.stream(path, 77)) == cut.raw_data
+    names = tmp_path / "list.txt"
+    names.write_text("file '%s'\n" % files["alac"] * 3)
+    ffmpeg("-f", "concat", "-safe", "0", "-i", str(names), "-c", "copy", path)
+    assert AudioSegment.from_file(path).raw_data == (wav * 3).raw_data
+    assert AudioSegment.from_file(path, start_second=3, duration=0.5).raw_data == (wav * 3)[3000:3500].raw_data
+
+
+@pytest.mark.parametrize("ext", ["m4a", "aac"])
+def test_he_aac_after_a_seek_has_its_treble_and_stereo(tmp_path, no_ffmpeg, ext):
+    path = HE
+    if ext == "aac":
+        path = str(tmp_path / "a.aac")
+        ffmpeg("-i", HE, "-c", "copy", path)
+    try:
+        whole = AudioSegment.from_file(path)
+    except FileNotFoundError:
+        assert not MAC
+        return
+    assert (whole.frame_rate, whole.channels) == (44100, 2) and 5000 <= len(whole) < 5200
+    for at in (2300, 3100, 4500):
+        part = AudioSegment.from_file(path, start_second=at / 1000, duration=0.4)
+        a, b = part.get_array_of_samples(), whole[at:at + 400].get_array_of_samples()
+        assert len(a) == len(b) and max(abs(x - y) for x, y in zip(a, b)) < 500
+
+
+def test_he_aac_that_the_header_does_not_mention(tmp_path, monkeypatch, no_imageio_ffmpeg):
+    # a radio stream copied into an m4a. It came out as 22050 mono
+    adts, path = str(tmp_path / "a.aac"), str(tmp_path / "a.m4a")
+    ffmpeg("-i", HE, "-c", "copy", adts)
+    ffmpeg("-i", adts, "-c", "copy", path)
+    monkeypatch.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")
+    try:
+        got = AudioSegment.from_file(path)
+    except FileNotFoundError as e:
+        assert "ffmpeg" in str(e)
+    else:
+        assert (got.frame_rate, got.channels) == (44100, 2) and abs(len(got) - 5150) < 60
+
+
+def test_he_aac_without_an_edit_keeps_its_start(tmp_path, no_ffmpeg):
+    path = str(tmp_path / "a.mp4")
+    ffmpeg("-i", HE, "-c", "copy", "-movflags", "+frag_keyframe+empty_moov", path)
+    try:
+        whole = AudioSegment.from_file(path)
+    except FileNotFoundError:
+        assert not MAC
+        return
+    assert whole.frame_count() == 111 * 2048
+
+
+def test_joined_aac_of_two_rates_goes_to_ffmpeg(files, tmp_path, no_ffmpeg):
+    # all of it was read at the rate of the first
+    other = str(tmp_path / "b.aac")
+    ffmpeg("-i", files["wav"], "-ar", "48000", "-c:a", "aac", other)
+    data = open(files["adts"], "rb").read() + open(other, "rb").read()
+    with pytest.raises(FileNotFoundError, match="ffmpeg"):
+        AudioSegment.from_file(BytesIO(data), format="aac")
+
+
+def test_a_file_cut_off_in_its_last_packet(files, tmp_path, monkeypatch, no_imageio_ffmpeg):
+    # AudioToolbox left out four whole packets of a longer file
+    path, wav = str(tmp_path / "a.m4a"), str(tmp_path / "a.wav")
+    (AudioSegment.from_file(files["wav"]) * 8).export(wav, format="wav")
+    if MAC:
+        subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", wav, path], check=True)
+    else:
+        ffmpeg("-i", wav, "-c:a", "aac", "-aac_pns", "0", "-movflags", "+faststart", path)
+    data = open(path, "rb").read()
+    open(path, "wb").write(data[:-10])
+    want = ffmpeg_reads(path)
+    monkeypatch.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")
+    try:
+        got = AudioSegment.from_file(path)
+    except FileNotFoundError as e:
+        assert "ffmpeg" in str(e)
+    else:
+        assert got.frame_count() >= want.frame_count()
