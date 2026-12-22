@@ -58,6 +58,7 @@ What changed in each release.
 - `mediainfo` and `read_tags` raised `TypeError` for an aiff-c with a damaged FVER chunk, and `ValueError` for a wav with an empty LIST chunk.
 - Damaged or hostile files of a few MB with very many tiny chunks, tags or pages took from 10 s to several minutes to open.
 - `export` reads a changed `AudioSegment.DEFAULT_CODECS` like pydub. It was ignored, and ogg was always vorbis.
+- mp3 export with `tags={}` and a cover keeps the `id3v2_version` it was given, like pydub.
 
 ## [0.2.1] - 2026-12-21
 
