@@ -575,6 +575,8 @@ def test_flac_cut_in_the_first_frame(tmp_path):
         except Exception:
             with pytest.raises(pydub2.exceptions.CouldntDecodeError):
                 pydub2.AudioSegment.from_file(path)
+            with pytest.raises(pydub2.exceptions.CouldntDecodeError):
+                pydub2.AudioSegment.from_file(path, start_second=1)
             with pytest.raises(RuntimeError):
                 _pydub2.decode(data)
             assert name in ("10 bytes", "half", "one short"), name
@@ -1086,6 +1088,15 @@ def test_flac_with_another_kind_joined_on_goes_to_ffmpeg():
     noise = pydub2.AudioSegment(random.Random(1).randbytes(4 * RATE * 8), sample_width=2, frame_rate=RATE, channels=2)
     with pytest.raises(RuntimeError):
         _pydub2.decode(first + noise.export(format="flac").read())
+
+
+def test_flac_with_a_short_other_kind_joined_on():
+    # under 64 frames of another rate and channel count were left out, and another depth came out as noise
+    pcm = random.Random(1).randbytes(RATE * 4)
+    first = _pydub2.encode(pcm, RATE, 2, 2, "flac")
+    for other in (_pydub2.encode(pcm, 22050, 1, 2, "flac"), _pydub2.encode(pcm, RATE, 2, 4, "flac")):
+        with pytest.raises(RuntimeError):
+            _pydub2.decode(first + other)
 
 
 def pcm_wav(data, rate=48000, channels=2, bits=16, fmt_tag=1):

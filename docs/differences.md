@@ -66,7 +66,7 @@ Without ffmpeg, macOS and Windows read m4a, m4b, mp4 and aac files with the deco
 - Chained opus (several opus streams one after the other) decodes without ffmpeg. libopus starts each link fresh where ffmpeg's decoder carries its state across, so a few samples after each join can differ.
   - A chain whose links have another channel count needs ffmpeg.
   - With ffmpeg installed, `from_file` still sends a chained file to ffmpeg. `stream` does not.
-- A flac where the sample rate or the channel count changes on the way goes to ffmpeg, which converts to the first one. Without ffmpeg it raises `CouldntDecodeError`, or for some such files gives the audio up to the change.
+- A flac where the sample rate or the channel count changes on the way goes to ffmpeg, which converts to the first one. Without ffmpeg it raises `CouldntDecodeError`, or for some such files gives the audio up to the change. One where the bit depth changes goes there too, and ffmpeg 6.1 gives the audio up to the change.
 - aiff and aiff-c with pcm (`NONE`, `twos`, `sowt`) or float (`fl32`, `fl64`) samples load without ffmpeg and give the same samples as ffmpeg, also the odd ones: more than 8 bits are cut or padded the way pydub does, `sowt` is always 16 bit, and the frame count in the COMM chunk is not trusted.
   - The chunks are walked like ffmpeg walks them, so a file with a wrong FORM size, a cut sound chunk or a missing COMM chunk loads or fails the same way, with the exceptions below. In about 3 of 1000 files with a few bytes flipped at random, the FORM size and a cut at the end make ffmpeg stop where pydub2 goes on, or the other way round.
   - Every aiff-c type but those goes to ffmpeg, also `raw `, `in24` and `in32`, which are not compressed.

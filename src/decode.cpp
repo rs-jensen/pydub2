@@ -524,7 +524,7 @@ static bool plausible(uint64_t frames, size_t fw, uint64_t len, uint64_t ratio) 
 
 struct Flac : Dec {
     drflac *f = NULL;
-    bool end = false, lost = false, held = false, got = false, moved = false;
+    bool end = false, lost = false, held = false, got = false;
     uint64_t pos = UINT64_MAX, owed = 0;
     int odd = 0;
     char one[32];
@@ -582,7 +582,7 @@ struct Flac : Dec {
                     // dr_flac refuses a frame with another channel count, ffmpeg remixes it
                     drflac_frame_header &h = f->currentFLACFrame.header;
                     int c = h.channelAssignment < 8 ? h.channelAssignment + 1 : 2;
-                    if (c != f->channels && h.bitsPerSample == f->bitsPerSample && h.sampleRate == f->sampleRate && ++odd > 1) {
+                    if (c != f->channels && h.bitsPerSample == f->bitsPerSample && ++odd > 1) {
                         fail();
                     }
                     bad++;
@@ -590,8 +590,10 @@ struct Flac : Dec {
                     continue;
                 }
                 bad = 0;
-                // ffmpeg resamples a new rate to the first one, that we leave to it
-                if (f->currentFLACFrame.header.sampleRate && f->currentFLACFrame.header.sampleRate != f->sampleRate) {
+                // ffmpeg resamples a new rate to the first one, that we leave to it. A frame of another depth dr_flac gives
+                // out as noise
+                drflac_frame_header &h = f->currentFLACFrame.header;
+                if ((h.sampleRate && h.sampleRate != f->sampleRate) || h.bitsPerSample != f->bitsPerSample) {
                     fail();
                 }
                 // frame numbers count in max block size only when the frames before had that size
@@ -610,20 +612,21 @@ struct Flac : Dec {
         got = got || done;
         // not one frame decodes but there is one: ffmpeg fails on such a file (its error rate is 1), so it goes there.
         // ffmpeg skips less than 10 bytes, the smallest flac frame
-        if (n && !got && !moved && in.len - std::min<uint64_t>(in.len, f->firstFLACFramePosInBytes) >= 10) {
+        if (n && !got && in.len - std::min<uint64_t>(in.len, f->firstFLACFramePosInBytes) >= 10) {
             fail();
         }
         return done * w;
     }
 
     void seek(uint64_t to) {
-        moved = true;
         owed = 0;
         end = held = lost = false;
         // two files joined go on behind the length in the header, dr_flac would stop there. The frames are counted from the
         // start where damage keeps it from finding the place, and in a file cut out of a longer one, whose first number is not 0
         uint64_t at = f->totalPCMFrameCount ? std::min<uint64_t>(to, f->totalPCMFrameCount) : to;
-        if ((drflac_seek_to_pcm_frame(f, 0) && pull(1, one) && first()) || !drflac_seek_to_pcm_frame(f, at)) {
+        bool any = drflac_seek_to_pcm_frame(f, 0) && pull(1, one);
+        got = got || any;
+        if ((any && first()) || !drflac_seek_to_pcm_frame(f, at)) {
             at = 0;
             end = !drflac_seek_to_pcm_frame(f, 0);
         }
