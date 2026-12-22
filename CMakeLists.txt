@@ -137,6 +137,8 @@ else()
     target_compile_options(_pydub2 PRIVATE -Wall -Wextra)
 endif()
 target_link_libraries(_pydub2 PRIVATE ${codec_libs} ebur128)
+# 32 bit Linux opens no file over 2 GB without it
+target_compile_definitions(_pydub2 PRIVATE _FILE_OFFSET_BITS=64)
 # m4a, aac and caf are read with the decoders macOS has, m4a and aac with the ones Windows has
 if(APPLE)
     target_link_libraries(_pydub2 PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")

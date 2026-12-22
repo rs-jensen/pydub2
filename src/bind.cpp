@@ -150,7 +150,10 @@ struct View {
     }
 };
 
-static nb::object blank(size_t n) {
+static nb::object blank(uint64_t n) {
+    if (n > (uint64_t)PY_SSIZE_T_MAX) {
+        throw std::bad_alloc(); // more than 32 bit memory can hold
+    }
     nb::object out = nb::steal(PyBytes_FromStringAndSize(NULL, (Py_ssize_t)n));
     if (!out.is_valid()) {
         throw nb::python_error();
@@ -160,7 +163,7 @@ static nb::object blank(size_t n) {
 
 // the core fills the bytes python gets, no second copy
 static Alloc into(nb::object &out) {
-    return [&out](size_t n) {
+    return [&out](uint64_t n) {
         Acquire g;
         out = blank(n);
         return PyBytes_AS_STRING(out.ptr());
@@ -169,7 +172,7 @@ static Alloc into(nb::object &out) {
 
 // each piece is bytes of its own at the end of the list
 static Alloc append(nb::list &list) {
-    return [&list](size_t n) {
+    return [&list](uint64_t n) {
         Acquire g;
         nb::object b = blank(n);
         list.append(b);
@@ -229,8 +232,9 @@ static nb::bytes take(Stream &s, int64_t n) {
     Decoder &d = *s.d;
     size_t fw = d.channels * d.width;
     uint64_t left = n >= 0 ? (uint64_t)n : UINT64_MAX;
-    size_t room = (n < 0 ? (d.exact ? d.frames : 0) : std::min<uint64_t>(left, d.exact ? d.frames : ((size_t)64 << 20) / fw)) * fw, got = 0;
-    nb::object out = blank(room);
+    uint64_t size = (n < 0 ? (d.exact ? d.frames : 0) : std::min<uint64_t>(left, d.exact ? d.frames : ((size_t)64 << 20) / fw)) * fw;
+    nb::object out = blank(size);
+    size_t room = (size_t)size, got = 0;
     std::vector<std::string> rest; // pieces, one string that grows would copy itself and hold twice the memory
     size_t more = 0;
     {

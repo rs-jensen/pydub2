@@ -234,7 +234,7 @@ void lin2lin(std::string_view data, size_t width, size_t new_width, const Alloc 
         throw std::invalid_argument("not a whole number of samples");
     }
     check("", new_width);
-    char *out = alloc(data.size() / width * new_width);
+    char *out = alloc((uint64_t)(data.size() / width) * new_width);
     bool narrow = nearest && new_width < width;
     if (!narrow) {
         by_width(width, [&](auto w) {
@@ -470,7 +470,7 @@ void interleave(const std::vector<std::string_view> &parts, size_t width, size_t
 
 void widen24(std::string_view data, size_t width, const Alloc &alloc) {
     check(data, width);
-    char *out = alloc(data.size() / width * 4);
+    char *out = alloc((uint64_t)(data.size() / width) * 4);
     by_width(width, [&](auto w) {
         constexpr size_t W = decltype(w)::value;
         for (size_t i = 0; i < data.size(); i += W, out += 4) {
