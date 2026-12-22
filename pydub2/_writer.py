@@ -24,6 +24,9 @@ if TYPE_CHECKING:
     from .audio_segment import AudioSegment
 
 
+FULL = "%s file holds 4 GB at most, flac has room for more"
+
+
 class _Wav:
     def __init__(self, rate, channels, width):
         from .audio_segment import _encode
@@ -36,7 +39,7 @@ class _Wav:
         self.size += len(data)
         # the same limit as in export, the sizes in the header are 32 bit
         if self.size + self.size % 2 + len(self.head) - 8 >= 2 ** 32:
-            raise CouldntEncodeError("a wav file holds 4 GB at most, flac has room for more")
+            raise CouldntEncodeError(FULL % "a wav")
         f.write(_pydub2.bias(data, 1, 128) if self.width == 1 else data)
 
     def finish(self, f):
@@ -136,6 +139,7 @@ class _Pipe:
             text, hint = _ffmpeg.missing(converter, why or format)
             raise tagged(FileNotFoundError(text), format, "needs_ffmpeg", hint)
         self.format, self.converter, self.chapters = format, converter, None
+        self.width, self.size = width, 0
         self.dir = tempfile.mkdtemp()
         # a writer still open at exit is dropped when nothing can be imported anymore
         self.rmtree, self.proc = shutil.rmtree, None
@@ -178,6 +182,11 @@ class _Pipe:
                      self.format, "cant_encode")
 
     def write(self, f, data):
+        if self.format == "aiff":
+            # 16 bit samples and sizes of 32 bit, which ffmpeg lets wrap round. Some room is left for the tags
+            self.size += len(data) // self.width * 2
+            if self.size > 2 ** 32 - 2 ** 20:
+                raise CouldntEncodeError(FULL % "an aiff")
         # an ffmpeg that stops reading would block here for good, with ffmpeg_timeout a timer stops it
         t, fired, timer = timeout(), [], None
         if t is not None:

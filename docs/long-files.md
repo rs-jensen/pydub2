@@ -34,7 +34,7 @@ with AudioSegment.writer("louder.flac") as out:
         out.write(chunk + 3)
 ```
 
-wav, flac, ogg, opus and mp3 are built in (mp3 needs `pydub2-mp3` or ffmpeg). Other formats go to ffmpeg. The file is put in place when the `with` block ends. An error inside the block throws it away. A wav file holds 4 GB at most, so use flac for longer audio.
+wav, flac, ogg, opus and mp3 are built in (mp3 needs `pydub2-mp3` or ffmpeg). Other formats go to ffmpeg. The file is put in place when the `with` block ends. An error inside the block throws it away. A wav or aiff file holds 4 GB at most, so use flac for longer audio.
 
 An effect applied to each piece does not know about the other pieces. A gain is fine. `normalize`, a long fade or a filter can sound different at the joins.
 

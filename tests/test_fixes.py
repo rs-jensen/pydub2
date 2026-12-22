@@ -132,6 +132,18 @@ def test_wav_too_long(monkeypatch):
         tone(100).export(format="wav")
 
 
+def test_no_memory_for_the_file_says_what_to_do(monkeypatch):
+    class Decoder:
+        channels, width, rate, exact, frames, chained = 1, 2, 8000, True, 100, False
+
+        def read(self, n):
+            raise MemoryError()
+    monkeypatch.setattr(_pydub2, "Decoder", lambda f: Decoder())
+    f = tone(100).export(format="wav")
+    with pytest.raises(MemoryError, match="AudioSegment.stream"):
+        pydub2.AudioSegment.from_file(f, "wav")
+
+
 @pytest.mark.parametrize("kw", [dict(), dict(keep_silence=0)])
 def test_split_return_ranges(kw):
     seg = tone(300) + AudioSilence(600) + tone(300)

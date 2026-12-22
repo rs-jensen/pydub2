@@ -67,7 +67,7 @@ wav, flac, ogg, opus and mp3 are built in like in `export` and give the same fil
 does not have and mp3 tags, which are always ID3v2.3. Every other extension ffmpeg knows, like m4b, goes to ffmpeg
 through a pipe. The first piece decides the frame rate, the channels and the sample width. The file takes its place
 when the `with` block ends. An error inside the block throws it away and leaves the old file as it was. That includes a wav
-that reaches 4 GB, 6 hours 45 minutes of 16 bit stereo at 44.1 kHz, so record to flac when it can get longer. It can also
+or aiff that reaches 4 GB, 6 hours 45 minutes of 16 bit stereo at 44.1 kHz, so record to flac when it can get longer. It can also
 write to a binary file object, and an error then leaves half a file in it. wav, flac and mp3 need one that can seek. ogg
 and opus only need a `write` method, so they can go straight out over the network.
 

@@ -223,6 +223,17 @@ def test_a_wav_over_4_gb_is_refused(tmp_path):
 
 
 @needs_ffmpeg
+def test_an_aiff_over_4_gb_is_refused(tmp_path):
+    # ffmpeg writes one with the sizes wrapped round, so most of the audio was gone when it was read
+    with pytest.raises(CouldntEncodeError, match="4 GB"):
+        with AudioSegment.writer(tmp_path / "a.aiff") as out:
+            out.write(sound(10))
+            out._sink.size = 2 ** 32 - 2 ** 20
+            out.write(sound(10))
+    assert os.listdir(tmp_path) == []
+
+
+@needs_ffmpeg
 @pytest.mark.parametrize("name", ["a.m4b", "a.m4a", "a.mka", "a.wma"])
 def test_ffmpeg_formats(tmp_path, monkeypatch, name):
     (tmp_path / "tmp").mkdir()
