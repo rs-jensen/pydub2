@@ -534,6 +534,14 @@ def test_caf_frame_count_of_a_damaged_packet_table(name):
     assert grows_mb(code) < 100
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="AudioToolbox reads caf on macOS only")
+def test_mp3_in_a_damaged_caf_does_not_hang():
+    # one byte of the packet table is wrong and Apple's mp3 decoder never came back
+    path = os.path.join(REGRESSIONS, "mp3_packet_table.caf")
+    code = "import _pydub2, sys\ntry:\n _pydub2.Decoder(sys.argv[1]).read()\nexcept RuntimeError:\n pass"
+    subprocess.run([sys.executable, "-c", code, path], check=True, timeout=20)
+
+
 def test_float_wav_frames_follow_the_sample_size():
     # 256 channels of 32 bit float with a block align of 1 counted a frame per byte, 1024 times the audio there is
     fmt = struct.pack("<HHIIHH", 3, 256, 8000, 8000, 1, 32)
