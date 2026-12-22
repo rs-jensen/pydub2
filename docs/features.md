@@ -173,6 +173,16 @@ silence.detect_speech(seg)    # [[start_ms, end_ms], ...]
 silence.split_on_speech(seg)  # list of AudioSegment
 ```
 
+New in 0.3, for speech-to-text: 16 kHz mono in pieces of at most 30 seconds, with their times ([more](long-files.md#pieces-for-speech-to-text)):
+
+```python
+from pydub2 import AudioSegment, silence
+
+seg = AudioSegment.from_file("song.wav").set_channels(1).set_frame_rate(16000)
+for piece, (start, end) in silence.split_on_speech(seg, max_len=30000, return_ranges=True):
+    print(start, end, len(piece))  # ms in the recording
+```
+
 A long recording does not have to be loaded. New in 0.3, `detect_speech` takes the pieces of `stream` too, keeps only a number
 per 32 ms, and gives the same ranges as on the whole file. Ten minutes of 44.1 kHz stereo take about 3.5 seconds on
 one core, 16 kHz mono under one.

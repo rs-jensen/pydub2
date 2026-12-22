@@ -183,22 +183,31 @@ def detect_speech(audio_segment: Union[AudioSegment, Iterable[AudioSegment]], th
 @overload
 def split_on_speech(audio_segment: _S, keep_silence: Union[int, bool] = ..., threshold: float = ...,
                     min_speech_len: int = ..., min_silence_len: int = ...,
-                    return_ranges: Literal[False] = ...) -> List[_S]: ...
+                    return_ranges: Literal[False] = ..., max_len: Optional[int] = ...) -> List[_S]: ...
 
 
 @overload
 def split_on_speech(audio_segment: _S, keep_silence: Union[int, bool] = ..., threshold: float = ...,
                     min_speech_len: int = ..., min_silence_len: int = ..., *,
-                    return_ranges: Literal[True]) -> List[Tuple[_S, Tuple[int, int]]]: ...
+                    return_ranges: Literal[True], max_len: Optional[int] = ...) -> List[Tuple[_S, Tuple[int, int]]]: ...
 
 
 def split_on_speech(audio_segment: _S, keep_silence: Union[int, bool] = 100, threshold: float = 0.5,
-                    min_speech_len: int = 250, min_silence_len: int = 100, return_ranges: bool = False) -> List[Any]:
+                    min_speech_len: int = 250, min_silence_len: int = 100, return_ranges: bool = False,
+                    max_len: Optional[int] = None) -> List[Any]:
     """
     Like split_on_silence but the chunks are the parts where somebody is talking
+
+    max_len - when given, neighbouring parts are packed into chunks of at most this many ms, keep_silence included,
+        for speech-to-text. A full chunk ends at the longest pause that leaves it two thirds full or more. Speech that
+        is longer by itself is cut where it is quietest, like in split_to_length. Padding that does not fit is shortened
     """
+    if max_len is not None:
+        max_len = operator.index(max_len)
+        if max_len < 1:
+            raise ValueError("max_len has to be 1 or more")
     output = detect_speech(audio_segment, threshold, min_speech_len, min_silence_len)
-    return _cut_ranges(audio_segment, output, keep_silence, return_ranges)
+    return _cut_ranges(audio_segment, output, keep_silence, return_ranges, max_len)
 
 
 @overload
@@ -246,7 +255,7 @@ def split_to_length(audio_segment: _S, max_len: int, min_len: Optional[int] = No
     return list(zip(chunks, ranges)) if return_ranges else chunks
 
 
-def _cut_ranges(audio_segment, ranges, keep_silence, return_ranges=False):
+def _cut_ranges(audio_segment, ranges, keep_silence, return_ranges=False, max_len=None):
     # from the itertools documentation
     def pairwise(iterable):
         "s -> (s0,s1), (s1,s2), (s2, s3), ..."
@@ -270,6 +279,30 @@ def _cut_ranges(audio_segment, ranges, keep_silence, return_ranges=False):
             range_ii[0] = range_i[1]
 
     output_ranges = [(max(start, 0), min(end, len(audio_segment))) for start, end in output_ranges]
+    if max_len is not None:
+        parts, spoken = [], 0  # (start, end, pause before it)
+        for (speech_start, speech_end), (start, end) in zip(ranges, output_ranges):
+            # padding goes when it does not fit, speech that is too long by itself keeps some for its soft ends
+            spare = max_len - (speech_end - speech_start)
+            spare = (spare if spare >= 0 else max_len) // 2
+            start, end = max(start, speech_start - spare), min(end, speech_end + spare)
+            pause, spoken = speech_start - spoken, speech_end
+            if end - start > max_len:
+                for _, (a, b) in split_to_length(audio_segment[start:end], max_len, return_ranges=True):
+                    parts.append((start + a, start + b, pause))
+                    pause = 0
+            elif end > start:
+                parts.append((start, end, pause))
+        output_ranges, i = [], 0
+        while i < len(parts):
+            j = i + 1
+            while j < len(parts) and parts[j][1] - parts[i][0] <= max_len:
+                j += 1
+            if j < len(parts):
+                full = [k for k in range(i + 1, j + 1) if 3 * (parts[k - 1][1] - parts[i][0]) >= 2 * max_len]
+                j = max(full, key=lambda k: (parts[k][2], k), default=j)
+            output_ranges.append((parts[i][0], parts[j - 1][1]))
+            i = j
     chunks = [audio_segment[start:end] for start, end in output_ranges]
     return list(zip(chunks, output_ranges)) if return_ranges else chunks
 

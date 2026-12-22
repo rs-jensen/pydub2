@@ -139,3 +139,62 @@ def test_silence_with_a_partial_last_frame(frames, extra):
                 out.append("error")
         return out
     assert run(AudioSegment, silence) == run(OldSegment, old_silence)
+
+
+def check_packed(seg, speech, max_len, keep_silence):
+    got = silence.split_on_speech(seg, keep_silence, return_ranges=True, max_len=max_len)
+    covered, at = set(), 0
+    for chunk, (start, end) in got:
+        assert at <= start < end <= len(seg) and end - start <= max_len and len(chunk) <= max_len
+        assert chunk == seg[start:end]
+        covered.update(range(start, end))
+        at = end
+    assert covered >= {ms for s, e in speech for ms in range(s, e)}
+    assert silence.split_on_speech(seg, keep_silence, max_len=max_len) == [c for c, _ in got]
+    return [r for _, r in got]
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_split_on_speech_max_len_random(seed, monkeypatch):
+    r = np.random.default_rng(seed)
+    rate = int(r.choice([8000, 11025, 16000, 44100]))
+    channels, width = int(r.integers(1, 3)), int(r.integers(1, 5))
+    frames = int(r.integers(1, 20 * rate))
+    seg = AudioSegment(r.bytes(frames * channels * width), sample_width=width, frame_rate=rate, channels=channels)
+    edges = np.sort(r.choice(len(seg) + 1, min(2 * int(r.integers(1, 30)), len(seg) // 2 * 2), replace=False))
+    speech = [[int(s), int(e)] for s, e in edges.reshape(-1, 2)]
+    monkeypatch.setattr(silence, "detect_speech", lambda *a: speech)
+    for max_len in (int(r.integers(1, 200)), int(r.integers(200, 25000))):
+        keep_silence = [False, True, 0, 100, int(r.integers(0, 3000))][int(r.integers(5))]
+        check_packed(seg, speech, max_len, keep_silence)
+
+
+def test_split_on_speech_max_len_breaks_at_the_longest_pause(monkeypatch):
+    seg = AudioSegment.silent(20000, 8000)
+    speech = [[0, 3000], [3100, 7000], [8000, 9000], [9100, 12000], [19000, 20000]]
+    monkeypatch.setattr(silence, "detect_speech", lambda *a: speech)
+    # 9100-12000 would be the first not to fit in 10 s, the pause of 1 s before 8000 is longer than that of 100 ms
+    assert check_packed(seg, speech, 10000, 0) == [(0, 7000), (8000, 12000), (19000, 20000)]
+    # everything fits, so it is one chunk, the long silence in it too
+    assert check_packed(seg, speech, 30000, 100) == [(0, 20000)]
+    # speech too long by itself keeps the padding, the soft start and end of it are there
+    speech[:] = [[1000, 4000]]
+    ranges = check_packed(seg, speech, 1000, 100)
+    assert (ranges[0][0], ranges[-1][1]) == (900, 4100)
+
+
+def test_split_on_speech_max_len():
+    one = voice()
+    seg = one * 4
+    speech = silence.detect_speech(seg)
+    assert len(speech) == 4
+    assert len(check_packed(seg, speech, 30000, 100)) == 1
+    assert len(check_packed(seg, speech, 9000, 100)) == 2
+    # one stretch of speech longer than max_len, and max_len under keep_silence and min_speech_len
+    for max_len in (700, 90):
+        ranges = check_packed(one, silence.detect_speech(one), max_len, 100)
+        assert len(ranges) > 2
+    assert silence.split_on_speech(AudioSegment.silent(3000), max_len=1000) == []
+    for bad in (0, -1):
+        with pytest.raises(ValueError):
+            silence.split_on_speech(seg, max_len=bad)
