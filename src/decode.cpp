@@ -552,10 +552,14 @@ struct Flac : Dec {
         return h.pcmFrameNumber ? h.pcmFrameNumber : (uint64_t)h.flacFrameNumber * f->maxBlockSizeInPCMFrames;
     }
 
+    uint64_t place() {
+        return first() + f->currentFLACFrame.header.blockSizeInPCMFrames - f->currentFLACFrame.pcmFramesRemaining;
+    }
+
     size_t pull(size_t n, char *out) {
         size_t k = width == 2 ? drflac_read_pcm_frames_s16(f, n, (int16_t *)out) : drflac_read_pcm_frames_s32(f, n, (int32_t *)out);
         if (k) {
-            pos = first() + f->currentFLACFrame.header.blockSizeInPCMFrames - f->currentFLACFrame.pcmFramesRemaining;
+            pos = place();
         }
         return k;
     }
@@ -622,15 +626,16 @@ struct Flac : Dec {
         owed = 0;
         end = held = lost = false;
         // two files joined go on behind the length in the header, dr_flac would stop there. The frames are counted from the
-        // start where damage keeps it from finding the place, and in a file cut out of a longer one, whose first number is not 0
+        // start where damage keeps it from finding the place or makes it step over a frame without counting it, and in a file
+        // cut out of a longer one, whose first number is not 0
         uint64_t at = f->totalPCMFrameCount ? std::min<uint64_t>(to, f->totalPCMFrameCount) : to;
         bool any = drflac_seek_to_pcm_frame(f, 0) && pull(1, one);
         got = got || any;
-        if ((any && first()) || !drflac_seek_to_pcm_frame(f, at)) {
+        if ((any && first()) || !drflac_seek_to_pcm_frame(f, at) || place() != at) {
             at = 0;
             end = !drflac_seek_to_pcm_frame(f, 0);
         }
-        pos = UINT64_MAX;
+        pos = at ? at : UINT64_MAX;
         std::vector<char> skip(4096 * channels * width);
         while (at < to && !end) {
             size_t k = read(skip.data(), (size_t)std::min<uint64_t>(to - at, 4096)) / channels / width;

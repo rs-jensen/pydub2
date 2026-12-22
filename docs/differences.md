@@ -86,7 +86,7 @@ Without ffmpeg, macOS and Windows read m4a, m4b, mp4 and aac files with the deco
 - Two flac files joined into one load whole, like in pydub. A `start_second` inside the first can land at the same time of the second instead, because its frame numbers start over.
 - A flac frame with a bad crc is kept as silence of the same length. ffmpeg keeps its damaged samples, which can be loud noise. The length is the same and that one frame differs. ffmpeg 6 drops that frame and the two after it instead.
 - A flac frame with a damaged or missing header is kept as silence too. ffmpeg drops it, so the file is one frame (4096 samples in most files, 93 ms) longer than with ffmpeg.
-- A flac frame that dr_flac cannot decode is dropped like ffmpeg does, and decoding goes on after it. The first frame, the last frame and more than 8 damaged frames in a row are dropped, where ffmpeg may keep them. A seek into a silent frame lands on the next good one.
+- A flac frame that dr_flac cannot decode is dropped like ffmpeg does, and decoding goes on after it. The first frame, the last frame and more than 8 damaged frames in a row are dropped, where ffmpeg may keep them. The frame after a damaged one can be silent too in a full read, where a seek behind the damage finds it.
 - Damaged ogg vorbis keeps the audio of a page with a bad checksum, where ffmpeg drops the page (about a second).
 - opus with a bad page, and ogg vorbis with a broken page header before the end (bytes missing or overwritten), make the built in decoder give up, so `from_file` uses ffmpeg. Junk after the last page, like an id3v1 tag, is no damage.
 - A file that the built in readers cannot decode (damaged, or chained vorbis) goes to ffmpeg. Without ffmpeg, see [Errors](#errors).

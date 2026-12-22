@@ -558,6 +558,27 @@ def test_flac_damaged_keeps_the_length(tmp_path):
         assert abs(len(_pydub2.decode(bytes(d))[0]) - len(AudioSegment.from_file(p).raw_data)) <= ff_lost + one
 
 
+# dr_flac steps over a frame it cannot decode without counting it, and a seek behind one landed a frame late
+@pytest.mark.parametrize("length", [True, False])
+def test_flac_seek_behind_a_damaged_frame(length):
+    pcm = array.array("h", random.Random(5).choices(range(-9000, 9000), k=120000)).tobytes()
+    m = bytearray(_pydub2.encode(pcm, RATE, 1, 2, "flac"))
+    if not length:
+        m[21] &= 0xf0
+        m[22:26] = bytes(4)
+    starts = flac_frames(m)
+    for k in range(2, len(starts) - 2):
+        d = bytearray(m)
+        d[(starts[k] + starts[k + 1]) // 2] ^= 0x55
+        whole = _pydub2.decode(bytes(d))[0]
+        assert len(whole) == len(pcm)
+        for at in [k * 4608, *range(5000, 120000, 7001)]:
+            s = _pydub2.Decoder(bytes(d))
+            s.seek(at)
+            # a read from the start can lose the frame after the damaged one too, a seek finds it
+            assert s.read(500) in (whole[at * 2:at * 2 + 1000], pcm[at * 2:at * 2 + 1000]), (k, at)
+
+
 
 # a flac cut inside its first frame: ffmpeg fails as no frame decodes, and it skips a piece under 10 bytes
 def test_flac_cut_in_the_first_frame(tmp_path):
