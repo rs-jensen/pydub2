@@ -118,6 +118,27 @@ double sumsq(std::string_view data, size_t width, bool fused) {
     return sum;
 }
 
+void squares(std::string_view data, size_t width, uint64_t &h, uint64_t &l) {
+    h = l = 0;
+    by_width(width, [&](auto w) {
+        constexpr size_t W = decltype(w)::value;
+        // the low and high halves of the squares add up on their own, far fewer than the 2^32 that fit at a time
+        for (size_t i = 0, n = data.size() / W; i < n;) {
+            uint64_t lo = 0, hi = 0;
+            for (size_t end = i + std::min<size_t>(n - i, 1 << 20); i < end; i++) {
+                int64_t v = get(&data[i * W], W);
+                uint64_t q = (uint64_t)(v * v);
+                lo += q & 0xffffffff;
+                hi += q >> 32;
+            }
+            uint64_t sum = (hi << 32) + lo;
+            h += (hi >> 32) + (sum < lo);
+            l += sum;
+            h += l < sum;
+        }
+    });
+}
+
 long long rms(std::string_view data, size_t width, bool fused) {
     double sum = sumsq(data, width, fused);
     if (data.empty()) {

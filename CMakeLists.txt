@@ -146,18 +146,25 @@ elseif(WIN32)
     target_link_libraries(_pydub2 PRIVATE delayimp)
     target_link_options(_pydub2 PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
 endif()
-# nanobind builds for size, that makes the decoders and the sample loops up to several times slower
+# nanobind builds for size, the sample loops need the vectoriser
+# audioop does not fuse the two products in tomono, so neither do we
 if(MSVC)
-    set_source_files_properties(src/decode.cpp src/encode.cpp src/loudness.cpp src/resample.cpp src/silence.cpp src/stretch.cpp
-        src/third_party/stb_vorbis.c src/vad.cpp PROPERTIES COMPILE_OPTIONS /O2)
-    # audioop does not fuse the two products in tomono, so neither do we
     set_source_files_properties(src/pcm.cpp PROPERTIES COMPILE_OPTIONS "/O2;/fp:strict")
+    set_source_files_properties(src/decode.cpp src/stretch.cpp src/vad.cpp PROPERTIES COMPILE_OPTIONS /O2)
 else()
-    set_source_files_properties(src/decode.cpp src/encode.cpp src/resample.cpp src/silence.cpp src/vad.cpp PROPERTIES COMPILE_OPTIONS -O3)
+    set_source_files_properties(src/vad.cpp PROPERTIES COMPILE_OPTIONS -O3)
+    set_source_files_properties(src/pcm.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off")
     # arm64 compilers fuse multiply and add, without that stretch, loudness and ogg vorbis give the same numbers as on x86_64
-    set_source_files_properties(src/pcm.cpp src/stretch.cpp src/loudness.cpp src/third_party/stb_vorbis.c PROPERTIES
-        COMPILE_OPTIONS "-O3;-ffp-contract=off")
+    set_source_files_properties(src/stretch.cpp src/loudness.cpp src/third_party/stb_vorbis.c PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
     target_compile_options(ebur128 PRIVATE -ffp-contract=off)
+    # not on 32 bit x86, where the floats of these two come out a little different at each level
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set_source_files_properties(src/stretch.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off")
+        # and gcc on arm64 fuses other sums in the mp3 decoder
+        if(APPLE OR CMAKE_SYSTEM_PROCESSOR STREQUAL x86_64)
+            set_source_files_properties(src/decode.cpp PROPERTIES COMPILE_OPTIONS -O3)
+        endif()
+    endif()
 endif()
 if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
     target_link_options(_pydub2 PRIVATE -Wl,--exclude-libs,ALL)

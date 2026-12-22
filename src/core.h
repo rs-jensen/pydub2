@@ -114,6 +114,8 @@ std::unique_ptr<Encoder> encoder(const Audio &a, const std::string &format, int 
 // these do the same math as the old audioop module so the numbers match pydub
 // fused is audioops fused multiply add in the sum of squares, only the arm64 builds have it
 double sumsq(std::string_view data, size_t width, bool fused);
+// the exact sum of squares in 128 bits, h and l
+void squares(std::string_view data, size_t width, uint64_t &h, uint64_t &l);
 long long rms(std::string_view data, size_t width, bool fused);
 long long max(std::string_view data, size_t width);
 void mul(std::string_view data, size_t width, double factor, const Alloc &alloc);
