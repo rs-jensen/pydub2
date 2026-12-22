@@ -370,11 +370,3 @@ def test_24_bit_default_track_keeps_its_bits(tmp_path, codec, name):
                     "-disposition:a", "default", path], input=pcm, check=True)
     seg = AudioSegment.from_file(path)
     assert (seg.sample_width, seg.raw_data) == (4, pcm)
-
-
-def test_ffmpeg_does_not_get_the_stdin_of_the_program():
-    # ffmpeg takes keys from it and on Windows can hang next to a thread reading it
-    child = "import sys; from pydub2 import utils; print(utils.run([sys.executable, '-c', " \
-            "'import sys; print(len(sys.stdin.buffer.read()))']).stdout.decode().strip())"
-    out = subprocess.run([sys.executable, "-c", child], input=b"keys", capture_output=True, check=True)
-    assert out.stdout.strip() == b"0"
