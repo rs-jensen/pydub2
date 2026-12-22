@@ -30,6 +30,12 @@ What changed in each release.
 
 - `stream` reads a wav above 384 kHz, as `from_file` does.
 - A caf or m4a whose packet table claims far more audio than the file holds no longer makes the reader ask for room for all of it. Found by fuzzing.
+- `AudioSegment(data=...)` reads a wav with a chunk of odd size and its pad byte before the data, where it raised `CouldntDecodeError` like pydub.
+- `set_channels(1)` of 3 or more channels at negative full scale gives full scale, where it raised `OverflowError` like pydub.
+- `fade(to_gain=-6)` without `start` or `end`, or with only one of them, fades from the start or to the end of the segment as the docstring says, where it raised `TypeError` like pydub.
+- `low_pass_filter`, `high_pass_filter` and `band_pass_filter` of `scipy_effects` give empty audio back, where they raised `ValueError` like pydub.
+- `detect_leading_silence` with a `chunk_size` of 0 or less raises `ValueError`. It was an `assert` like in pydub, so `python -O` looped for ever.
+- 24 bit flac or alac in mka or m4a whose track is marked as default loads with all 24 bits, where it was cut to 16. pydub raises `Unknown encoder 'pcm_s0le'` on such a file.
 
 ## [0.2.1] - 2026-12-21
 

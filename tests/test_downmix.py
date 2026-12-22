@@ -25,28 +25,28 @@ def run(seg):
 def test_downmix_matches_pydub(width, channels):
     rnd = random.Random(width * 100 + channels)
     peak = 2 ** (8 * width - 1)
-    # quiet noise stays in range, loud noise has the same quirks as pydub
+    # where pydub raises there is nothing to compare with
     for loud in (peak // 64, peak):
         vals = [rnd.randrange(-loud, loud) for _ in range(300 * channels)]
         data = b"".join(v.to_bytes(width, "little", signed=True) for v in vals)
         old, new = segs(data, width, channels)
         want = run(old)
         assert want != "overflow" or loud == peak
-        got = run(new)
-        assert got == want
-        if got != "overflow":
-            assert new.set_channels(1).channels == 1
+        if want != "overflow":
+            assert run(new) == want
+        assert new.set_channels(1).channels == 1
 
 
 @pytest.mark.parametrize("width", [1, 2, 4])
-def test_downmix_overflow_like_pydub(width):
+def test_downmix_clips_where_pydub_overflows(width):
     peak = 2 ** (8 * width - 1)
     for v in (-peak, peak - 1, 0, -1):
         data = v.to_bytes(width, "little", signed=True) * 9
         old, new = segs(data, width, 3)
-        assert run(new) == run(old)
-    # floor division makes three minimums add up to one below the minimum
-    assert run(segs((-peak).to_bytes(width, "little", signed=True) * 3, width, 3)[1]) == "overflow"
+        # floor division makes three minimums add up to one below the minimum
+        want = data[:width * 3] if v == -peak else run(old)
+        assert run(new) == want
+        assert (run(old) == "overflow") == (v == -peak)
 
 
 def test_downmix_empty_and_ragged():

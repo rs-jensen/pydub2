@@ -11,17 +11,19 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 - On macOS, when no ffmpeg is found, m4a, m4b, mp4, aac (ADTS) and caf with AAC or ALAC in one or two channels are read with AudioToolbox. `stream` reads them that way with ffmpeg installed too. With ffmpeg, `from_file` uses it as before, because Apple's AAC decoder can be 1 off in a few samples in a thousand from one load to the next (its float math depends on where its buffers land in memory), and ffmpeg's gives the same bytes every time. ALAC gives exactly the samples that were encoded (ffmpeg 7 gives the same, ffmpeg 8 shifts them). AAC is within 1 of ffmpeg's samples for files from Apple's encoder and from ffmpeg's without noise substitution; where ffmpeg's encoder filled quiet bands with noise (its default for noisy sound) the decoders make different noise there, as the standard allows. HE-AAC differs more, like opus between two decoders. An m4a has the length its edit list gives, where ffmpeg before 8 adds the padding of the last packet (up to 1024 samples more). A file given as another format (`format="aac"` for an m4a), more than two channels, or what AudioToolbox refuses goes to ffmpeg as before. `mediainfo` of these files still asks ffprobe.
 - On Windows it is the same for AAC in m4a, m4b, mp4 and aac (ADTS), through Media Foundation. ALAC goes to ffmpeg there, and so does everything on the N editions and Server Core, which come without Media Foundation.
 - Wav files over 4 GB load (RF64, or a data size of 0xFFFFFFFF from a pipe). pydub refuses them.
+- `AudioSegment(data=...)` reads a wav with an odd sized chunk and its pad byte before the data. pydub raises `CouldntDecodeError` there.
 - Loading part of a wav, flac, mp3 or opus file with `start_second` or `duration` seeks in the file instead of running ffmpeg. You get the same frames as pydub (ffmpeg's `-ss` and `-t` rounding, then pydub's slicing), with the same small sample differences as a full load of that format.
 - Part of an ogg vorbis file goes through ffmpeg when it is there. ffmpeg cuts by packet times that drift from the sample count near the start of some files. Without ffmpeg the file is cut at the exact sample, which can be a few hundred samples from pydub. `stream` always cuts at the exact sample.
 - `AudioSegment` accepts `bytearray`, `memoryview`, numpy arrays and other buffers as data, and `raw_data` is always `bytes`. One with items wider than a byte, or with more than one dimension, is read as the bytes it holds. pydub keeps the object and counts its items, so a segment made from an int16 array is half as long there.
 - `format="opus"` loads an opus file. pydub raises `CouldntDecodeError`, because ffmpeg has no opus demuxer and only reads it as `ogg`. With `strict` it raises like pydub.
 - `from_file_using_temporary_files` of a wav path with a `start_second` or `duration` that pydub cannot slice, like `nan`, raises `ValueError` in pydub (it seeks a file it already closed). pydub2 goes on to ffmpeg like `from_file` does, and ffmpeg refuses it with `CouldntDecodeError`.
 - A wrong `format` is ignored for wav, flac, mp3, ogg and opus data, which is read as what it is. pydub raises `CouldntDecodeError`, because ffmpeg is told the wrong format.
-- Sample widths other than 8, 16, 24 and 32 bit that ffprobe reports for a file are read as 16 bit.
+- Sample widths other than 8, 16, 24 and 32 bit that ffprobe reports for a file are read as 16 bit, and as 32 bit when the samples are 32 bit integers, like 24 bit flac in mka. pydub fails on those.
 - `stream` leaves out a partial last frame of a wav, where `from_file` keeps the stray bytes like pydub.
 - `stream` raises `CouldntDecodeError` for a wav with an odd chunk that has no pad byte after it. `from_file` reads such a file like pydub does.
 - ffmpeg cannot read some wav from a pipe that has no whole frame and an odd chunk without its pad byte or a chunk after the data, so pydub raises `CouldntDecodeError` for them. pydub2 reads them.
 - A wav with a sample rate or a channel count of 0 raises `CouldntDecodeError`. pydub reads such a wav path whole into a segment that `len` cannot measure, and otherwise raises, not always `CouldntDecodeError`.
+- `detect_leading_silence` with a `chunk_size` of 0 or less raises `ValueError`, where pydub raises `AssertionError`.
 
 ### How the samples differ
 
@@ -153,8 +155,10 @@ These files are read properly:
 
 These calls hang or crash in pydub and work in pydub2:
 
+
+- `fade` with no `duration` and only one or neither of `start` and `end`. The missing one is the start or the end of the segment.
 - `overlay(empty, loop=True)`, and `append` with a crossfade under 1 ms.
-- `low_pass_filter` and `high_pass_filter` on empty audio.
+- `low_pass_filter`, `high_pass_filter` and `band_pass_filter` on empty audio, also with `scipy_effects`.
 - `mediainfo` of a file object, files whose name starts with `-`, and `format="wma"`.
 - `eq` and the other `scipy_effects` channel modes.
 - A 24 bit `AudioSegment` with no data (`IndexError` in pydub).
@@ -164,13 +168,14 @@ These calls hang or crash in pydub and work in pydub2:
 
 `play` and `play_async` of 8 or 32 bit audio through simpleaudio or pyaudio play noise in pydub, because both libraries read 8 bit as unsigned and 32 bit as float. pydub2 hands them 16 bit.
 
+`set_channels(1)` of 3 or more channels raises `OverflowError` in pydub when samples at negative full scale round down past it. pydub2 gives full scale there, and the same samples as pydub everywhere else, rounding bias included.
+
 ## pydub quirks kept on purpose
 
 These give a result in pydub without an error, so pydub2 gives the same result.
 
 - `AudioSegment.silent()` has the frame count pydub computes, `seg[-1]` is the last millisecond, and `speedup(playback_speed=1.0)` shortens the audio.
 - `set_frame_rate` resamples without a low pass filter, so high frequencies alias.
-- Downmixing more than 2 channels to mono can overflow like in pydub.
 - `compress_dynamic_range` releases as slowly as pydub does. A quiet part after a loud one stays attenuated for a while.
 - Exporting wav without `codec` or `parameters` ignores `tags`, and tags of a loaded file are not kept when it is exported again. Read them with `mediainfo(path)["TAG"]`.
 - 24 bit audio is widened to 32 bit on load, so `sample_width` is 4 afterwards. `export(format="wav", codec="pcm_s24le")` writes it as 24 bit.

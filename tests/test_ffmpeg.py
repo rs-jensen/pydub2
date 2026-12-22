@@ -357,3 +357,14 @@ def test_parameters_on_a_wav_pydub_reads_itself(tmp_path):
     # pydub puts them after the output file, where ffmpeg ignores them
     assert AudioSegment.from_file(str(tmp_path / "a.bin"), parameters=p).channels == 2
     assert pydub.AudioSegment.from_file(str(tmp_path / "a.bin"), parameters=p).channels == 1
+
+
+@pytest.mark.parametrize("codec,name", [("flac", "a.mka"), ("alac", "a.m4a")])
+def test_24_bit_default_track_keeps_its_bits(tmp_path, codec, name):
+    # ffprobe says 0 bits and ffmpeg "s32 (24 bit) (default)", which pydub turns into pcm_s0le and fails
+    path = str(tmp_path / name)
+    pcm = struct.pack("<i", 0x123456 << 8) * 800
+    subprocess.run([ff, "-v", "error", "-f", "s32le", "-ar", "8000", "-ac", "1", "-i", "-", "-c:a", codec,
+                    "-disposition:a", "default", path], input=pcm, check=True)
+    seg = AudioSegment.from_file(path)
+    assert (seg.sample_width, seg.raw_data) == (4, pcm)

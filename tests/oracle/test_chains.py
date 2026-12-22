@@ -818,7 +818,8 @@ def close(a, b):
 FIXED = {("s.low_pass_filter", "IndexError"), ("s.high_pass_filter", "IndexError"), ("s.set_sample_width", "IndexError"),
          ("s.fade", "ZeroDivisionError"), ("s.append", "ZeroDivisionError"), ("s.speedup", "ZeroDivisionError"),
          ("s.strip_silence", "ZeroDivisionError"), ("s.apply_mono_filter_to_each_channel", "IndexError"),
-         ("utils.stereo_to_ms", "NameError"), ("utils.ms_to_stereo", "NameError")}  # fade of zero frames divides
+         ("utils.stereo_to_ms", "NameError"), ("utils.ms_to_stereo", "NameError"),  # fade of zero frames divides
+         ("s.fade", "TypeError"), ("s.set_channels", "OverflowError")}  # left out start or end, downmix at full scale
 
 
 def nonfinite(step):

@@ -139,3 +139,10 @@ def test_silence_with_a_partial_last_frame(frames, extra):
                 out.append("error")
         return out
     assert run(AudioSegment, silence) == run(OldSegment, old_silence)
+
+
+@pytest.mark.parametrize("chunk_size", [0, -10])
+def test_leading_silence_refuses_a_chunk_size_of_zero_or_less(chunk_size):
+    # pydub asserts it, which python -O takes out, and then it loops for ever
+    with pytest.raises(ValueError):
+        silence.detect_leading_silence(AudioSegment.silent(100), chunk_size=chunk_size)

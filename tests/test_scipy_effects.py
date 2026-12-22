@@ -79,3 +79,12 @@ def test_eq_channel_modes(channel_mode):
         want = want if channel_mode in "LR" else ms_to_stereo(want)
     assert a.raw_data == want.raw_data
     assert a.channels == 2 and a.raw_data != new.raw_data
+
+
+def test_filters_take_empty_audio():
+    empty = pair(2)[0][:0]
+    assert effects.low_pass_filter(empty, 300).raw_data == b""
+    assert effects.high_pass_filter(empty, 300).raw_data == b""
+    assert effects.band_pass_filter(empty, 300, 3000).raw_data == b""
+    with pytest.raises(ValueError):
+        effects.low_pass_filter(empty, -1)

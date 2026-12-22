@@ -395,7 +395,7 @@ WavData = namedtuple('WavData', ['audio_format', 'channels', 'sample_rate',
                                  'bits_per_sample', 'raw_data'])
 
 
-def extract_wav_headers(data):
+def extract_wav_headers(data, padded=False):
     # def search_subchunk(data, subchunk_id):
     pos = 12  # The size of the RIFF chunk descriptor
     subchunks = []
@@ -407,6 +407,8 @@ def extract_wav_headers(data):
             # 'data' is the last subchunk
             break
         pos += subchunk_size + 8
+        if padded and subchunk_size % 2 and data[pos:pos + 1] == b"\0":
+            pos += 1
 
     return subchunks
 
@@ -686,7 +688,13 @@ class AudioSegment(object):
                     reader = data.read(2 ** 31 - 1)
                 data = d
 
-            wav_data = read_wav_audio(data)
+            try:
+                wav_data = read_wav_audio(data)
+            except CouldntDecodeError:
+                if pydub2.strict:
+                    raise
+                # a chunk of odd size has a pad byte after it, which pydub does not skip
+                wav_data = read_wav_audio(data, extract_wav_headers(data, padded=True))
             if not wav_data:
                 raise CouldntDecodeError("Couldn't read wav audio from data")
 
@@ -2058,6 +2066,11 @@ class AudioSegment(object):
 
         if duration is not None and duration < 0:
             raise InvalidDuration("duration must be a positive integer")
+
+        if duration is None:
+            # the documented defaults, pydub raises TypeError when one of the two is left out
+            start = 0 if start is None else start
+            end = len(self) if end is None else end
 
         if duration:
             if start is not None:

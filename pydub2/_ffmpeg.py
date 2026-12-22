@@ -127,7 +127,8 @@ def _to_wav(converter, path, data, format, codec, parameters, start_second, dura
             if stream.get("sample_fmt") == "fltp" and stream.get("codec_name") in ["mp3", "mp4", "aac", "webm", "ogg"]:
                 bits = 16
             if bits not in (8, 16, 24, 32) and not pydub2.strict:
-                bits = 16
+                # 0 for 24 bit flac and alac in mka and m4a, when ffmpeg marks the track as default
+                bits = 32 if str(stream.get("sample_fmt")).startswith("s32") else 16
             out = ["-acodec", "pcm_u8" if bits == 8 else "pcm_s%dle" % bits] + out
     if start_second is not None:
         out += ["-ss", seconds(start_second)]
