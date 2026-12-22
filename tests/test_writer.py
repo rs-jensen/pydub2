@@ -302,6 +302,17 @@ def test_ffmpeg_that_cannot_start_or_is_stopped_leaves_nothing(tmp_path, monkeyp
     assert os.listdir(tmp_path) == ["tmp"] and os.listdir(tmp_path / "tmp") == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="runs a shell script")
+def test_a_full_disk_is_named_when_ffmpeg_says_nothing(tmp_path, monkeypatch):
+    fake = tmp_path / "ffmpeg"
+    fake.write_text("#!/bin/sh\ncat > /dev/null\nexit $((256 - %d))\n" % errno.ENOSPC)
+    fake.chmod(0o755)
+    monkeypatch.setattr(AudioSegment, "converter", str(fake))
+    with pytest.raises(CouldntEncodeError, match="No space left on device"):
+        with AudioSegment.writer(tmp_path / "a.m4a") as out:
+            out.write(sound(100))
+
+
 def test_a_partial_frame_is_left_out_also_when_converting():
     a, b = sound(100), sound(100, channels=1)
     buf = io.BytesIO()

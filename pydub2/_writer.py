@@ -169,7 +169,11 @@ class _Pipe:
         self.proc.wait()
         self.err.seek(0)
         text = self.err.read().decode(errors="ignore").strip()
-        raise tagged(CouldntEncodeError("ffmpeg cant write this: " + (text + _ffmpeg.unseen(text, self.dir) or "code %d" % self.proc.returncode)),
+        code = self.proc.returncode
+        if not text:
+            # its words are in the same folder, so there are none when the disk is full. A code near 256 is a negative errno
+            text = "code %d" % code + (" (%s)" % os.strerror(256 - code) if 200 < code < 256 else "")
+        raise tagged(CouldntEncodeError("ffmpeg cant write this: " + text + _ffmpeg.unseen(text, self.dir)),
                      self.format, "cant_encode")
 
     def write(self, f, data):
