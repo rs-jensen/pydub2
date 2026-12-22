@@ -27,13 +27,18 @@ concurrency:
 
 jobs:
   wheels:
-    name: pydub2 ${{ matrix.os }}
+    name: pydub2 ${{ matrix.os }} ${{ matrix.part }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'windows-11-arm' && 360 || startsWith(matrix.os, 'windows') && 150 || matrix.os == 'macos-15-intel' && 350 || 140 }}
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.os || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-15", "macos-15-intel", "windows-latest", "windows-11-arm"]') }}
+        # two halves: the tests of all Pythons in one job come close to the 6 hours GitHub allows on the slow runners
+        part: ${{ fromJSON(inputs.only && '[0]' || '[1, 2]') }}
+    env:
+      # together the build list in pyproject.toml
+      CIBW_BUILD: ${{ inputs.only || matrix.part == 1 && 'cp39-* cp310-* cp311-* cp312-* cp313-*' || 'cp314-* cp314t-* cp315-* cp315t-*' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: runner.os == 'Windows'
@@ -47,18 +52,13 @@ jobs:
       - if: runner.os != 'Linux'
         shell: bash
         run: ffmpeg -version | head -n 1
-      - if: inputs.only != ''
-        shell: bash
-        run: echo "CIBW_BUILD=$ONLY" >> "$GITHUB_ENV"
-        env:
-          ONLY: ${{ inputs.only }}
       - uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
       - if: runner.os == 'Windows'
         shell: bash
         run: python tools/pe_deps.py wheelhouse/*.whl
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: main-${{ matrix.os }}
+          name: main-${{ matrix.os }}-${{ matrix.part }}
           path: wheelhouse/*.whl
 
   # 32 bit arm, Raspberry Pi OS. The runners have no 32 bit arm, so it runs in qemu: slow, so the tests run on one Python
@@ -149,7 +149,7 @@ jobs:
   mp3:
     name: mp3 ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -220,7 +220,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: main-${{ matrix.os }}
+          pattern: main-${{ matrix.os }}-?
+          merge-multiple: true
           path: dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
