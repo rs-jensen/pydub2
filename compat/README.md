@@ -18,6 +18,7 @@ Things to know:
 
 - It needs the `.pth` file to be read, so it does not work with `python -S`. With `pip install --user`
   it does not work under `python -I`. Normal installs and venvs are fine.
+  A folder on `PYTHONPATH`, like one made with `pip install --target`, has its `.pth` files left unread too.
 - A packed app reads no `.pth` file. PyInstaller is told by the package, and the app then holds pydub2 and not pydub, so set
   `PYDUB2_COMPAT=0` when you pack to get pydub. With other packers, `import pydub2_compat` first in your app and include all of `pydub2`.
 - `pip list` and `importlib.metadata.version("pydub")` still report the real pydub if it is installed.
