@@ -1290,7 +1290,7 @@ def _native_info(f, source):
             if _ffmpeg.find(_current()) is not None:
                 return None
         return info
-    if native_format(head) in ("caf", "aac"):
+    if native_format(behind_id3(f, head)[1]) in ("caf", "aac"):
         # shortcut: no codec or tags from caf and aac files, ffprobe gives them
         return None
     try:

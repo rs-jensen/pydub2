@@ -123,7 +123,7 @@ Where pydub raises `audioop.error` or `wave.Error`, pydub2's error is also a `Va
 
 Not there yet:
 
-- wma and video files need ffmpeg, m4a and aac too on Linux (macOS and Windows read them without it, new in 0.3), and so do aiff-c files of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`.
+- wma and video files need ffmpeg, m4a and aac too on Linux (macOS and Windows read them without it, new in 0.3, except HE-AAC), and so do aiff-c files of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`.
 
 If you find a difference from pydub that is not on the differences page, please open an issue.
 

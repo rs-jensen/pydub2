@@ -269,7 +269,7 @@ def check_file(path):
             _ffmpeg._seen.reset(token)
         native = not used
         if native:
-            r["format"] = fmt = native_format(head)
+            r["format"] = fmt = native_format(behind_id3(f, head)[1])
         r.update(loads=True, how="natively" if native else "through ffmpeg", duration=seg.duration_seconds,
                  rate=seg.frame_rate, channels=seg.channels, sample_width=seg.sample_width)
         notes = []

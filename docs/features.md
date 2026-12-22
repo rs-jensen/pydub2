@@ -13,7 +13,7 @@ The API is pydub's. This page is about the rest: which formats need ffmpeg, the 
 | webm and matroska | built in for opus with one audio track (what browsers record), ffmpeg for the rest | built in for webm with opus and no tags, ffmpeg for the rest |
 | mp3 | built in | `pydub2-mp3` package, or ffmpeg |
 | aiff | built in for pcm, and for the aiff-c types `NONE`, `twos`, `sowt`, `fl32` and `fl64`. Every other aiff-c type (ulaw, alaw, `raw `, `in24` and so on) goes to ffmpeg | built in for 16 bit mono or stereo without tags, cover, codec, bitrate or parameters, ffmpeg for the rest |
-| m4a/aac | mono and stereo AAC built in on macOS and Windows, ALAC on macOS (new in 0.3), ffmpeg for the rest | ffmpeg |
+| m4a/aac | mono and stereo AAC built in on macOS and Windows, ALAC on macOS (new in 0.3), ffmpeg for the rest, HE-AAC too | ffmpeg |
 | wma, video files | ffmpeg | ffmpeg |
 
 The ffmpeg rows need ffmpeg 3.3 or newer installed. Everything marked built in works without it. That includes

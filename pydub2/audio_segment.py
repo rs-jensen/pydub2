@@ -7,7 +7,7 @@ import operator
 import os
 import sys
 import struct
-from .utils import native_format, FLOAT_TAGS, dict_set, fsdecode, get_encoder_name, mediainfo_json, needs_ffmpeg, sniff, aifc_tag
+from .utils import native_format, behind_id3, FLOAT_TAGS, dict_set, fsdecode, get_encoder_name, mediainfo_json, needs_ffmpeg, sniff, aifc_tag
 from .logging_utils import log_conversion, log_subprocess_output
 from collections import namedtuple
 
@@ -1201,6 +1201,8 @@ class AudioSegment(object):
             raise
         # pydub reads pcm wav itself, without codec or parameters, and cuts it in python
         head = file.read(65536) if data is None else data[:65536]
+        # aac can have an id3 tag in front too
+        behind = behind_id3(BytesIO(data) if data is not None else file, head)[1] if head[:3] == b"ID3" else head
         own = wav and _pydub_wav(head)
         # the native decoders give 32 bit for what ffmpeg converts to 16 bit, rounded from float and cut from integers
         narrow = None if not tmp or own else "round" if sniff(head) in ("ogg", "opus", "webm") or _float_wav(head) or _float_aiff(filename, data, head) else "cut"
@@ -1219,7 +1221,7 @@ class AudioSegment(object):
         # what macOS reads goes to ffmpeg when there is one: its AAC decoder gives the same bytes on every load, Apple's
         # can differ by 1 in a few samples from one load to the next. Given as another format it goes there too, and
         # ffmpeg refuses it like in pydub
-        kind = native_format(head)
+        kind = native_format(behind)
         apple = kind in APPLE_FORMATS and (format is not None and format not in APPLE_FORMATS[kind] or
                                            _ffmpeg.find(cls.converter) is not None)
         if not pydub2.strict and (own or (codec is None and parameters is None)) and not cut and plain and not apple:
