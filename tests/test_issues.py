@@ -493,7 +493,7 @@ def test_stream_says_what_is_wrong_with_the_file(tmp_path):
     (tmp_path / "empty.wav").write_bytes(b"")
     with pytest.raises(pydub2.exceptions.CouldntDecodeError, match="^cant read this file$"):
         pydub2.AudioSegment.stream(str(tmp_path / "empty.wav"))
-    with pytest.raises(pydub2.exceptions.CouldntDecodeError, match="^stream only reads"):
+    with pytest.raises(pydub2.exceptions.CouldntDecodeError, match="^stream only reads .* m4a"):
         pydub2.AudioSegment.stream(io.BytesIO(b"\0" * 1000))
 
 
