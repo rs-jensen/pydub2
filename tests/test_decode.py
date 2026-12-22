@@ -1150,6 +1150,17 @@ def pcm_wav(data, rate=48000, channels=2, bits=16, fmt_tag=1):
             b"data" + struct.pack("<I", len(data)) + data)
 
 
+def test_24_bit_wav_that_never_got_its_size(tmp_path):
+    # a recorder that crashed leaves 0 there. pydub fails on it and hands it to ffmpeg, here it was empty
+    m = bytearray(pcm_wav(random.Random(1).randbytes(6000), bits=24))
+    m[40:44] = bytes(4)
+    p = save(tmp_path, "a.wav", bytes(m))
+    want = AudioSegment.from_file(p)
+    assert len(want.raw_data) == 8000
+    assert pydub2.AudioSegment.from_file(p).raw_data == want.raw_data
+    assert pydub2.AudioSegment.from_wav(p).raw_data == want.raw_data
+
+
 def coded_wav(tmp_path, kind):
     """compressed audio behind a wav header that says pcm"""
     codec, extra = {"ac3": ("ac3", []), "dts": ("dca", ["-strict", "-2", "-b:a", "1536k"]), "ac3-spdif": ("ac3", [])}[kind]
