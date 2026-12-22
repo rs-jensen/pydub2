@@ -45,34 +45,42 @@ void stretch(const Audio &a, double rate, const Cancel &cancel, const Alloc &all
     // zeros around the input, so no window or search reads outside it
     long long pad = d, total = pad + std::max(n, at(last) + d + len) + 1;
 
+    char *out = alloc((size_t)(m * ch * w));
     double full = (double)(1LL << (8 * w - 1));
-    std::vector<float> x((size_t)(total * ch)), mono((size_t)total);
-    const unsigned char *s = (const unsigned char *)a.data.data();
-    for (long long i = 0; i < n * ch; i++, s += w) {
-        uint32_t u = 0;
-        for (long long k = w; k--;) {
-            u = u << 8 | s[k];
-        }
-        x[(size_t)(pad * ch + i)] = (float)((int32_t)(u << (32 - 8 * w)) >> (32 - 8 * w)) / (float)full;
-    }
+    // the samples are read where they are and the output is written as it gets done, only the mix is held as floats
+    auto x = [&](long long i, long long c) { return (float)get(a.data.data() + (i * ch + c) * w, a.width) / (float)full; };
+    std::vector<float> mono((size_t)total);
     // the search runs on one mix of the channels. a channel that is out of phase with the mix so far
     // is turned around first, or left and inverted right would cancel and leave nothing to line up
     for (long long c = 0; c < ch; c++) {
         double dot = 0;
-        for (long long i = pad; i < n + pad; i++) {
-            dot += (double)mono[(size_t)i] * x[(size_t)(i * ch + c)];
+        for (long long i = 0; i < n; i++) {
+            dot += (double)mono[(size_t)(i + pad)] * x(i, c);
         }
         float sign = dot < 0 ? -1.f : 1.f;
-        for (long long i = pad; i < n + pad; i++) {
-            mono[(size_t)i] += sign * x[(size_t)(i * ch + c)];
+        for (long long i = 0; i < n; i++) {
+            mono[(size_t)(i + pad)] += sign * x(i, c);
         }
     }
 
     const double pi = 3.14159265358979323846;
-    std::vector<float> win((size_t)len), y((size_t)(m * ch)), ws((size_t)m), nat((size_t)hs), cand;
+    // y and ws are the output from window k on, before it is divided by the weights
+    std::vector<float> win((size_t)len), y((size_t)(len * ch)), ws((size_t)len), nat((size_t)hs), cand;
     for (long long j = 0; j < len; j++) {
         win[(size_t)j] = (float)(0.5 - 0.5 * std::cos(2 * pi * (j + 0.5) / len)); // never 0, two halves add up to 1
     }
+    // the first frames of y are done, they go out and the rest moves up
+    auto flush = [&](long long frames) {
+        for (long long i = 0; i < frames * ch; i++) {
+            long long v = std::llround((double)(y[(size_t)i] / ws[(size_t)(i / ch)]) * full);
+            uint64_t u = (uint64_t)std::min((long long)full - 1, std::max(-(long long)full, v));
+            for (long long k = 0; k < w; k++) {
+                *out++ = (char)(u >> (8 * k));
+            }
+        }
+        std::fill(std::copy(y.begin() + frames * ch, y.end(), y.begin()), y.end(), 0.f);
+        std::fill(std::copy(ws.begin() + frames, ws.end(), ws.begin()), ws.end(), 0.f);
+    };
     long long prev = 0, q = 0;
     for (long long k = 0; k <= last && m; k++, prev = q) {
         cancel();
@@ -115,23 +123,15 @@ void stretch(const Audio &a, double rate, const Cancel &cancel, const Alloc &all
                 }
             }
         }
-        const float *src = &x[(size_t)((q + pad) * ch)];
         for (long long j = 0; j < e; j++) {
-            ws[(size_t)(o + j)] += win[(size_t)j];
+            ws[(size_t)j] += win[(size_t)j];
+        }
+        for (long long j = std::max(0LL, -q); j < std::min(e, n - q); j++) {
             for (long long c = 0; c < ch; c++) {
-                y[(size_t)((o + j) * ch + c)] += win[(size_t)j] * src[j * ch + c];
+                y[(size_t)(j * ch + c)] += win[(size_t)j] * x(q + j, c);
             }
         }
-    }
-
-    char *out = alloc((size_t)(m * ch * w));
-    long long lo = -(long long)full, hi = (long long)full - 1;
-    for (long long i = 0; i < m * ch; i++) {
-        long long v = std::llround((double)(y[(size_t)i] / ws[(size_t)(i / ch)]) * full);
-        uint64_t u = (uint64_t)std::min(hi, std::max(lo, v));
-        for (long long k = 0; k < w; k++) {
-            *out++ = (char)(u >> (8 * k));
-        }
+        flush(k < last ? hs : m - o);
     }
 }
 

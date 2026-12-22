@@ -58,17 +58,18 @@ Ranges detect_silence(const Audio &a, int min_silence_len, double silence_thresh
         int j = i + min_silence_len;
         size_t s = (size_t)((double)i * per_ms), e = (size_t)((double)j * per_ms);
         size_t n = (e - s) * a.channels;
-        for (size_t end = std::min(e * a.channels, total); front < end; front++) {
-            int64_t v = get(p + front * w, w);
-            uint64_t q = (uint64_t)(v * v);
-            l += q;
-            h += l < q;
+        uint64_t qh, ql;
+        if (size_t end = std::min(e * a.channels, total); front < end) {
+            squares(std::string_view(p + front * w, (end - front) * w), w, qh, ql);
+            l += ql;
+            h += qh + (l < ql);
+            front = end;
         }
-        for (size_t start = std::min(s * a.channels, total); back < start; back++) {
-            int64_t v = get(p + back * w, w);
-            uint64_t q = (uint64_t)(v * v);
-            h -= l < q;
-            l -= q;
+        if (size_t start = std::min(s * a.channels, total); back < start) {
+            squares(std::string_view(p + back * w, (start - back) * w), w, qh, ql);
+            h -= qh + (l < ql);
+            l -= ql;
+            back = start;
         }
         bool quiet = n == 0 ? thresh >= 0 : all;
         if (n > 0 && !all) {
