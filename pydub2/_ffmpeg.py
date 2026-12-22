@@ -165,8 +165,9 @@ def _to_wav(converter, path, data, format, codec, parameters, start_second, dura
         size = struct.unpack_from("<I", wav, i + 4)[0]
         i += 8 + size + size % 2
     # ffmpeg cant seek back on a pipe so the sizes in the header are 0xffffffff
-    wav[4:8] = struct.pack("<I", len(wav) - 8)
-    wav[i + 4:i + 8] = struct.pack("<I", len(wav) - i - 8)
+    # and stay so past 4 GB, about 7 hours of 44.1 kHz stereo, which reads as all there is
+    wav[4:8] = struct.pack("<I", min(len(wav) - 8, 0xffffffff))
+    wav[i + 4:i + 8] = struct.pack("<I", min(len(wav) - i - 8, 0xffffffff))
     if fs is not None and len(wav) >= fs:
         raise tagged(CouldntDecodeError("this file is larger than max_bytes"), reason="too_big")
     if limit is not None or fs is not None:
