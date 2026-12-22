@@ -141,7 +141,9 @@ def test_missing_converter_raises_like_pydub(tmp_path, monkeypatch, m4a):
         got = outcome(lambda: AudioSegment.from_file(m4a))
         assert got is FileNotFoundError if sys.platform not in ("darwin", "win32") else isinstance(got, AudioSegment)
         assert outcome(lambda: pydub.AudioSegment.from_file(m4a)) is FileNotFoundError
-        assert outcome(lambda: utils.mediainfo(m4a)) is outcome(lambda: pydub.utils.mediainfo(m4a)) is FileNotFoundError
+        # pydub2 reads the boxes of an m4a itself
+        assert utils.mediainfo(m4a)["codec_name"] == "aac"
+        assert outcome(lambda: pydub.utils.mediainfo(m4a)) is FileNotFoundError
 
 
 @need_real

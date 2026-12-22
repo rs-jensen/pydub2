@@ -13,6 +13,7 @@ What changed in each release.
 - `append(seg, crossfade, equal_power=True)` keeps the loudness even through the crossfade.
 - `seg.bass(gain_db, freq)` and `seg.treble(gain_db, freq)`.
 - `pydub2.read_cover(path)` gives the cover picture of a file, and `export` takes those bytes as `cover`. m4a, m4b and mp4 can get a cover too, where pydub only allows mp3.
+- `read_tags` and `mediainfo` read m4a, m4b and mp4 files without ffmpeg, with the tags ffprobe gives.
 - `pydub2.read_chapters(path)` gives the chapters of an mp3, m4a, m4b or mp4 file, and `export` and `writer` write them with `chapters`. With `writer` the list can grow while the file is written.
 - `export("book.m4b")` and `export("book.mp4")` without a `format` write m4b and mp4, where they wrote mp3 data.
 - `silence.detect_speech` also takes the pieces of `AudioSegment.stream(path)`, so a recording of any length is gone through in little memory. The ranges are the same as on the whole file.

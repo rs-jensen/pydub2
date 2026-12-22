@@ -167,7 +167,7 @@ pydub gives this when you import it. pydub2 prints nothing at import. If a call 
 
 ### FileNotFoundError: [Errno 2] No such file or directory: 'ffprobe'
 
-In pydub this happens for every file that is not wav. pydub2 does not run ffprobe to read a file, so reading wav, flac, ogg, opus and mp3 works without it, and m4a and the like work with only ffmpeg installed. `utils.mediainfo` and `mediainfo_json` fall back to `ffmpeg -i` for formats pydub2 cannot read itself, and return only the codec, the stream index, the sample format and the sample size keys.
+In pydub this happens for every file that is not wav. pydub2 does not run ffprobe to read a file, so reading wav, flac, ogg, opus and mp3 works without it, and m4a and the like work with only ffmpeg installed. `utils.mediainfo` and `mediainfo_json` fall back to `ffmpeg -i` for formats pydub2 cannot read itself, and return only the codec, the stream index, the sample format and the sample size keys. m4a, m4b and mp4 give their tags and most stream keys without ffmpeg (new in 0.3).
 
 ### FileNotFoundError when exporting mp3 or m4a
 

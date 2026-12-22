@@ -17,7 +17,7 @@ The API is pydub's. This page is about the rest: which formats need ffmpeg, the 
 | wma, video files | ffmpeg | ffmpeg |
 
 The ffmpeg rows need ffmpeg 3.3 or newer installed. Everything marked built in works without it. That includes
-writing tags to flac, ogg and opus files and reading tags with `mediainfo`, also the id3 tags inside wav and aiff files.
+writing tags to flac, ogg and opus files and reading tags with `mediainfo`, also the id3 tags inside wav and aiff files and those of m4a, m4b and mp4.
 It also includes naming the codec ffmpeg would use anyway: `codec="libvorbis"` for ogg, `"libopus"` for opus,
 `"libmp3lame"` for mp3 and `"flac"` for flac. Another codec or a `cover` image needs ffmpeg, except a jpeg or png
 cover on mp3, which `pydub2-mp3` writes when ffmpeg is missing.
@@ -86,7 +86,7 @@ import pydub2
 seg.export("out.mp3", format="mp3", tags=pydub2.read_tags("song.wav"), cover=pydub2.read_cover("song.wav"))
 ```
 
-`read_tags` of an m4a needs ffmpeg, also where the audio loads without it.
+New in 0.3: `read_tags` reads m4a, m4b and mp4 files without ffmpeg, with the names and values ffprobe gives.
 
 Join files into an audiobook with a chapter for each, new in 0.3. A chapter is `(start_ms, end_ms, title)`. `writer` reads the
 list when the file is closed, so append to it while you write. Writing m4b needs ffmpeg:
@@ -141,7 +141,7 @@ Write 24 bit wav with `codec`. 24 bit audio is held as 32 bit, so without it you
 seg.export("out.wav", format="wav", codec="pcm_s24le")
 ```
 
-Read the stream info of a file with `mediainfo`. For wav, flac, ogg, opus and mp3 this works
+Read the stream info of a file with `mediainfo`. For wav, flac, ogg, opus, mp3, m4a, m4b and mp4 this works
 without ffprobe.
 
 ```python

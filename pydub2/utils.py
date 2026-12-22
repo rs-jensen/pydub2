@@ -20,7 +20,8 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tupl
 import _pydub2
 import pydub2
 from ._lazy import Lazy
-base64, json, re, subprocess, tempfile, zlib = (Lazy(n) for n in ("base64", "json", "re", "subprocess", "tempfile", "zlib"))
+base64, datetime, json, re, subprocess, tempfile, zlib = (
+    Lazy(n) for n in ("base64", "datetime", "json", "re", "subprocess", "tempfile", "zlib"))
 from .exceptions import CouldntDecodeError, tagged
 
 if TYPE_CHECKING:
@@ -1280,8 +1281,17 @@ def _aiff_info(at):
 
 def _native_info(f, source):
     f.seek(0)
-    if native_format(f.read(12)) in ("m4a", "caf", "aac"):
-        # shortcut: no codec or tags from a file AudioToolbox reads, ffprobe gives them. Read the boxes to go without it
+    head = f.read(12)
+    if head[4:8] == b"ftyp":
+        info = _mp4_info(*_reader(f))
+        # ffmpeg can name a codec that is not told apart here
+        if info and "codec_name" not in info[0]:
+            from . import _ffmpeg
+            if _ffmpeg.find(_current()) is not None:
+                return None
+        return info
+    if native_format(head) in ("caf", "aac"):
+        # shortcut: no codec or tags from caf and aac files, ffprobe gives them
         return None
     try:
         d = _pydub2.Decoder(source)
@@ -1412,11 +1422,17 @@ def mediainfo_json(filepath: Any, read_ahead_limit: int = -1) -> Dict[str, Any]:
         exe = _current()
         if native:
             stream, fmt = native
+            fmt.pop("all_tags", None)
             for k in ("index", "channels", "bits_per_sample"):
-                stream[k] = int(stream[k])
-            raw = stream["bits_per_raw_sample"]
-            info = {"streams": [{k: v for k, v in stream.items() if v != "N/A"}], "format": dict(fmt, nb_streams=1)}
-            extra_info = {0: [stream["sample_fmt"] + (" (%s bit)" % raw if raw != "N/A" else "")]}
+                if k in stream:
+                    stream[k] = int(stream[k])
+            raw = stream.get("bits_per_raw_sample", "N/A")
+            if "nb_streams" in fmt:
+                fmt["nb_streams"] = 1
+            info = {"streams": [{k: v for k, v in stream.items() if v != "N/A"}], "format": fmt}
+            extra_info = {}
+            if "sample_fmt" in stream:
+                extra_info[stream["index"]] = [stream["sample_fmt"] + (" (%s bit)" % raw if raw != "N/A" else "")]
         # refused by the reader means damaged, ffprobe gives {} too, but an ID3 tag can sit in front of anything
         elif _ffmpeg.find(exe) is None and (sniff(head) in ("wav", "flac", "mp3", "ogg", "opus", "aiff") and head[:3] != b"ID3"
                                              or isinstance(src, str)
@@ -1479,6 +1495,8 @@ def mediainfo(filepath: Any) -> Dict[str, Any]:
         if native:
             stream, fmt = native
             tags = {**stream.pop("tags", {}), **fmt.pop("tags", {})}
+            # an mp4 has tags in tracks that are not the audio one too
+            tags = fmt.pop("all_tags", tags)
             return {**stream, **fmt, **({"TAG": tags} if tags else {})}
         streams = mediainfo_json(filepath).get("streams", [])
         return {k: str(v) for k, v in streams[0].items()} if streams else {}
@@ -1527,6 +1545,13 @@ def read_tags(filepath: Any) -> Dict[str, str]:
     """Return the tags of a file as a dict, like the "TAG" entry of mediainfo. A file without tags gives {}."""
     if not hasattr(filepath, "read"):
         os.stat(filepath)  # a missing file raises here, mediainfo would give {}
+    if not _has_prober():
+        # an mp4 gives its tags whatever codec it has, also with no audio in it
+        f, _ = _open(filepath)
+        if f is not None:
+            with f:
+                if f.read(8)[4:] == b"ftyp":
+                    return _mp4_merged(*_mp4_tags(*_reader(f)))
     return mediainfo(filepath).get("TAG", {})
 
 
@@ -1615,14 +1640,20 @@ def read_cover(filepath: Any) -> Optional[bytes]:
     if f is None:
         return None
     with f:
-        size = f.seek(0, 2)
-
-        def at(i, n):
-            seek_to(f, i)
-            return f.read(min(n, MAX_COVER))
-
+        at, size = _reader(f)
         found = [(kind, bytes(image)) for kind, image in _pictures(f, at, size) if image]
     return min(found, key=lambda x: x[0] != 3)[1] if found else None
+
+
+def _reader(f):
+    # at(i, n) reads n bytes from i, and the size of the file
+    size = f.seek(0, 2)
+
+    def at(i, n):
+        seek_to(f, i)
+        return f.read(min(n, MAX_COVER))
+
+    return at, size
 
 
 def _id3_chapters(f):
@@ -1731,14 +1762,335 @@ def read_chapters(filepath: Any) -> List[Tuple[int, int, str]]:
     if f is None:
         return []
     with f:
-        size = f.seek(0, 2)
-
-        def at(i, n):
-            seek_to(f, i)
-            return f.read(min(n, MAX_COVER))
-
+        at, size = _reader(f)
         found = _mp4_chapters(at, size) if at(4, 4) == b"ftyp" else _id3_chapters(f)
         return sorted((x for x in found if x[0] <= x[1]), key=lambda x: x[0])
+
+
+# the names ffprobe gives the atoms of an mp4 file
+_MP4_NAMES = {k.encode("latin-1"): v.encode() for k, v in (x.split("=") for x in (
+    "©nam=title ©ART=artist ©aut=artist aART=album_artist ©alb=album ©wrt=composer ©com=composer ©gen=genre gnre=genre "
+    "©day=date trkn=track disk=disc ©cmt=comment ©inf=comment desc=description ldes=synopsis cprt=copyright ©cpy=copyright "
+    "©too=encoder ©enc=encoder ©swr=encoder cpil=compilation ©lyr=lyrics ©grp=grouping sonm=sort_name soar=sort_artist "
+    "soal=sort_album soaa=sort_album_artist soco=sort_composer sosn=sort_show tvsh=show tven=episode_id tvnn=network "
+    "tvsn=season_number tves=episode_sort stik=media_type pgap=gapless_playback pcst=podcast hdvd=hd_video keyw=keywords "
+    "catg=category egid=episode_uid rtng=rating akID=account_type apID=account_id purd=purchase_date ©xyz=location "
+    "name=name ©PRD=producer ©prd=producer ©prf=performers ©dir=director ©dis=disclaimer ©ed1=edit_date ©fmt=original_format "
+    "©hst=host_computer ©mak=make manu=make ©mod=model modl=model ©ope=original_artist ©req=playback_requirements "
+    "©src=original_source ©st3=subtitle ©trk=track ©url=URL ©wrn=warning ©chp=chapter FIRM=firmware HMMT=hilights "
+    "@PRM=premiere_version @PRQ=quicktime_version XMP_=xmp").split())}
+
+def _mp4_lang(code):
+    # shortcut: of the numbers QuickTime had before the iso codes only English, which Apple still writes. Old mov files
+    # can have the others
+    if not code:
+        return "eng"
+    return "".join(chr(0x60 + (code >> n & 31)) for n in (10, 5, 0)) if code >= 0x400 and code != 0x7fff else ""
+
+
+def _mp4_value(atom, kind, d):
+    # the text ffprobe shows for the data of an atom, None when it shows nothing
+    if atom in (b"trkn", b"disk"):
+        # a number that is cut off counts as none
+        n, total = struct.unpack(">2xhh", (d[:4] if len(d) < 6 else d[:6]).ljust(6, b"\0"))
+        return b"%d/%d" % (n, total) if total else b"%d" % n
+    if atom == b"gnre":
+        return GENRES[d[1] - 1].encode() if len(d) > 1 and 0 < d[1] < 192 else None
+    if atom in (b"cpil", b"stik", b"pgap", b"pcst", b"hdvd", b"rtng", b"akID", b"egid"):
+        return b"%d" % (d[0] if d else 0)
+    if atom in (b"tves", b"tvsn"):
+        return b"%d" % (d[3] if len(d) > 3 else 0)
+    if kind in (0, 3):
+        # ffmpeg writes some of these characters as broken utf-8, here they come out right
+        return d.split(b"\0")[0].decode("mac_roman").encode()
+    if kind in (1, 4):
+        return d.split(b"\0")[0]
+    if kind in (21, 22) and 0 < len(d) < 5:
+        return b"%d" % int.from_bytes(d, "big", signed=kind == 21)
+    if kind == 23 and len(d) >= 4:
+        return b"%f" % struct.unpack(">f", d[:4])
+
+
+def _mp4_meta(at, take, i, end, tags):
+    keys, mdta = [], False
+    # QuickTime has no version and flags here
+    for name, a, b in _mp4_boxes(at, i if at(i + 4, 4) == b"hdlr" else i + 4, end):
+        if name == b"hdlr":
+            mdta = at(a + 8, 4) == b"mdta"
+        elif name == b"keys" and mdta:
+            # short, a name is looked at again for every item that uses it
+            keys = [take(x, min(y - x, 1024)) for _, x, y in _mp4_boxes(at, a + 8, b)]
+        elif name == b"ilst":
+            for atom, x, y in _mp4_boxes(at, a, b):
+                n = int.from_bytes(atom, "big")
+                key = keys[n - 1] if 0 < n <= len(keys) else _MP4_NAMES.get(atom)
+                if atom == b"----":
+                    # a free form atom of iTunes, a later one with the same name replaces it
+                    part = {}
+                    for kind, p, q in _mp4_boxes(at, x, y):
+                        skip = 8 if kind == b"data" else 4
+                        if kind in (b"mean", b"name", b"data") and kind not in part and q - p >= skip:
+                            part[kind] = take(p + skip, q - p - skip).split(b"\0")[0]
+                    if len(part) == 3:
+                        dict_set(*tags, part[b"name"], part[b"data"], keep=True)
+                elif key is not None:
+                    for kind, p, q in _mp4_boxes(at, x, y):
+                        if kind == b"data" and q - p >= 8:
+                            value = _mp4_value(atom, int.from_bytes(at(p, 4), "big"), take(p + 8, q - p - 8))
+                            if value is not None:
+                                # ffmpeg joins the values of one name
+                                dict_set(*tags, key, value, join=True, keep=True)
+
+
+def _mp4_udta(at, take, i, end, tags):
+    for atom, a, b in _mp4_boxes(at, i, end):
+        if atom == b"meta":
+            _mp4_meta(at, take, a, b, tags)
+        elif atom in _MP4_NAMES:
+            # QuickTime: length, language and text, or the text alone
+            n, code = struct.unpack(">HH", at(a, 4).ljust(4, b"\0"))
+            headed = b - a > 4 and n <= b - a - 4
+            if not headed:
+                n, code = b - a, 0
+            value = _mp4_value(atom, 0 if code < 0x400 or code == 0x7fff else 1, take(a + 4 * headed, n))
+            if value is None:
+                continue
+            dict_set(*tags, _MP4_NAMES[atom], value, join=True, keep=True)
+            lang = _mp4_lang(code)
+            if headed and lang and lang != "und":
+                dict_set(*tags, _MP4_NAMES[atom] + b"-" + lang.encode(), value, join=True, keep=True)
+
+
+def _mp4_time(d, tags):
+    # the creation time of an mvhd or mdhd box, from 1904 or, in some files, from 1970
+    t = int.from_bytes(d[4:12] if d[:1] == b"\1" else d[4:8], "big")
+    if t:
+        t -= 2082844800 if t >= 2082844800 else 0
+        if t < 253402300800:
+            days, t = divmod(t, 86400)
+            date = datetime.date(1970, 1, 1) + datetime.timedelta(days)
+            text = "%sT%02d:%02d:%02d.000000Z" % (date.isoformat(), t // 3600, t // 60 % 60, t % 60)
+            dict_set(*tags, b"creation_time", text.encode())
+
+
+def _mp4_trak(at, take, i, end, qt):
+    # the tags ffprobe shows for one stream
+    tags: Tuple[list, dict] = ([], {})
+
+    def handler(a, b):
+        name = take(a + 24, min(b - a - 24, 1024)) if b - a > 24 else b""
+        if name[:1] > b"\0" and b"handler_name" not in tags[1]:
+            # a QuickTime name can have its length in front
+            name = name[1 if qt and name[0] == len(name) - 1 else 0:]
+            dict_set(*tags, b"handler_name", name.split(b"\0")[0], keep=True)
+
+    for name, a, b in _mp4_boxes(at, i, end):
+        if name == b"udta":
+            _mp4_udta(at, take, a, b, tags)
+        if name != b"mdia":
+            continue
+        for name, x, y in _mp4_boxes(at, a, b):
+            if name == b"mdhd":
+                d = at(x, 34)
+                _mp4_time(d, tags)
+                lang = _mp4_lang(int.from_bytes(d[32:34] if d[:1] == b"\1" else d[20:22], "big"))
+                if lang:
+                    dict_set(*tags, b"language", lang.encode())
+            elif name == b"hdlr":
+                handler(x, y)
+            elif name == b"minf":
+                for name, p, q in _mp4_boxes(at, x, y):
+                    if name == b"hdlr":
+                        handler(p, q)
+    return tags[0]
+
+
+def _mp4_tags(at, size):
+    # the tags of the file and of each track as ffprobe has them, and where the tracks are
+    budget = [LIMIT]
+
+    def take(i, n):
+        # all text read comes out of one budget
+        d = at(i, max(min(n, budget[0]), 0))
+        budget[0] -= len(d)
+        return d
+
+    tags: Tuple[list, dict] = ([], {})
+    traks, qt, movie = [], False, False
+    for name, a, b in _mp4_boxes(at, 0, size):
+        if name == b"ftyp" and b - a >= 8:
+            d = take(a, min(b - a, 4096))
+            qt = d[:4] == b"qt  "
+            dict_set(*tags, b"major_brand", d[:4].split(b"\0")[0], keep=True)
+            dict_set(*tags, b"minor_version", b"%d" % int.from_bytes(d[4:8], "big"))
+            dict_set(*tags, b"compatible_brands", d[8:].split(b"\0")[0], keep=True)
+        elif name == b"moov":
+            movie = True
+            for name, x, y in _mp4_boxes(at, a, b):
+                if name == b"mvhd":
+                    _mp4_time(at(x, 12), tags)
+                elif name == b"udta":
+                    _mp4_udta(at, take, x, y, tags)
+                elif name == b"meta":
+                    _mp4_meta(at, take, x, y, tags)
+                elif name == b"trak" and len(traks) < 256:
+                    traks.append(((x, y), _mp4_trak(at, take, x, y, qt)))
+    # without a moov box ffprobe cant open the file and shows nothing
+    return (tags[0], traks) if movie else ([], [])
+
+
+def _mp4_text(items):
+    return {k.decode(errors="replace"): v.decode(errors="replace") for k, v in items}
+
+
+def _mp4_merged(tags, traks):
+    # like the TAG entry of mediainfo: the streams one after another, then the file
+    out: Dict[str, str] = {}
+    for items in [t for _, t in traks] + [tags]:
+        out.update(_mp4_text(items))
+    return out
+
+
+def _mp4_esds(d):
+    # object type and AudioSpecificConfig
+    i = 4
+    while i + 2 <= len(d):
+        tag, i = d[i], i + 1
+        n = 0
+        for _ in range(4):
+            byte = d[i] if i < len(d) else 0
+            n, i = n << 7 | byte & 127, i + 1
+            if not byte & 128:
+                break
+        if tag == 3:
+            flags = d[i + 2] if i + 2 < len(d) else 0
+            i += 3 + (2 if flags & 128 else 0) + (2 if flags & 32 else 0)
+            if flags & 64 and i < len(d):
+                i += 1 + d[i]
+        elif tag == 4 and i < len(d):
+            kind = d[i]
+            j = d.find(b"\x05", i + 13)
+            if j != i + 13:
+                return kind, b""
+            j += 1
+            while j < len(d) - 1 and d[j] & 128:
+                j += 1
+            return kind, d[j + 1:j + 1 + (d[j] if j < len(d) else 0)]
+        else:
+            break
+    return None, b""
+
+
+def _aac_fields(asc):
+    # profile, rate and channels of AAC, only what SBR and PS cant change
+    bits = bin(int.from_bytes(b"\1" + asc[:32], "big"))[3:]
+
+    def get(i, n):
+        return int(bits[i:i + n], 2) if i + n <= len(bits) else -1
+
+    rates = (96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
+    index, config = get(5, 4), get(9, 4)
+    if get(0, 5) != 2 or not 0 <= index < len(rates):
+        return {}
+    rate, ext = rates[index], bits.find("01010110111", 16)
+    # a low rate can have SBR unsaid, unless the file says it has none
+    if rate <= 24000 and not (ext >= 0 and get(ext + 11, 5) == 5 and get(ext + 16, 1) == 0):
+        return {}
+    out = {"profile": "LC", "sample_rate": str(rate)}
+    if 0 < config < 8:
+        out["channels"] = str(config if config < 7 else 8)
+    return out
+
+
+def _mp4_stream(at, size, trak):
+    # the fields of an audio track that can be told from the boxes, named as ffprobe does
+    mdia = _mp4_box(at, [b"mdia"], *trak)
+    stbl = _mp4_box(at, [b"minf", b"stbl"], *mdia)
+    a, b = _mp4_box(at, [b"stsd"], *stbl)
+    a, b = a + 8, min(b, a + 8 + int.from_bytes(at(a + 8, 4), "big"))
+    e = at(a, 36).ljust(36, b"\0")
+    tag = e[4:8]
+    out = {"codec_type": "audio"}
+    if b - a >= 36:
+        out["codec_tag_string"] = tag.decode("latin-1")
+        out["codec_tag"] = "0x%08x" % int.from_bytes(tag, "little")
+    # the boxes in the entry come after 36, 52 or 72 bytes, QuickTime puts them in a wave box
+    inner = a + {1: 52, 2: 72}.get(e[17], 36)
+    wave = _mp4_box(at, [b"wave"], inner, b)
+    start, stop = wave if wave[1] else (inner, b)
+    if tag == b"mp4a":
+        x, y = _mp4_box(at, [b"esds"], start, stop)
+        kind, asc = _mp4_esds(at(x, min(y - x, 1024)))
+        if kind in (0x40, 0x66, 0x67, 0x68):
+            out.update(codec_name="aac", sample_fmt="fltp", bits_per_sample="0", **_aac_fields(asc))
+        elif kind in (0x69, 0x6b):
+            out.update(codec_name="mp3", sample_fmt="fltp", bits_per_sample="0")
+    elif tag == b"alac":
+        x, y = _mp4_box(at, [b"alac"], start, stop)
+        d = at(x, min(y - x, 28))
+        if len(d) == 28 and d[9] in (16, 20, 24, 32):
+            out.update(codec_name="alac", sample_fmt="s16p" if d[9] == 16 else "s32p", bits_per_sample="0",
+                       bits_per_raw_sample=str(d[9]), channels=str(d[13]), sample_rate=str(int.from_bytes(d[24:28], "big")))
+    if "channels" in out and int(out["channels"]) < 3:
+        out["channel_layout"] = "mono" if out["channels"] == "1" else "stereo"
+
+    moov = _mp4_box(at, [b"moov"], 0, size)
+    mdhd = _mp4_box(at, [b"mdhd"], *mdia)
+    scale, length = _mp4_clock(at, mdhd)
+    # the fragments of a fragmented file have the length, it is not looked for. A box that is not there is (0, 0)
+    if not mdhd[1] or not scale or not length or _mp4_box(at, [b"mvex"], *moov)[1]:
+        return out
+    x, y = _mp4_box(at, [b"stsz"], *stbl)
+    d = at(x, 12).ljust(12, b"\0")
+    one, count = struct.unpack_from(">II", d, 4)
+    if one:
+        total = one * count
+    else:
+        d = at(x + 12, min(max(y - x - 12, 0), count * 4, LIMIT))
+        total = sum(n for n, in struct.iter_unpack(">I", d)) if len(d) == count * 4 else 0
+    if x and total:
+        out["bit_rate"] = str(total * 8 * scale // length)
+    x, y = _mp4_box(at, [b"edts", b"elst"], *trak)
+    d = at(x, min(y - x, 32))
+    if d:
+        # one edit that starts in the audio is followed, what else there can be is not guessed at
+        v1 = d[:1] == b"\1"
+        if int.from_bytes(d[4:8], "big") != 1 or len(d) < (28 if v1 else 20):
+            return out
+        part, first = struct.unpack_from(">Qq" if v1 else ">Ii", d, 8)
+        mvhd = _mp4_box(at, [b"mvhd"], *moov)
+        movie = mvhd[1] and _mp4_clock(at, mvhd)[0]
+        if not movie or not 0 <= first < length:
+            return out
+        length = min((part * scale + movie // 2) // movie, length - first)
+    out["duration"] = "%.6f" % (length / scale)
+    return out
+
+
+def _mp4_info(at, size):
+    # (stream, format) like _native_info gives them, None for a file without an audio track
+    tags, traks = _mp4_tags(at, size)
+    for index, (trak, own) in enumerate(traks):
+        if at(_mp4_box(at, [b"mdia", b"hdlr"], *trak)[0] + 8, 4) != b"soun":
+            continue
+        stream = {"index": str(index), **_mp4_stream(at, size, trak)}
+        fmt: Dict[str, Any] = {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "size": str(size)}
+        seconds = float(stream.get("duration", 0)) if len(traks) == 1 else 0
+        if not seconds:
+            moov = _mp4_box(at, [b"moov"], 0, size)
+            mvhd = _mp4_box(at, [b"mvhd"], *moov)
+            scale, length = _mp4_clock(at, mvhd)
+            seconds = length / scale if mvhd[1] and scale and not _mp4_box(at, [b"mvex"], *moov)[1] else 0
+        if seconds:
+            fmt.update(duration="%.6f" % seconds, bit_rate=str(size * 8000000 // max(round(seconds * 1000000), 1)))
+        if own:
+            stream["tags"] = _mp4_text(own)
+        if tags:
+            fmt["tags"] = _mp4_text(tags)
+        merged = _mp4_merged(tags, traks)
+        if merged:
+            fmt["all_tags"] = merged
+        return stream, fmt
 
 
 def cache_codecs(function: Callable[[], Any]) -> Callable[[], Any]:
