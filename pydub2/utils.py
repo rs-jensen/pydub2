@@ -336,7 +336,10 @@ def read_capped(d, n, lim=None):
     cap = frame_cap(d.rate, fw, lim)
     if cap >= 0:
         n = cap if n < 0 else min(n, cap)
-    pcm = d.read(n)
+    try:
+        pcm = d.read(n)
+    except MemoryError:
+        raise MemoryError("not enough memory for the whole file, AudioSegment.stream reads it a piece at a time") from None
     check_duration(len(pcm) // fw, d.rate, fw, lim)
     return pcm
 
