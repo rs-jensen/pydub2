@@ -754,7 +754,9 @@ class AudioSegment(object):
         datas = []
         while parts:
             parts, data, _ = parts
-            datas.append(data)
+            if len(data):
+                # join gives a lone bytes object back as it is, so audio added to an empty segment is not copied
+                datas.append(data)
         d["_data"] = data = b"".join(reversed(datas))
         d.pop("_parts", None)
         return data
