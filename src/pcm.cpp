@@ -274,9 +274,9 @@ void mix(std::string_view head, std::string_view tail, std::string_view over, si
         throw std::invalid_argument("bad length to mix");
     }
     char *out = alloc(head.size() + tail.size());
-    memcpy(out, head.data(), head.size());
+    std::copy(head.begin(), head.end(), out); // memcpy may not have the null of an empty one
     out += head.size();
-    memcpy(out + n, tail.data() + n, tail.size() - n);
+    std::copy(tail.begin() + (ptrdiff_t)n, tail.end(), out + n);
     bool nan = false;
     by_width(width, [&](auto w) {
         constexpr size_t W = decltype(w)::value;
