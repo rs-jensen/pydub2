@@ -2188,3 +2188,6 @@ def ms_to_stereo(audio_segment: _S) -> _S:
     channel = [channel[0].overlay(channel[1]) - 3, channel[0].overlay(channel[1].invert_phase()) - 3]
     return _stereo(audio_segment, channel)
 
+
+# import * gives the names __getattr__ makes too, as in pydub
+__all__ = [n for n in dir() if not n.startswith("_")] + ["Popen", "PIPE", "TemporaryFile"]

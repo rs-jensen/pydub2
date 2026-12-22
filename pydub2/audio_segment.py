@@ -2104,10 +2104,11 @@ class AudioSegment(object):
         if duration is not None and duration < 0:
             raise InvalidDuration("duration must be a positive integer")
 
-        if duration is None:
-            # the documented defaults, pydub raises TypeError when one of the two is left out
-            start = 0 if start is None else start
-            end = len(self) if end is None else end
+        if duration is None and (start is None or end is None):
+            # the documented defaults, pydub raises TypeError when one of the two is left out. the one that is given stays
+            # inside the audio, or start=-10**9 is a fade of 10**9 ms
+            start = 0 if start is None else max(start, 0)
+            end = len(self) if end is None else max(end, 0)
 
         if duration:
             if start is not None:
@@ -2247,3 +2248,7 @@ if not TYPE_CHECKING:
             # the wave module pydub writes with counts the pad byte of odd data from python 3.15 on, the core always does
             return wave_pads_odd_data()
         return _audioop(name)
+
+
+# import * gives the names __getattr__ makes too, as in pydub
+__all__ = [n for n in dir() if not n.startswith("_")] + ["TemporaryFile", "NamedTemporaryFile"]

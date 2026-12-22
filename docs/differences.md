@@ -43,7 +43,7 @@ Without ffmpeg, macOS and Windows read m4a, m4b, mp4 and aac files with the deco
 
 ### Other rare cases
 
-- Sample widths other than 8, 16, 24 and 32 bit that ffprobe reports for a file are read as 16 bit, and as 32 bit when the samples are 32 bit integers, like 24 bit flac in mka. pydub fails on those.
+- Sample widths other than 8, 16, 24 and 32 bit that ffprobe reports for a file are read as 16 bit, and as 32 bit when the samples are 32 bit integers, like 24 bit flac in mka. pydub fails on those, or for a 64 bit wav gives a segment of 8 byte samples, where `len` and slicing work and `rms`, gain and `export` to wav raise.
 - `from_file_using_temporary_files` of a wav path with a `start_second` or `duration` that pydub cannot slice, like `nan`, raises `ValueError` in pydub (it seeks a file it already closed). pydub2 goes on to ffmpeg like `from_file` does, and ffmpeg refuses it with `CouldntDecodeError`.
 
 ### How the samples differ
