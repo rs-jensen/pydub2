@@ -12,7 +12,7 @@ import pytest
 import pydub2
 import pydub2.generators
 from pydub2 import _mp3
-from pydub2.exceptions import CouldntEncodeError
+from pydub2.exceptions import CouldntDecodeError, CouldntEncodeError
 
 needs_ff = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="no ffmpeg")
 
@@ -153,6 +153,22 @@ def test_converter_writes_nothing_to_a_path(tmp_path, monkeypatch, format):
         lib.AudioSegment.silent(100).export(str(path), format=format, codec="x")
         left[name] = path.read_bytes()
     assert left["new"] == left["old"] == b""
+
+
+@pytest.mark.parametrize("converter", [pytest.param("ffmpeg", marks=needs_ff), "no-such-ffmpeg"])
+@pytest.mark.parametrize("format", [None, "mp3", "m4a"])
+def test_a_file_with_nothing_in_it_says_so(tmp_path, monkeypatch, converter, format):
+    # without ffmpeg it said that ffmpeg was needed for it
+    monkeypatch.setattr(pydub2.AudioSegment, "converter", converter)
+    path = tmp_path / "a.bin"
+    path.write_bytes(b"")
+    written = io.BytesIO()
+    written.write(b"RIFF and more")
+    for load in pydub2.AudioSegment.from_file, lambda f, _: pydub2.AudioSegment.stream(f):
+        with pytest.raises(CouldntDecodeError, match="nothing in it$"):
+            load(path, format)
+        with pytest.raises(CouldntDecodeError, match=r"nothing in it, .* needs seek\(0\) first$"):
+            load(written, format)
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs fifos")

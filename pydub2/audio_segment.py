@@ -137,6 +137,11 @@ def _wav_high_rate(data, rate, channels, width):
 _OWN_CODECS = {"flac": "flac", "ogg": "libvorbis", "opus": "libopus", "mp3": "libmp3lame"}
 
 
+def _nothing(filename):
+    # what to add to the error for a file with no bytes in it
+    return ". there is nothing in it" + ("" if filename else ", or the file object is at its end and needs seek(0) first")
+
+
 def _bits_per_second(bitrate, format, channels, converter):
     # None leaves the bitrate to ffmpeg, which reads more than the built in encoders do and has the last word on a bad one
     try:
@@ -1337,10 +1342,10 @@ class AudioSegment(object):
                             pass
 
         own_formats = ("wav", "flac", "mp3", "ogg", "opus", "aiff", "aif", "aifc")
-        if tried and _ffmpeg.find(cls.converter) is None and (sniff(head) in own_formats or any(is_format(f) for f in own_formats)):
+        if tried and _ffmpeg.find(cls.converter) is None and (not head or sniff(head) in own_formats or any(is_format(f) for f in own_formats)):
             with open(filename, "rb") if data is None else BytesIO(data) as f:
                 if not needs_ffmpeg(f, head):
-                    raise tagged(CouldntDecodeError("cant read this file"), sniff(head), "cant_decode")
+                    raise tagged(CouldntDecodeError("cant read this file" + ("" if head else _nothing(filename))), sniff(head), "cant_decode")
             text, hint = _ffmpeg.missing(cls.converter, "this file")
             raise tagged(FFmpegNeeded("cant read this file: " + text), sniff(head), "needs_ffmpeg", hint)
         bits = None
@@ -1356,6 +1361,8 @@ class AudioSegment(object):
                                  not tmp, bits)
         except (CouldntDecodeError, FileNotFoundError) as e:
             e.format = sniff(head) or getattr(e, "format", None)
+            if not head and isinstance(e, CouldntDecodeError):
+                e.args = (str(e) + _nothing(filename),)
             raise
         obj = decoded(wav)
 
@@ -1429,6 +1436,8 @@ class AudioSegment(object):
                 # a missing file or a folder raises its own OSError here
                 with open(filename, "rb") as f:
                     data = f.read(4096)
+            if not data:
+                raise CouldntDecodeError("cant read this file" + _nothing(named))
             if (sniff(data[:4096]) in ("wav", "flac", "mp3", "ogg", "opus", "aiff")  # type: ignore[index]
                     or (named or "").lower().endswith((".wav", ".flac", ".mp3", ".ogg", ".opus", ".aiff", ".aif", ".aifc"))):
                 raise CouldntDecodeError("cant read this file")
