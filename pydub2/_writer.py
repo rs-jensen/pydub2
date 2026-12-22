@@ -160,7 +160,7 @@ class _Pipe:
                                              creationflags=NOWINDOW, start_new_session=os.name == "posix")
             except OSError as e:
                 self.err.close()
-                raise tagged(CouldntEncodeError(_ffmpeg.CANT_START % e), format, "cant_start")
+                raise tagged(CouldntEncodeError(_ffmpeg.cant_start(e)), format, "cant_start")
         except BaseException:
             self.abort()
             raise
@@ -169,7 +169,7 @@ class _Pipe:
         self.proc.wait()
         self.err.seek(0)
         text = self.err.read().decode(errors="ignore").strip()
-        raise tagged(CouldntEncodeError("ffmpeg cant write this: " + (text or "code %d" % self.proc.returncode)),
+        raise tagged(CouldntEncodeError("ffmpeg cant write this: " + (text + _ffmpeg.unseen(text, self.dir) or "code %d" % self.proc.returncode)),
                      self.format, "cant_encode")
 
     def write(self, f, data):

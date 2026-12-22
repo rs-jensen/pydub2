@@ -73,6 +73,19 @@ def test_report_old_ffmpeg(capsys, tmp_path, monkeypatch):
     assert r["ffmpeg"]["from"] == "AudioSegment.converter"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="shell scripts")
+@pytest.mark.parametrize("name", ["ffmpeg", "ffprobe"])
+def test_report_ffmpeg_that_does_not_start(capsys, noffmpeg, tmp_path, name):
+    # a missing library was called too old, and for ffprobe the report said ok
+    for exe, text in (("ffmpeg", "echo 'ffmpeg version 9.1 Copyright'"), ("ffprobe", "echo 'ffprobe version 9.1 Copyright'"),
+                      (name, "echo 'error while loading shared libraries: libavdevice.so.58' >&2; exit 127")):
+        (tmp_path / exe).write_text("#!/bin/sh\n" + text + "\n")
+        (tmp_path / exe).chmod(0o755)
+    code, out = run(capsys)
+    assert code == 1 and "too old" not in out and "is older than" not in out
+    assert name + " does not run (error while loading shared libraries: libavdevice.so.58): install ffmpeg again" in out
+
+
 def test_files(capsys, tmp_path):
     good = tone(tmp_path / "a.flac")
     data = good.read_bytes()

@@ -14,6 +14,7 @@ import pytest
 import pathlib
 
 from pydub2 import AudioSegment, _ffmpeg, playback, utils
+from pydub2.exceptions import CouldntDecodeError, CouldntEncodeError
 
 pydub = pytest.importorskip("pydub")
 
@@ -227,6 +228,56 @@ def test_reading_without_ffprobe_gives_what_ffprobe_gives(tmp_path, monkeypatch,
     assert read() == want
 
 
+@pytest.mark.skipif(os.name != "nt", reason="batch files")
+def test_a_batch_file_as_converter(tmp_path, monkeypatch, m4a):
+    # pydub starts it as it is, here it was looked for as ffmpeg.cmd.exe
+    (tmp_path / "ff.cmd").write_text('@"%s" %%*\n' % real[0])
+    monkeypatch.setattr(AudioSegment, "converter", str(tmp_path / "ff.cmd"))
+    assert len(AudioSegment.from_file(m4a)) >= 500
+    assert len(AudioSegment.silent(200).export(io.BytesIO(), format="m4a", tags={"title": "a b"}).getvalue()) > 100
+
+
+def test_last_line():
+    # what is said last by ffmpeg 9 for a codec it lacks, and by one that reads a file object
+    err = (b"[aist#0:0/eac3 @ 0x55] [dec:eac3 @ 0x56] Decoding requested, but no decoder found for: eac3\n"
+           b"Error opening output file -.\nError opening output files: Invalid argument\n[cache @ 0x57] Statistics, cache hits:0 cache misses:2\n")
+    assert utils.last_line(err) == "Decoding requested, but no decoder found for: eac3"
+    assert utils.last_line(b"Error opening output files: x\n") == "Error opening output files: x"
+    assert utils.last_line(b"") == "no output"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="shell scripts")
+@pytest.mark.parametrize("says", [("%s: No such file or directory", "%s: No such file or directory"),
+                                  ("[in#0 @ 0x5] Error opening input: No such file or directory\nError opening input file %s.",
+                                   "[out#0 @ 0x5] Error opening output %s: No such file or directory")])
+def test_an_ffmpeg_with_a_tmp_of_its_own(tmp_path, monkeypatch, says):
+    # one from snap does not find the files of an export and nothing said why
+    exe = tmp_path / "ffmpeg"
+    exe.write_text('#!/bin/sh\nfor a; do case "$a" in */in.wav) i=$a;; esac; o=$a; done\n[ "$i" ] && f=$i m="%s" || { f=$o m="%s"; cat > /dev/null; }\n'
+                   'printf "$m\\n" "$f" >&2; exit 1\n' % tuple(x.replace("\n", "\\n") for x in says))
+    exe.chmod(0o755)
+    monkeypatch.setattr(AudioSegment, "converter", str(exe))
+    seg = AudioSegment.silent(200)
+    with pytest.raises(CouldntEncodeError, match="this ffmpeg cant see .* from snap"):
+        seg.export(io.BytesIO(), format="ac3")
+    with pytest.raises(CouldntEncodeError, match="this ffmpeg cant see .* from snap"):
+        with AudioSegment.writer(io.BytesIO(), format="ac3") as out:
+            out.write(seg)
+    # a cover that is not there is no fault of the ffmpeg
+    assert _ffmpeg.unseen("nope.png: No such file or directory", str(tmp_path)) == ""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="shell scripts")
+def test_an_ffprobe_that_does_not_start(tmp_path, monkeypatch, m4a):
+    # it was called too old
+    folder = private(tmp_path, monkeypatch, "full", False)
+    exe = folder / "ffprobe"
+    exe.write_text("#!/bin/sh\necho 'ffprobe: error while loading shared libraries: libavdevice.so.58' >&2\nexit 127\n")
+    exe.chmod(0o755)
+    with pytest.raises(CouldntDecodeError, match="demuxers of .*bin/ffprobe, .*it said: ffprobe: error while loading shared libraries"):
+        AudioSegment.from_file(m4a)
+
+
 @need_real
 @pytest.mark.parametrize("args", [0, 1])
 @pytest.mark.parametrize("name", ["get_prober_name", "get_encoder_name", "get_player_name"])
@@ -253,10 +304,12 @@ def test_replaced_lookups_still_work(tmp_path, monkeypatch, m4a, name, args):
         with utils._using("no-such-ffmpeg"):
             assert "aac" in utils.get_supported_decoders()
         utils._codecs.cache_clear()
-    calls = []
-    monkeypatch.setattr(playback.subprocess, "call", lambda cmd, **kw: calls.append(cmd))
-    playback._play_with_ffplay(AudioSegment.silent(100))
-    assert calls[0][0] == (path if name == "get_player_name" else str(folder / "ffplay"))
+    # Alpine has ffplay in a package of its own
+    if real[2] or name == "get_player_name":
+        calls = []
+        monkeypatch.setattr(playback.subprocess, "call", lambda cmd, **kw: calls.append(cmd))
+        playback._play_with_ffplay(AudioSegment.silent(100))
+        assert calls[0][0] == (path if name == "get_player_name" else str(folder / "ffplay"))
     assert all(x is None for x in seen)
 
 

@@ -204,8 +204,8 @@ def which(program: str) -> Optional[str]:
     Mimics behavior of UNIX which command. The current directory is not searched.
     """
     program = os.fspath(program)
-    # Add .exe program extension for windows support
-    if os.name == "nt" and not program.lower().endswith(".exe"):
+    # Add .exe program extension for windows support, a batch file that starts ffmpeg has its own
+    if os.name == "nt" and not program.lower().endswith((".exe", ".cmd", ".bat")):
         program += ".exe"
 
     # a name with a directory in it is an explicit choice
@@ -374,15 +374,24 @@ def run(command, data=None, **kwargs):
 PLAYLISTS = {"hls", "applehttp", "dash", "concat", "imf", "sdp", "rtsp", "rtp", "lavfi", "avisynth", "vapoursynth"}
 
 
+def last_line(err):
+    # the last thing ffmpeg says without the [mp3 @ 0x...] in front, the address changes every run. The statistics of cache:
+    # and the "Error opening output files" a newer one ends with say less than the line before them
+    lines = [re.sub(r"^(\[[^\]]*\] )+", "", x.strip()) for x in err.decode("utf-8", "ignore").splitlines() if x.strip()]
+    return ([x for x in lines if not re.match(r"Statistics, cache |Error opening (in|out)put files?\b", x)] or lines or ["no output"])[-1]
+
+
 @lru_cache(None)
 def allowed_demuxers(exe):
     # a timeout or an empty list raises and is not remembered
-    out = run([exe, "-hide_banner", "-demuxers"]).stdout.decode("utf-8", "ignore")
+    p = run([exe, "-hide_banner", "-demuxers"])
+    out = p.stdout.decode("utf-8", "ignore")
     # the third flag column is d for a device, those are left out
     rows = re.findall(r"^ D[ E]([ d]) *(\S+)", out.partition("\n --")[2], re.M)
     names = ",".join(n for flag, n in rows if flag != "d" and PLAYLISTS.isdisjoint(n.split(",")))
     if not names:
-        raise CouldntDecodeError("cant list the demuxers of this ffmpeg, pydub2 needs ffmpeg 3.3 or newer")
+        # also one that does not start, like when a library it needs is missing
+        raise CouldntDecodeError("cant list the demuxers of %s, pydub2 needs ffmpeg 3.3 or newer. it said: %s" % (exe, last_line(p.stderr)))
     return names
 
 

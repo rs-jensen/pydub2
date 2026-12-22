@@ -1,3 +1,4 @@
+import errno
 import numbers
 import os
 import struct
@@ -10,7 +11,7 @@ from ._lazy import Lazy
 json, re, shutil, tempfile = (Lazy(n) for n in ("json", "re", "shutil", "tempfile"))
 from .exceptions import CouldntDecodeError, CouldntEncodeError, tagged
 from .logging_utils import log_conversion
-from .utils import _using, both_demuxers, check_duration, extra_ffmpeg, get_prober_name, limits, mediainfo_json, source, timeout, which
+from .utils import _using, both_demuxers, check_duration, extra_ffmpeg, get_prober_name, last_line, limits, mediainfo_json, source, timeout, which
 from .utils import run as run_command
 
 
@@ -189,10 +190,8 @@ def _to_wav(converter, path, data, format, codec, parameters, start_second, dura
     p = run(converter, opts + inp + out, None if path is not None else data, format or "this file")
     if p.returncode != 0 or not p.stdout:
         err = p.stderr.decode(errors="ignore")
-        lines = [x.strip() for x in err.splitlines() if x.strip()]
-        # drop the [mp3 @ 0x...] prefix, the address changes every run
-        last = re.sub(r"^\[[^\]]*\] ", "", lines[-1]) if lines else "no output"
         # pydub's text, then the last line alone, which doctor shows
+        last = last_line(p.stderr) + (unseen(err, path) if path is not None else "")
         raise tagged(CouldntDecodeError("Decoding failed. ffmpeg returned error code: %d\n\nOutput from ffmpeg/avlib:\n\n%s"
                                         "\nffmpeg said: %s" % (p.returncode, err, last)), format, "cant_decode")
     wav = bytearray(p.stdout)
@@ -214,7 +213,18 @@ def _to_wav(converter, path, data, format, codec, parameters, start_second, dura
     return bytes(wav)
 
 
-CANT_START = "cant start ffmpeg (%s), tags that are too long for the command line can cause this"
+def unseen(err, path):
+    # what to add to the error of an ffmpeg that does not find a file that is there
+    name = re.escape(path)
+    if not re.search(name + r"[^\n]*: No such file|input file (file:)?" + name, err) or "No such file" not in err or not os.path.exists(path):
+        return ""
+    return (". this ffmpeg cant see %s, one from snap or flatpak has a /tmp of its own. use a folder in your home, with TMPDIR "
+            "for an export, or another ffmpeg" % path)
+
+
+def cant_start(e):
+    long = e.errno == errno.E2BIG or getattr(e, "winerror", None) == 206
+    return "cant start ffmpeg (%s)" % e + (", the tags are too long for the command line" if long else "")
 
 
 def from_wav(converter, wav, format, codec=None, bitrate=None, parameters=None, tags=None,
@@ -273,11 +283,11 @@ def from_wav(converter, wav, format, codec=None, bitrate=None, parameters=None, 
         except OSError as e:
             if find(converter) is None:
                 raise
-            raise tagged(CouldntEncodeError(CANT_START % e), format, "cant_start")
+            raise tagged(CouldntEncodeError(cant_start(e)), format, "cant_start")
         if p.returncode != 0:
             raise tagged(CouldntEncodeError(
                 "Encoding failed. ffmpeg/avlib returned error code: {0}\n\nCommand:{1}\n\nOutput from ffmpeg/avlib:\n\n{2}"
-                .format(p.returncode, p.args, p.stderr.decode(errors="ignore"))), format, "cant_encode")
+                .format(p.returncode, p.args, p.stderr.decode(errors="ignore")) + unseen(p.stderr.decode(errors="ignore"), d)[2:]), format, "cant_encode")
         # pydub makes the file before ffmpeg runs, so no output at all is an empty export there
         if not os.path.exists(name):
             return b""

@@ -33,9 +33,13 @@ def tool(exe):
     if exe is None:
         return None
     try:
-        line = utils.run([exe, "-version"]).stdout.decode("utf-8", "ignore").splitlines()[0]
-    except (OSError, TimeoutError, IndexError):
-        return {"path": exe, "version": None, "ok": False}
+        p = utils.run([exe, "-version"])
+        line = p.stdout.decode("utf-8", "ignore").partition("\n")[0]
+        error = None if line else utils.last_line(p.stderr)
+    except (OSError, TimeoutError) as e:
+        error = str(e)
+    if error:
+        return {"path": exe, "version": None, "ok": False, "error": error}
     version = (re.search(r"version (\S+)", line) or [0, None])[1]
     num = re.match(r"n?(\d+)\.(\d+)", version or "")
     # a git build has no number, call it fine
@@ -87,8 +91,11 @@ def report():
         # macOS reads m4a and aac itself
         fixes.append({"for": ("HE-AAC, wma" if sys.platform in ("darwin", "win32") else "m4a, aac, wma") + " and video files" + (", and strict mode" if pydub2.strict else ""),
                       "run": FFMPEG_FIX if conv == "ffmpeg" else "put ffmpeg at " + conv + " or fix AudioSegment.converter"})
-    elif not ffmpeg["ok"]:
-        fixes.append({"for": "ffmpeg is older than %d.%d" % MIN_FFMPEG, "run": "install a newer ffmpeg"})
+    for name, t in ("ffmpeg", ffmpeg), ("ffprobe", ffprobe):
+        if t and t.get("error"):
+            fixes.append({"for": "%s does not run (%s)" % (name, t["error"]), "run": "install ffmpeg again"})
+        elif t and not t["ok"]:
+            fixes.append({"for": "%s is older than %d.%d" % ((name,) + MIN_FFMPEG), "run": "install a newer ffmpeg"})
     if pydub2.strict and ffprobe is None:
         fixes.append({"for": "strict mode needs ffprobe", "run": "install ffmpeg with ffprobe"})
     if broken:
@@ -111,7 +118,7 @@ def report():
         "pydub": pydub,
         "audioop": importlib.util.find_spec("audioop") is not None,
         "fixes": fixes,
-        "ok": selftest() and not broken and not (ffmpeg and not ffmpeg["ok"]) and not (pydub2.strict and (ffmpeg is None or ffprobe is None)),
+        "ok": selftest() and not broken and all(t["ok"] for t in (ffmpeg, ffprobe) if t) and not (pydub2.strict and (ffmpeg is None or ffprobe is None)),
     }
 
 
@@ -119,7 +126,7 @@ def show_tool(name, t):
     if t is None:
         return name + ": none found"
     return "%s: %s, %s, from %s%s" % (name, t["path"], t["version"] or "version unknown", t["from"],
-                                       "" if t["ok"] else ", too old, needs %d.%d" % MIN_FFMPEG)
+                                       "" if t["ok"] else ", does not run" if t.get("error") else ", too old, needs %d.%d" % MIN_FFMPEG)
 
 
 def print_report(r):
