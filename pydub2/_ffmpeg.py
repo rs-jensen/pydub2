@@ -287,7 +287,7 @@ def from_wav(converter, wav, format, codec=None, bitrate=None, parameters=None, 
         if p.returncode != 0:
             raise tagged(CouldntEncodeError(
                 "Encoding failed. ffmpeg/avlib returned error code: {0}\n\nCommand:{1}\n\nOutput from ffmpeg/avlib:\n\n{2}"
-                .format(p.returncode, p.args, p.stderr.decode(errors="ignore")) + unseen(p.stderr.decode(errors="ignore"), d)), format, "cant_encode")
+                .format(p.returncode, p.args, p.stderr.decode(errors="ignore")) + unseen(p.stderr.decode(errors="ignore"), d)[2:]), format, "cant_encode")
         # pydub makes the file before ffmpeg runs, so no output at all is an empty export there
         if not os.path.exists(name):
             return b""
