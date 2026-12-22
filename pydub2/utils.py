@@ -679,7 +679,7 @@ def get_encoder_name() -> str:
 
 def get_player_name() -> str:
     """
-    Return enconder default application for system, either avconv or ffmpeg
+    Return player default application for system, either avplay or ffplay
     """
     path = _first(("ffplay", "avplay"))
     if path:
@@ -692,7 +692,7 @@ def get_player_name() -> str:
 
 def get_prober_name() -> str:
     """
-    Return probe application, either avconv or ffmpeg
+    Return probe application, either avprobe or ffprobe
     """
     return _first(("ffprobe", "avprobe")) or "ffprobe"
 

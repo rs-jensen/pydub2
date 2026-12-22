@@ -1100,8 +1100,8 @@ class AudioSegment(object):
                                         parameters: Optional[List[str]] = None, start_second: Optional[float] = None,
                                         duration: Optional[float] = None, **kwargs: Any) -> _S:
         """
-        Like from_file, but hands the file to ffmpeg through temporary files, as pydub's function of the same name
-        does.
+        Like from_file, but gives 16 bit for everything except a path to a pcm wav, as pydub's function of the same
+        name does.
         """
         # pydub gives 16 bit for what it hands to ffmpeg here, as it does not ask ffprobe for the width
         return cls._load(True, file, format, codec, parameters, start_second, duration, **kwargs)
