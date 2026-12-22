@@ -2227,7 +2227,9 @@ class AudioSegment(object):
             scale_step = gain_delta / (fade_frames or 1)
 
             frames = int(fade_frames)
-            fast = not _hooked(type(self), ("get_frame", "frame_count") + _SPAWN_HOOKS) and 0 <= start_frame < 2 ** 53 and \
+            # a numpy.float32 position is counted in its own precision, which only the loop below does like pydub
+            fast = isinstance(start_frame, float) and isinstance(scale_step, float) and \
+                not _hooked(type(self), ("get_frame", "frame_count") + _SPAWN_HOOKS) and 0 <= start_frame < 2 ** 53 and \
                 frames < 2 ** 53 and type(self.sample_width) is type(self.channels) is int and \
                 self.frame_width == self.sample_width * self.channels and not len(self._data) % self.frame_width
             if fast:

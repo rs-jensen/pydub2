@@ -241,3 +241,11 @@ def test_gain_to_a_target_on_silence(width):
 def test_fade_of_audio_under_half_a_ms_keeps_it():
     seg = AudioSegment(b"\1\2" * 20, sample_width=2, frame_rate=44100, channels=1)
     assert seg.fade(to_gain=-3, start=0, end=101) == seg
+
+
+@pytest.mark.parametrize("kw", [dict(start=(12.7,), end=60), dict(start=0, end=(33.3,)), dict(end=90, duration=(50,))])
+def test_short_fade_at_a_float32_position_is_pydubs(kw):
+    np = pytest.importorskip("numpy")
+    kw = {k: np.float32(v[0]) if isinstance(v, tuple) else v for k, v in kw.items()}
+    a, b = (clip(cls, 4, 2, 5000, 44100).fade(to_gain=-40, **kw) for cls in (AudioSegment, pydub.AudioSegment))
+    assert a.raw_data == b.raw_data
