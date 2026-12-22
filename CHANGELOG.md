@@ -22,6 +22,7 @@ What changed in each release.
 
 ### Changed
 
+- `export(format="ogg", codec="libopus")`, the form for voice messages in Telegram and Discord, works without ffmpeg.
 - `export("book.m4b")` and `export("book.mp4")` without a `format` write m4b and mp4, where they wrote mp3 data.
 - What pydub raises as `audioop.error` or `wave.Error` is now `pydub2.exceptions.AudioopError`, so `except audioop.error` and `except wave.Error` catch it.
   `python -m pydub2 doctor --scan` no longer lists those, or a `codec` that `export` handles itself.
@@ -56,6 +57,7 @@ What changed in each release.
 - An ogg with an empty page in the middle was cut short there. One where the pages repeat goes to ffmpeg.
 - `mediainfo` and `read_tags` raised `TypeError` for an aiff-c with a damaged FVER chunk, and `ValueError` for a wav with an empty LIST chunk.
 - Damaged or hostile files of a few MB with very many tiny chunks, tags or pages took from 10 s to several minutes to open.
+- `export` reads a changed `AudioSegment.DEFAULT_CODECS` like pydub. It was ignored, and ogg was always vorbis.
 
 ## [0.2.1] - 2026-12-21
 

@@ -1558,6 +1558,10 @@ class AudioSegment(object):
 
         int(self.frame_count())  # pydub calls it for the wav header and a subclass can override it
 
+        # a program or a subclass can put its own codec here
+        if codec is None and (format != "wav" or parameters is not None):
+            codec = self.DEFAULT_CODECS.get(format)
+
         if codec is not None or parameters is not None or format != "wav":
             args = [] if parameters is None else list(parameters)
             if codec is not None:
@@ -1572,6 +1576,8 @@ class AudioSegment(object):
         fw = self.channels * self.sample_width
         pcm = self._data[:len(self._data) // fw * fw]
 
+        if format == "ogg" and codec == "libopus" and parameters is None and cover is None and not pydub2.strict:
+            format = "opus"  # the same file, what voice messages in Telegram and Discord want
         own = codec is None or codec == _OWN_CODECS.get(format)
         # wav ignores tags and bitrate in pydub too
         native = own and parameters is None and (
