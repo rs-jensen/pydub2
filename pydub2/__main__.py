@@ -85,7 +85,7 @@ def report():
     fixes = []
     if ffmpeg is None:
         # macOS reads m4a and aac itself
-        fixes.append({"for": ("wma" if sys.platform in ("darwin", "win32") else "m4a, aac, wma") + " and video files" + (", and strict mode" if pydub2.strict else ""),
+        fixes.append({"for": ("HE-AAC, wma" if sys.platform in ("darwin", "win32") else "m4a, aac, wma") + " and video files" + (", and strict mode" if pydub2.strict else ""),
                       "run": FFMPEG_FIX if conv == "ffmpeg" else "put ffmpeg at " + conv + " or fix AudioSegment.converter"})
     elif not ffmpeg["ok"]:
         fixes.append({"for": "ffmpeg is older than %d.%d" % MIN_FFMPEG, "run": "install a newer ffmpeg"})
@@ -101,7 +101,8 @@ def report():
         "python": platform.python_version(),
         "platform": platform.platform(),
         # strict mode reads and writes all but wav through ffmpeg
-        "read_natively": ["wav"] if pydub2.strict else ["wav", "flac", "ogg", "opus", "mp3", "aiff", "webm"],
+        "read_natively": ["wav"] if pydub2.strict else ["wav", "flac", "ogg", "opus", "mp3", "aiff", "webm"]
+        + {"darwin": ["m4a", "aac", "caf"], "win32": ["m4a", "aac"]}.get(sys.platform, []),
         "write_natively": ["wav"] if pydub2.strict else ["wav", "flac", "ogg", "opus", "aiff", "webm"] + (["mp3"] if mp3 else []),
         "pydub2_mp3": mp3,
         "ffmpeg": ffmpeg,

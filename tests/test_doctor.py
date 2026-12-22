@@ -42,7 +42,8 @@ def test_report(capsys):
     assert out.startswith("pydub2 " + pydub2.__version__)
     code, out = run(capsys, "--json")
     r = json.loads(out)
-    assert r["ok"] and r["read_natively"] == ["wav", "flac", "ogg", "opus", "mp3", "aiff", "webm"] and r["strict"] is False
+    assert r["ok"] and r["read_natively"][:7] == ["wav", "flac", "ogg", "opus", "mp3", "aiff", "webm"] and r["strict"] is False
+    assert ("m4a" in r["read_natively"]) == (sys.platform in ("darwin", "win32"))
     assert {"aiff", "webm"} <= set(r["write_natively"])
     assert r["pydub"]["resolves_to"] in (None, "pydub", "pydub2")
 

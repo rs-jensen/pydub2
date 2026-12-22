@@ -1083,8 +1083,8 @@ class AudioSegment(object):
                   duration: Optional[float] = None, **kwargs: Any) -> _S:
         """
         Loads a path or a binary file object. wav, flac, ogg, opus, mp3, aiff and opus in webm load without ffmpeg,
-        and on macOS and Windows most m4a and aac files. The other formats need it. start_second and duration load only that part. Raises CouldntDecodeError when the
-        file cannot be read.
+        and on macOS and Windows most m4a and aac files. The other formats need it. start_second and duration load only
+        that part. Raises CouldntDecodeError when the file cannot be read.
         """
         return cls._load(False, file, format, codec, parameters, start_second, duration, **kwargs)
 
