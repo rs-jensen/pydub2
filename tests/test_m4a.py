@@ -153,6 +153,22 @@ def test_seek_behind_damage_is_not_empty(files, tmp_path, no_ffmpeg):
         assert "ffmpeg" in str(e)
 
 
+@pytest.mark.skipif(MAC, reason="Media Foundation")
+def test_seek_into_a_hole_is_not_the_sound_behind_it(files, tmp_path, no_ffmpeg):
+    path = str(tmp_path / "a.m4a")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=8", "-c:a", "aac", "-movflags", "+faststart", path], check=True)
+    whole = len(AudioSegment.from_file(path))
+    data = open(path, "rb").read()
+    a, b = len(data) * 4 // 10, len(data) * 7 // 10
+    with open(path, "wb") as f:
+        f.write(data[:a] + bytes(b - a) + data[b:])
+    for second in (4, 4.5, 5):
+        try:
+            assert abs(len(AudioSegment.from_file(path, start_second=second)) - (whole - second * 1000)) <= 1
+        except FileNotFoundError as e:
+            assert "ffmpeg" in str(e)
+
+
 def test_aac_of_silence_and_then_sound_keeps_its_end(tmp_path, monkeypatch, no_imageio_ffmpeg):
     # the frames of silence are a few bytes, a length guessed from the first ones is far off
     from pydub2.generators import WhiteNoise

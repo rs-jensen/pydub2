@@ -204,8 +204,10 @@ struct MfReader {
         held_at = 0;
         // Media Foundation leaves the priming frames of the edit list out of the sample times, and gives the first packet
         // time 0 like the second, so from the start of the file the packets are counted
-        bool lost = next < 0 && t <= 0; // a seek goes to a place after the ones with time 0
+        bool sought = next < 0;
         at = next >= 0 ? next : frame_of(t) + (int64_t)shift;
+        // a seek goes to a place after the ones with time 0, and a bit early: past from, damaged packets were left out
+        bool lost = sought && (t <= 0 || at > (int64_t)from);
         next = at + (int64_t)(count / channels);
         int64_t off = at - frame_of(t);
         if (!counted && !known && t > 0) {

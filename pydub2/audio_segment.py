@@ -1766,6 +1766,9 @@ class AudioSegment(object):
         the rest goes to ffmpeg. bitrate and tags are those of export. cover is an image for mp3, m4a, m4b and mp4, a
         path or the bytes read_cover gives. chapters is a list of (start_ms, end_ms, title) for the same formats. It is
         read when the file is closed, so give an empty list and append to it while you write.
+
+        The first segment sets the rate, channels and sample width, later ones are converted to it one at a time. A lower
+        rate loses up to a few frames for each segment, so with very short ones join them before you write.
         """
         return Writer(out_f, format, bitrate, tags, cover, cls.converter, chapters)
 
