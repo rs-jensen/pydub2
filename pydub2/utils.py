@@ -519,6 +519,13 @@ def damaged(f, head, fmt):
         return not aifc_for_ffmpeg(f)
     if fmt != "wav":
         return True
+    f.seek(0)
+    try:
+        # 1 MB holds what the reader looks at
+        _pydub2.Decoder(f.read(1 << 20))
+    except RuntimeError as e:
+        if "compressed audio" in str(e):
+            return False
     for _, cid, n, data in chunks(f):
         if cid == b"fmt ":
             # an extensible wav keeps its real tag further in
@@ -1320,7 +1327,8 @@ def _native_info(f, source):
         tag = int.from_bytes((tag_name or "").encode(), "little")
         format_name = "aiff"
     elif head[:4] in (b"RIFF", b"RF64"):
-        chunk, lists = None, []
+        # an id3 tag in front of the RIFF counts too
+        chunk, lists = None, [(-start, 0, True)] if start else []
         for cid, i, n in _wav_chunks(at):
             if cid == b"fmt " and chunk is None:
                 chunk = at(i, 40).ljust(40, b"\0")

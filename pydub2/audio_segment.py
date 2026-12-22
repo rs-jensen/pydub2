@@ -7,7 +7,8 @@ import operator
 import os
 import sys
 import struct
-from .utils import native_format, FLOAT_TAGS, dict_set, fsdecode, get_encoder_name, mediainfo_json, needs_ffmpeg, sniff, aifc_tag
+from types import SimpleNamespace
+from .utils import behind_id3, native_format, FLOAT_TAGS, dict_set, fsdecode, get_encoder_name, mediainfo_json, needs_ffmpeg, sniff, aifc_tag
 from .logging_utils import log_conversion, log_subprocess_output
 from collections import namedtuple
 
@@ -500,6 +501,7 @@ def _float_aiff(filename, data, head):
 
 
 def _float_wav(head):
+    head = behind_id3(BytesIO(head), head)[1]
     try:
         fmt = [x for x in extract_wav_headers(head) if x.id == b"fmt "][0]
         tag = struct.unpack_from("<H", head, fmt.position + 8)[0]
@@ -1364,7 +1366,21 @@ class AudioSegment(object):
             check_size(os.path.getsize(filename), lim)
         try:
             d = _pydub2.Decoder(cast(bytes, data) if filename is None else filename)
-        except RuntimeError:
+        except RuntimeError as e:
+            # the wav from_file hands to pydubs own reader
+            if filename is not None and named is not None and named.lower().endswith(".wav"):
+                with open(filename, "rb") as f:
+                    pcm = _pcm_wav(f.read(65536))
+                if pcm:
+                    return cls._stream_pydub_wav(filename, pcm, chunk_ms, start_second, duration, lim)
+            if "compressed audio" in str(e):
+                # only ffmpeg reads it, so this one is loaded whole
+                seg = cls.from_file(BytesIO(cast(bytes, data)) if filename is None else filename,
+                                    start_second=start_second, duration=duration)
+                step = int(chunk_ms * (seg.frame_rate / 1000.0)) * seg.frame_width
+                if step < 1:
+                    raise ValueError("chunk_ms is too small")
+                return (seg._spawn(seg.raw_data[i:i + step]) for i in range(0, len(seg.raw_data), step))
             if filename is not None:
                 # a missing file or a folder raises its own OSError here
                 with open(filename, "rb") as f:
@@ -1441,6 +1457,36 @@ class AudioSegment(object):
         gen = chunks(d)
         next(gen)
         return gen
+
+    @classmethod
+    def _stream_pydub_wav(cls, filename, pcm, chunk_ms, start_second, duration, lim):
+        h, w = pcm
+        width = w.bits_per_sample // 8
+        fw = w.channels * width
+        at = h[-1].position + 8
+        frames = max(0, min(h[-1].size, os.path.getsize(filename) - at)) // fw
+        span = None
+        if _ffmpeg_time(start_second) and _ffmpeg_time(duration):
+            span = _span(SimpleNamespace(frames=frames, rate=w.sample_rate), True, start_second, duration)
+        if not span:
+            raise ValueError("start_second and duration have to be plain numbers, 0 or more and under 1e12")
+        start, n, _ = span
+        end = frames if n < 0 else start + n
+        step = int(chunk_ms * (w.sample_rate / 1000.0))
+        if step < 1:
+            raise ValueError("chunk_ms is too small")
+        check_duration(end - start, w.sample_rate, w.channels * (4 if width == 3 else width), lim)
+
+        def chunks():
+            with open(filename, "rb") as f:
+                for i in range(start, end, step):
+                    f.seek(at + i * fw)
+                    part = f.read(min(step, end - i) * fw)
+                    # a small wav of its own, so it is widened and unsigned 8 bit is turned as in from_file
+                    yield cls(data=struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(part), b"WAVE", b"fmt ", 16, 1,
+                                               w.channels, w.sample_rate, w.sample_rate * fw, fw, w.bits_per_sample,
+                                               b"data", len(part)) + part)
+        return chunks()
 
     @classmethod
     def from_mp3(cls: Type[_S], file: AudioFile, parameters: Optional[List[str]] = None) -> _S:
