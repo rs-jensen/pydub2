@@ -11,7 +11,7 @@ Sections: [Reading files](#reading-files), [how the samples differ](#how-the-sam
 - wav, flac, ogg and opus are read without ffmpeg, and so is mp3. With a missing converter `from_mp3` works instead of raising `OSError`.
 - A file path is decoded straight from disk, so loading takes about the size of the decoded audio in memory.
 - A URL passed as the file name (`from_file("http://...")`) is not fetched. pydub hands it to ffmpeg, pydub2 looks for a file with that name.
-- A wrong `format` is ignored for wav, flac, mp3, ogg and opus data, which is read as what it is. pydub raises `CouldntDecodeError`, because ffmpeg is told the wrong format.
+- A wrong `format` is ignored for wav, flac, mp3, ogg, opus and aiff data and for opus in webm, which is read as what it is. pydub raises `CouldntDecodeError`, because ffmpeg is told the wrong format.
 - Loading part of a wav, flac, mp3 or opus file with `start_second` or `duration` seeks in the file instead of running ffmpeg. You get the same frames as pydub (ffmpeg's `-ss` and `-t` rounding, then pydub's slicing), with the same small sample differences as a full load of that format.
 - Part of an ogg vorbis file goes through ffmpeg when it is there. ffmpeg cuts by packet times that drift from the sample count near the start of some files. Without ffmpeg the file is cut at the exact sample, which can be a few hundred samples from pydub. `stream` always cuts at the exact sample.
 - `AudioSegment` accepts `bytearray`, `memoryview`, numpy arrays and other buffers as data, and `raw_data` is always `bytes`. One with items wider than a byte, or with more than one dimension, is read as the bytes it holds. pydub keeps the object and counts its items, so a segment made from an int16 array is half as long there.
