@@ -1809,7 +1809,8 @@ struct Apple : Dec {
                 fail();
             }
         } else if (f.mFormatID != kAudioFormatMPEG4AAC && f.mFormatID != kAudioFormatMPEG4AAC_HE &&
-                   f.mFormatID != kAudioFormatMPEG4AAC_HE_V2 && f.mFormatID != kAudioFormatMPEGLayer3) {
+                   f.mFormatID != kAudioFormatMPEG4AAC_HE_V2) {
+            // mp3 in these is left to ffmpeg, Apple's mp3 decoder never returns on some damaged files
             fail();
         }
         channels = f.mChannelsPerFrame;
