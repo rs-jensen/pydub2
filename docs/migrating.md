@@ -77,7 +77,7 @@ This works with no ffmpeg on `PATH`. Without the encoder package and without ffm
 
 ## ffmpeg and AudioSegment.converter
 
-pydub2 reads wav, flac, ogg, opus, mp3, aiff and opus in webm without ffmpeg, and writes wav, flac, ogg, opus, webm with opus (no tags) and 16 bit mono or stereo aiff (no tags, cover, codec or parameters) without it. On macOS and Windows it also reads AAC in m4a and aac files (new in 0.3). Everything else still goes to ffmpeg: other m4a and aac reading and all m4a and aac writing, wma, video files, aiff-c files of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`, and mp3 writing if you did not install the encoder package. pydub2 never needs ffprobe to read a file. It asks ffmpeg when it must.
+pydub2 reads wav, flac, ogg, opus, mp3, aiff and opus in webm without ffmpeg, and writes wav, flac, ogg, opus, webm with opus (no tags) and 16 bit mono or stereo aiff (no tags, cover, codec or parameters) without it. On macOS and Windows it also reads AAC in m4a and aac files, and on macOS ALAC and caf (new in 0.3). Everything else still goes to ffmpeg: other m4a and aac reading and all m4a and aac writing, wma, video files, aiff-c files of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`, and mp3 writing if you did not install the encoder package. pydub2 never needs ffprobe to read a file. It asks ffmpeg when it must.
 
 `AudioSegment.converter` is still there. Set it to a full path when ffmpeg is not on `PATH`:
 
@@ -98,11 +98,11 @@ Without `converter`, ffmpeg, ffprobe and ffplay are looked up on `PATH` only. py
 
 [docs/differences.md](differences.md) has the full list. These are the ones you are most likely to notice.
 
-mp3, ogg and opus samples can differ a little from what pydub gets through ffmpeg, because pydub2 uses other decoders. The length is the same. On my test files wav, flac and m4a came out identical, and mp3, ogg and opus differed in the samples. Opus at a low bitrate can differ by a lot, up to about a quarter of full scale.
+mp3, ogg and opus samples can differ a little from what pydub gets through ffmpeg, because pydub2 uses other decoders. The length is the same. On my test files wav, flac and m4a came out identical, and mp3, ogg and opus differed in the samples. Opus at a low bitrate can differ by a lot.
 
 A path given to `from_file` is decoded straight from disk, so loading takes about the size of the decoded audio in memory. Wav files over 4 GB load. pydub refuses them.
 
-`parameters` passed to `export` are placed before the output file, so they take effect. In pydub they did not.
+`parameters` passed to `from_file` take effect. pydub puts them after the output file, where ffmpeg ignores them.
 
 `export("x.m4a")` and `export("x.aac")` work when ffmpeg is installed. In pydub 0.25.1 both raise `CouldntEncodeError`.
 

@@ -584,9 +584,9 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m pydub2")
     sub = p.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("doctor", help="check this install, some files, or a project")
-    d.add_argument("files", nargs="*")
+    d.add_argument("files", nargs="*", help="audio files to check: what each one is and how it loads")
     d.add_argument("--scan", metavar="DIR", help="list what in the python files under DIR behaves differently in pydub2")
-    d.add_argument("--json", action="store_true")
+    d.add_argument("--json", action="store_true", help="print the result as JSON")
     a = p.parse_args(argv)
     if a.scan and a.files:
         p.error("use --scan or files, not both")

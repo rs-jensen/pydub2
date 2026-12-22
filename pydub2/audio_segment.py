@@ -1083,7 +1083,7 @@ class AudioSegment(object):
                   duration: Optional[float] = None, **kwargs: Any) -> _S:
         """
         Loads a path or a binary file object. wav, flac, ogg, opus, mp3, aiff and opus in webm load without ffmpeg,
-        the other formats need it. start_second and duration load only that part. Raises CouldntDecodeError when the
+        and on macOS and Windows most m4a and aac files. The other formats need it. start_second and duration load only that part. Raises CouldntDecodeError when the
         file cannot be read.
         """
         return cls._load(False, file, format, codec, parameters, start_second, duration, **kwargs)
@@ -1373,7 +1373,8 @@ class AudioSegment(object):
     @classmethod
     def stream(cls: Type[_S], file: AudioFile, chunk_ms: float = 10000, start_second: Optional[float] = None,
                duration: Optional[float] = None) -> Iterator[_S]:
-        """Yields the file in chunk_ms pieces. wav, flac, mp3, ogg, opus, aiff and opus in webm only. A path is not loaded whole, a file object or a fifo is."""
+        """Yields the file in chunk_ms pieces. It reads wav, flac, mp3, ogg, opus, aiff and opus in webm, and m4a and aac
+        on macOS and Windows, caf on macOS. A path is not loaded whole, a file object or a fifo is."""
         lim = limits()
         filename = None if hasattr(file, "read") else fsdecode(file)
         data = read_file(file, lim) if filename is None else None
