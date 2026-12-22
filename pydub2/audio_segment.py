@@ -75,6 +75,25 @@ if sys.version_info >= (3, 0):
 APPLE_FORMATS = {"m4a": ("m4a", "mp4", "m4b", "m4v", "mov", "3gp", "3g2", "ipod", "alac"), "caf": ("caf",), "aac": ("aac", "adts")}
 
 
+def _ready_apple_before_fork():
+    # a child forked from a process with threads is killed at the first use of an Objective-C class its parent never
+    # used, and AudioToolbox uses many. Three frames of silent aac decoded here let the children read m4a
+    # shortcut: no help when pydub2 is first imported in such a child and that one forks again
+    try:
+        import ctypes
+        if ctypes.CDLL(None).pthread_is_threaded_np():
+            _pydub2.Decoder(bytes.fromhex("fff15040039ffcde02004c61766336332e32342e313030000000400efff15040017ffc00"
+                                          "002007fff15040017ffc00002007fff15040017ffc00002007")).read()
+    finally:
+        # and wait for the other threads to be out of it, a child hangs on one that was in
+        _pydub2.fork_wait()
+
+
+if sys.platform == "darwin":
+    os.register_at_fork(before=_ready_apple_before_fork, after_in_parent=functools.partial(_pydub2.fork_done, False),
+                        after_in_child=functools.partial(_pydub2.fork_done, True))
+
+
 # a subclass that has its own version of one of these builds its sums like pydub, through _spawn
 _SPAWN_HOOKS = ("__new__", "__init__", "__setattr__", "_data", "_spawn")
 
