@@ -32,6 +32,8 @@ What changed in each release.
 
 ### Fixed
 
+- AC-3 and DTS stored in a wav that calls itself 16 bit pcm, raw or as S/PDIF, loaded as full scale noise from a file object or a path without `.wav`. ffmpeg reads them now, when they show in the first 8 KB of the data. A `.wav` path is still read as pcm, like in pydub.
+- An RF64 file whose RIFF size is filled in, and a wav behind an ID3 tag, load without ffmpeg.
 - mp3 from iTunes kept the encoder padding, so the audio started 12 ms late and ran long compared with ffmpeg 9.1. The `iTunSMPB` comment is read now.
 - A flac whose sample rate or channel count changes on the way was cut short or played at the wrong speed. It goes to ffmpeg now.
 - A flac with an id3v2 tag in front needed ffmpeg to load, and `stream` refused it.

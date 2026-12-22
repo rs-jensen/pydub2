@@ -7,7 +7,7 @@ import operator
 import os
 import sys
 import struct
-from .utils import native_format, behind_id3, FLOAT_TAGS, dict_set, fsdecode, get_encoder_name, mediainfo_json, needs_ffmpeg, sniff, aifc_tag
+from .utils import behind_id3, native_format, FLOAT_TAGS, dict_set, fsdecode, get_encoder_name, mediainfo_json, needs_ffmpeg, sniff, aifc_tag
 from .logging_utils import log_conversion, log_subprocess_output
 from collections import namedtuple
 
@@ -500,6 +500,7 @@ def _float_aiff(filename, data, head):
 
 
 def _float_wav(head):
+    head = behind_id3(BytesIO(head), head)[1]
     try:
         fmt = [x for x in extract_wav_headers(head) if x.id == b"fmt "][0]
         tag = struct.unpack_from("<H", head, fmt.position + 8)[0]
@@ -1366,7 +1367,15 @@ class AudioSegment(object):
             check_size(os.path.getsize(filename), lim)
         try:
             d = _pydub2.Decoder(cast(bytes, data) if filename is None else filename)
-        except RuntimeError:
+        except RuntimeError as e:
+            if "compressed audio" in str(e):
+                # only ffmpeg reads it, so this one is loaded whole
+                seg = cls.from_file(BytesIO(cast(bytes, data)) if filename is None else filename,
+                                    start_second=start_second, duration=duration)
+                step = int(chunk_ms * (seg.frame_rate / 1000.0)) * seg.frame_width
+                if step < 1:
+                    raise ValueError("chunk_ms is too small")
+                return (seg._spawn(seg.raw_data[i:i + step]) for i in range(0, len(seg.raw_data), step))
             if filename is not None:
                 # a missing file or a folder raises its own OSError here
                 with open(filename, "rb") as f:

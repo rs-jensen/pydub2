@@ -16,6 +16,8 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
   - What can differ from ffmpeg: ALAC gives exactly the samples that were encoded (ffmpeg 8 shifts them). AAC is within 1 for most files. Where the encoder filled quiet bands with noise, as ffmpeg's does for noisy sound, each decoder makes its own noise, and the difference can be large. An m4a has the length its edit list gives, ffmpeg before 8 adds the padding of the last packet (up to 1024 samples).
   - In a video whose sound starts later than the picture, `start_second` counts from the start of the sound, as in `from_file(file)[start:]`. ffmpeg counts from the start of the picture.
   - `mediainfo` of aac and caf files still asks ffprobe.
+- Like pydub, a path ending in `.wav` with a pcm header is read as pcm, also when it holds AC-3 or DTS. The same file as a file object or under another name goes to ffmpeg. `stream` loads it whole through ffmpeg. Only the first 8 KB of the data are looked at, in 16 bit: audio that starts later, like a DTS CD track with silence in front, is read as pcm, and so are MP3 or AAC in a pcm wav and the G.729 of act recorders, all of which ffmpeg finds.
+- A wav behind an ID3 tag loads without ffmpeg.
 - Wav files over 4 GB load (RF64, or a data size of 0xFFFFFFFF from a pipe). pydub refuses them.
 - `AudioSegment(data=...)` reads a wav with an odd sized chunk and its pad byte before the data. pydub raises `CouldntDecodeError` there.
 - Loading part of a wav, flac, mp3 or opus file with `start_second` or `duration` seeks in the file instead of running ffmpeg. You get the same frames as pydub (ffmpeg's `-ss` and `-t` rounding, then pydub's slicing), with the same small sample differences as a full load of that format.

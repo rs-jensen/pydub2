@@ -62,7 +62,8 @@ struct Input {
     FILE *f = NULL;
     const uint8_t *buf = NULL;
     uint64_t len = 0, pos = 0;
-    uint64_t base = 0; // len and pos count from here, behind an id3 tag
+    uint64_t base = 0;  // len and pos count from here, behind an id3 tag
+    bool rf64 = false;  // the riff size of an rf64 is read as 0xffffffff, which is all dr_wav takes
 };
 
 static size_t in_read(void *u, void *out, size_t n) {
@@ -72,6 +73,11 @@ static size_t in_read(void *u, void *out, size_t n) {
         n = fread(out, 1, n, in->f);
     } else if (n) {
         memcpy(out, in->buf + in->base + in->pos, n);
+    }
+    for (uint64_t i = in->pos; in->rf64 && i < 8 && i < in->pos + n; i++) {
+        if (i >= 4) {
+            ((uint8_t *)out)[i - in->pos] = 0xff;
+        }
     }
     in->pos += n;
     return n;
@@ -129,6 +135,59 @@ struct Dec : Decoder {
     }
 };
 
+// AC-3, DTS or S/PDIF behind a 16 bit pcm header, which ffmpeg reads. shortcut: only the first 8 KB are looked at,
+// ffmpeg looks further in
+static bool wav_coded(Input &in, uint64_t at, uint64_t size) {
+    uint8_t b[8192];
+    size_t n = seek_to(&in, at) ? in_read(&in, b, (size_t)std::min<uint64_t>(size, sizeof(b))) : 0;
+    // an AC-3 or E-AC-3 frame from the first byte, and the next one where its length says
+    auto sync = [&](size_t p) { return p + 6 <= n && b[p] == 0x0b && b[p + 1] == 0x77; };
+    if (sync(0)) {
+        static const int kbps[] = {32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640};
+        int rate = b[4] >> 6, code = b[4] & 63, id = b[5] >> 3;
+        if (id > 10 && id <= 16) {
+            return sync(2 * (((size_t)(b[2] & 7) << 8 | b[3]) + 1));
+        }
+        if (id <= 10 && rate < 3 && code < 38) {
+            int r = kbps[code >> 1];
+            return sync(2 * (size_t)(rate == 0 ? r * 2 : rate == 1 ? r * 96000 / 44100 + (code & 1) : r * 3));
+        }
+    }
+    // without a branch first, so the compiler does 8 samples at a time and nearly every wav ends here. the sync words
+    // are written as the little endian samples they make
+    uint16_t w[sizeof(b) / 2];
+    memcpy(w, b, n);
+    int hit = 0;
+    for (size_t i = 0; i + 1 < n / 2; i++) {
+        uint16_t x = w[i], y = w[i + 1];
+        hit |= ((x == 0xf872) & (y == 0x4e1f)) | ((x == 0xfe7f) & (y == 0x0180)) | ((x == 0x7ffe) & (y == 0x8001)) |
+               ((x == 0xff1f) & (y == 0x00e8)) | ((x == 0x1fff) & (y == 0xe800));
+    }
+    if (!hit) {
+        return false;
+    }
+    // the S/PDIF preamble or one of the four DTS sync words, twice at least a frame apart. closer is a signal
+    size_t seen[5] = {};
+    uint32_t state = 0;
+    for (size_t i = 0; i + 1 < n; i += 2) {
+        state = state << 16 | b[i] << 8 | b[i + 1];
+        int k;
+        switch (state) {
+        case 0x72f81f4e: k = 0; break;
+        case 0x7ffe8001: k = 1; break;
+        case 0xfe7f0180: k = 2; break;
+        case 0x1fffe800: k = 3; break;
+        case 0xff1f00e8: k = 4; break;
+        default: continue;
+        }
+        if (seen[k]) {
+            return i - seen[k] >= 96;
+        }
+        seen[k] = i;
+    }
+    return false;
+}
+
 struct Wav : Dec {
     drwav w;
     bool ok = false;
@@ -185,6 +244,9 @@ struct Wav : Dec {
                 // in 64 bits, a size near 4 GB must not wrap round to a small step
                 next += 8 + (uint64_t)le32(h + 4) + (h[4] & 1u);
             }
+        }
+        if (w.translatedFormatTag == DR_WAVE_FORMAT_PCM && bits == 16 && wav_coded(in, w.dataChunkDataPos, w.dataChunkDataSize)) {
+            throw std::runtime_error("compressed audio in a wav, ffmpeg reads it");
         }
         seek_to(&in, w.dataChunkDataPos);
         // the header can claim any size, the file cant hold more
@@ -2420,12 +2482,39 @@ static void behind_tag(Input &in) {
 }
 #endif
 
+// a wav behind an id3 tag. mpeg audio in a wav is left to the mp3 decoder, which found it before
+static bool wav_at(Input &in, uint64_t at) {
+    uint8_t h[12];
+    bool is = false;
+    if (seek_to(&in, at) && in_read(&in, h, 12) == 12 && (!memcmp(h, "RIFF", 4) || !memcmp(h, "RF64", 4)) && !memcmp(h + 8, "WAVE", 4)) {
+        uint64_t p = at + 12;
+        for (int i = 0; i < 100 && seek_to(&in, p) && in_read(&in, h, 10) == 10; i++) {
+            if (!memcmp(h, "fmt ", 4)) {
+                is = !((h[8] == 0x50 || h[8] == 0x55) && !h[9]);
+                break;
+            }
+            p += 8 + (uint64_t)le32(h + 4) + (h[4] & 1u);
+        }
+    }
+    seek_to(&in, 0);
+    return is;
+}
+
 static std::unique_ptr<Decoder> detect(Input in) {
 #if defined(__APPLE__) || defined(_WIN32)
     behind_tag(in);
 #endif
     uint8_t h[512];
     size_t len = in_read(&in, h, sizeof(h));
+    seek_to(&in, 0);
+    uint64_t tags = len >= 10 && !memcmp(h, "ID3", 3) ? mp3_id3(in) : 0;
+    if (tags && wav_at(in, tags)) {
+        in.base = tags;
+        in.len -= tags;
+        seek_to(&in, 0);
+        len = in_read(&in, h, sizeof(h));
+    }
+    in.rf64 = len >= 8 && !memcmp(h, "RF64", 4) && le32(h + 4) != 0xffffffff;
     seek_to(&in, 0);
     std::unique_ptr<Dec> d;
     if (len >= 12 && (!memcmp(h, "RIFF", 4) || !memcmp(h, "RF64", 4)) && !memcmp(h + 8, "WAVE", 4)) {

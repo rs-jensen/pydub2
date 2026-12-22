@@ -1060,3 +1060,82 @@ def test_flac_behind_an_id3_tag(tmp_path, monkeypatch):
     monkeypatch.setattr(pydub2.AudioSegment, "converter", str(tmp_path / "no-ffmpeg"))
     assert pydub2.AudioSegment.from_file(p).raw_data == want.raw_data
     assert b"".join(s.raw_data for s in pydub2.AudioSegment.stream(p)) == want.raw_data
+
+
+def pcm_wav(data, rate=48000, channels=2, bits=16, fmt_tag=1):
+    align = channels * bits // 8
+    return (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " +
+            struct.pack("<IHHIIHH", 16, fmt_tag, channels, rate, rate * align, align, bits) +
+            b"data" + struct.pack("<I", len(data)) + data)
+
+
+def coded_wav(tmp_path, kind):
+    """compressed audio behind a wav header that says pcm"""
+    codec, extra = {"ac3": ("ac3", []), "dts": ("dca", ["-strict", "-2", "-b:a", "1536k"]), "ac3-spdif": ("ac3", [])}[kind]
+    p = str(tmp_path / ("c." + codec.replace("dca", "dts")))
+    subprocess.run([ff, "-v", "error", "-y", "-f", "lavfi", "-i", "anoisesrc=d=2:a=0.3:r=48000", "-ac", "2", "-c:a", codec,
+                    *extra, p], check=True)
+    if kind == "ac3-spdif":
+        subprocess.run([ff, "-v", "error", "-y", "-i", p, "-c", "copy", "-f", "spdif", p + ".spdif"], check=True)
+        p += ".spdif"
+    with open(p, "rb") as f:
+        data = f.read()
+    return pcm_wav(data[:len(data) // 4 * 4])
+
+
+@pytest.mark.parametrize("kind", ["ac3", "dts", "ac3-spdif"])
+def test_compressed_audio_in_a_pcm_wav(tmp_path, monkeypatch, kind):
+    data = coded_wav(tmp_path, kind)
+    p = str(tmp_path / "noext")
+    with open(p, "wb") as f:
+        f.write(data)
+    with pytest.raises(RuntimeError, match="compressed audio"):
+        _pydub2.decode(data)
+    want = AudioSegment.from_file(p)
+    got = pydub2.AudioSegment.from_file(p)
+    assert (got.channels, got.frame_rate, got.raw_data) == (want.channels, want.frame_rate, want.raw_data)
+    assert pydub2.AudioSegment.from_file(io.BytesIO(data)).raw_data == want.raw_data
+    # by the name .wav pydub reads it as pcm itself, and so does stream
+    named = str(tmp_path / "a.wav")
+    shutil.copy(p, named)
+    pcm = AudioSegment.from_file(named).raw_data
+    assert pydub2.AudioSegment.from_file(named).raw_data == pcm
+    assert b"".join(s.raw_data for s in pydub2.AudioSegment.stream(named, chunk_ms=100)) == pcm
+    assert b"".join(s.raw_data for s in pydub2.AudioSegment.stream(p, chunk_ms=100)) == want.raw_data
+    assert b"".join(s.raw_data for s in pydub2.AudioSegment.stream(io.BytesIO(data))) == want.raw_data
+    monkeypatch.setattr(pydub2.AudioSegment, "converter", str(tmp_path / "no-ffmpeg"))
+    with pytest.raises(FileNotFoundError, match="needs it"):
+        pydub2.AudioSegment.from_file(p)
+
+
+@pytest.mark.parametrize("bits", [16, 24])
+def test_loud_and_random_pcm_stays_pcm(bits):
+    n = 48000 * bits // 8 * 4
+    rng = random.Random(1)
+    for data in (bytes(n), bytes(rng.getrandbits(8) for _ in range(n)), b"\x00\x80\xff\x7f" * (n // 4), b"\x7f\xfe\x80\x01" * (n // 4)):
+        assert len(_pydub2.decode(pcm_wav(data, bits=bits))[0]) > 0
+
+
+@pytest.mark.parametrize("codec", ["pcm_s16le", "pcm_f32le"])
+@pytest.mark.parametrize("kind", ["rf64 with a riff size", "id3 in front"])
+def test_wav_read_without_ffmpeg(tmp_path, monkeypatch, codec, kind):
+    p = str(tmp_path / "a.wav")
+    subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "sine=d=1", "-c:a", codec,
+                    *(["-rf64", "always"] if kind.startswith("rf64") else []), p], check=True)
+    with open(p, "rb") as f:
+        data = f.read()
+    if kind.startswith("rf64"):
+        assert data[:8] == b"RF64\xff\xff\xff\xff"
+        data = data[:4] + struct.pack("<I", len(data) - 8) + data[8:]
+    else:
+        data = b"ID3\x04\x00\x00\x00\x00\x00\x10" + bytes(16) + data
+    p = str(tmp_path / "noext")
+    with open(p, "wb") as f:
+        f.write(data)
+    want = AudioSegment.from_file(p)
+    narrow = AudioSegment.from_file_using_temporary_files(p)
+    monkeypatch.setattr(pydub2.AudioSegment, "converter", str(tmp_path / "no-ffmpeg"))
+    for got in (pydub2.AudioSegment.from_file(p), pydub2.AudioSegment.from_file(io.BytesIO(data))):
+        assert (got.sample_width, got.raw_data) == (want.sample_width, want.raw_data)
+    assert b"".join(s.raw_data for s in pydub2.AudioSegment.stream(p)) == want.raw_data
+    assert pydub2.AudioSegment.from_file_using_temporary_files(p).raw_data == narrow.raw_data
