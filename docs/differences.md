@@ -19,7 +19,7 @@ Sections: [Reading files](#reading-files), [how the samples differ](#how-the-sam
 
 ### m4a, mp4, aac and caf without ffmpeg
 
-Without ffmpeg, macOS and Windows read m4a, m4b, mp4 and aac files with the decoder of the system, in mono and stereo. macOS reads caf too.
+Without ffmpeg, macOS and Windows read m4a, m4b, mp4 and aac files with the decoder of the system, in mono and stereo. macOS reads caf with AAC or ALAC too.
 
 - Read: plain AAC (AAC-LC, what nearly every m4a holds), and ALAC on macOS. An aac file can have an id3 tag in front.
 - With ffmpeg installed, `from_file` uses ffmpeg as before, because Apple's decoder can be 1 off in a few samples from one load to the next. `stream` uses the decoder of the system either way.
@@ -129,8 +129,8 @@ Without ffmpeg, macOS and Windows read m4a, m4b, mp4 and aac files with the deco
 
 ## Writing files
 
-- `export` takes the format from the extension of the path when `format` is left out (mp3 when the extension is unknown or the target is a file object).
-- `format="pcm"` is the same as `"raw"`, and `"m4a"` and `"aac"` work. `"m4b"` works too, and a cover on m4a, m4b and mp4, where pydub raises `AttributeError`. `bitrate` can be an int and `cover` can be a `pathlib.Path`, which on a format that can't have one gets the text about mp3, where pydub says the path has no `lower`. An int that ffmpeg would refuse as text, like `-64`, raises `CouldntEncodeError`, where pydub raises `TypeError` for any int.
+- `export` takes the format from the extension of the path when `format` is left out: wav, flac, ogg, opus, mp3, m4a, m4b, mp4, aac, webm, aiff and aif. Any other extension (wma and raw too) and a file object give mp3, as every path does in pydub.
+- `format="pcm"` is the same as `"raw"`, and `"m4a"` and `"aac"` work. `"m4b"` works too, and a cover on m4a, m4b and mp4, where pydub raises `AttributeError`. `bitrate` can be an int and `cover` can be a `pathlib.Path`, which on a format that can't have one gets the error that lists those that can, where pydub says the path has no `lower`. An int that ffmpeg would refuse as text, like `-64`, raises `CouldntEncodeError`, where pydub raises `TypeError` for any int.
 - wav, flac, ogg and opus are written without ffmpeg, and so is webm with opus when there are no tags, cover, parameters or other codec. It holds the packets the opus export makes, the pre-skip as `CodecDelay` and the end as `DiscardPadding` like ffmpeg, and has no Cues. With tags it goes to ffmpeg.
 - `export` of wav and flac is done without ffmpeg when `codec` is pcm_s16le, pcm_s24le or pcm_s32le (flac: none or flac), and `parameters` is only `-sample_fmt s16` or `s32`, `-ar` and `-ac` with the current rate and channels. The samples are the same as ffmpeg's.
 - `codec="libvorbis"` for ogg, `"libopus"` for opus and ogg, `"libmp3lame"` for mp3 and `"flac"` for flac are the encoders ffmpeg uses for these formats when no codec is given. The export then stays built in and gives the same file as without `codec`. pydub hands it to ffmpeg.
@@ -165,7 +165,7 @@ Without ffmpeg, macOS and Windows read m4a, m4b, mp4 and aac files with the deco
 - mp3 written by `pydub2_mp3` always starts with an Info frame carrying the encoder delay and padding, so the file reads back at the length it was written with. That includes low constant bitrates, where lame has no room for its own and ffmpeg uses a bigger frame. The crc fields of that frame are left 0 when lame did not write it, and its size can differ from ffmpeg's (417 bytes against 208 at the default bitrate).
 - mp3 written by `pydub2_mp3` without `tags` starts with an ID3v2.3 tag that only names LAME (`TSSE=LAME ...`). ffmpeg writes an ID3v2.4 tag that names its own version (`TSSE=Lavf...`). Up to 0.2.0 there was no tag.
 - With `pydub2_mp3` and `tags`, the id3 tag is version 2.3 when `id3v2_version="3"` is asked for or ffmpeg is missing. Otherwise ffmpeg writes the default 2.4.
-- An mp3 export shorter than one frame (a millisecond or two, or empty) reads back here at the length it was written with. ffmpeg's own file of 1 ms reads back as 47 samples (the rest of the first frame after its 1105 sample delay), so pydub gives 6 ms at 8 kHz and 1 ms at 44.1 kHz, and its empty export cannot be read at all.
+- An mp3 export with `pydub2_mp3` shorter than one frame (a millisecond or two, or empty) reads back here at the length it was written with. ffmpeg's own file of 1 ms reads back as 47 samples (the rest of the first frame after its 1105 sample delay), so pydub gives 6 ms at 8 kHz and 1 ms at 44.1 kHz, and its empty export cannot be read at all.
   - pydub reading our 1 ms file at 8, 11.025, 12, 16, 22.05 or 24 kHz gets one whole extra frame (23 to 67 ms), because ffmpeg ignores the padding of the Info frame there.
   - From 10 ms up, all combinations give the same length as pydub, for every rate, mono and stereo, and the default, 64k, 128k, 320k and `-q:a 2` encodes.
 - ffmpeg 9.1 writes a wrong delay in the Info frame of mp3 below 32 kHz (47 where LAME's is 576), so its mp3 at those rates decode 529 samples longer, in ffmpeg and here. `pydub2_mp3` keeps LAME's own Info frame.
@@ -174,7 +174,7 @@ Without ffmpeg, macOS and Windows read m4a, m4b, mp4 and aac files with the deco
 ## Errors
 
 - When ffmpeg is missing, a file in a format pydub2 cannot read itself raises `FileNotFoundError`. A wav, flac, mp3, ogg or opus file it cannot decode raises `CouldntDecodeError`, known by its name, its `format` or its first bytes.
-  - When ffmpeg would read it, like a-law, mu-law and ADPCM wav, chained ogg and ogg flac, the error is also a `FileNotFoundError` as in pydub, and says that the file needs ffmpeg and how to get it. A damaged file only says that it cannot be read.
+  - When ffmpeg would read it, like a-law, mu-law and ADPCM wav, chained ogg, ogg flac and an mp3 whose sample rate changes, the error is also a `FileNotFoundError` as in pydub, and says that the file needs ffmpeg and how to get it. A damaged file only says that it cannot be read.
 - Where pydub raises `audioop.error` or `wave.Error`, pydub2 raises `pydub2.exceptions.AudioopError`. It is a `ValueError`, a `wave.Error` and, when `audioop` or `audioop-lts` can be imported, an `audioop.error`, so `except` with any of the three catches it. That covers `set_sample_width(5)`, `set_frame_rate(0)`, a rate of 0 or below in an export and `get_dc_offset` on 3 channels with an odd number of frames.
 - `pydub2.max_duration`, `pydub2.max_bytes`, `pydub2.max_file_size` and `pydub2.ffmpeg_timeout` are new, all off by default. A file longer than `max_duration`, that decodes to more than `max_bytes`, or that is larger than `max_file_size`, raises `CouldntDecodeError`. `max_file_size` also applies to a file object given to `mediainfo`, `mediainfo_json` and `AudioSegment(data=file)`.
 - A negative width, channel count or rate goes the same way. `set_sample_width(-1)`, `set_frame_rate(-5)` and a wav export with width -1 are `ValueError`. `set_channels(0)` is `ValueError` in both.
@@ -233,7 +233,7 @@ These calls hang or crash in pydub and work in pydub2:
 
 These give a result in pydub without an error, so pydub2 gives the same result.
 
-- `AudioSegment.silent()` has the frame count pydub computes, `seg[-1]` is the last millisecond, and `speedup(playback_speed=1.0)` shortens the audio.
+- `AudioSegment.silent()` has the frame count pydub computes, `seg[-1]` is empty (`seg[-1:]` is the last millisecond), and `speedup(playback_speed=1.0)` shortens the audio.
 - `set_frame_rate` resamples without a low pass filter, so high frequencies alias.
 - `compress_dynamic_range` releases as slowly as pydub does. A quiet part after a loud one stays attenuated for a while.
 - Exporting wav without `codec` or `parameters` ignores `tags`, and tags of a loaded file are not kept when it is exported again. Read them with `mediainfo(path)["TAG"]`.
