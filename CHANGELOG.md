@@ -47,8 +47,16 @@ What changed in each release.
 - `AudioSegment(data=...)` reads a wav with an odd sized chunk before the data. It raised `CouldntDecodeError`, like pydub.
 - `stream` reads a wav above 384 kHz.
 - `stream` with `duration` could give up to a ms more than `from_file`, when the last block was a short one.
+<<<<<<< HEAD
 - An app packed with PyInstaller holds the library of `pydub2-mp3`. It was left out, and mp3 export failed.
 - An app packed with PyInstaller uses pydub2 for `import pydub` with pydub2-compat. It got the real pydub, or none.
+=======
+- `start_second` of an ogg recorded from the middle of a radio stream or with a lost page, and of a flac whose beginning is gone, gave audio from another place. Ogg only in `stream`, or without ffmpeg.
+- An RF64 wav whose sizes were never filled in, as a recorder leaves it when it is cut off, loaded as empty audio.
+- An ogg with an empty page in the middle was cut short there. One where the pages repeat goes to ffmpeg.
+- `mediainfo` and `read_tags` raised `TypeError` for an aiff-c with a damaged FVER chunk, and `ValueError` for a wav with an empty LIST chunk.
+- Damaged or hostile files of a few MB with very many tiny chunks, tags or pages took from 10 s to several minutes to open.
+>>>>>>> review/round5-readers
 
 ## [0.2.1] - 2026-12-21
 

@@ -2,6 +2,7 @@ import array
 import fractions
 import gc
 import io
+import math
 import os
 import pathlib
 import re
@@ -230,3 +231,41 @@ def test_a_duration_that_ends_in_a_short_block(files):
         want = AudioSegment.from_file(files["flac"], duration=d).raw_data
         for ms in (1, 3, 7, 50):
             assert b"".join(c.raw_data for c in AudioSegment.stream(files["flac"], ms, duration=d)) == want, (d, ms)
+
+
+def seg_with_a_sweep(seconds):
+    # no two places in it sound the same
+    t = [int(12000 * math.sin(i * i / 9e6)) for i in range(22050 * seconds)]
+    return AudioSegment(array.array("h", t), sample_width=2, frame_rate=22050, channels=1)
+
+
+def ogg_pages(data):
+    at = [m.start() for m in re.finditer(b"OggS\0", data)]
+    return [data[a:b] for a, b in zip(at, at[1:] + [len(data)])]
+
+
+def odd_file(kind):
+    seg = seg_with_a_sweep(20)
+    if kind == "radio ogg":
+        # recorded from the middle of a radio stream, the times in it do not start at 0
+        pages = ogg_pages(seg.export(format="ogg").read())
+        return b"".join(pages[:2] + pages[7:])
+    data = seg.export(format="flac").read()
+    if kind == "joined flac":
+        return data + (seg[:3000] - 6).export(format="flac").read()
+    # the first frames are gone and the header still has the length of the whole
+    return data[:42] + data[data.index(b"\xff\xf8", len(data) // 8):]
+
+
+@pytest.mark.parametrize("kind", ["radio ogg", "joined flac", "late flac"])
+def test_start_second_counts_from_the_start_of_the_file(kind):
+    # all three gave another place, the joined flac for a start in its second half
+    data = odd_file(kind)
+    whole = b"".join(c.raw_data for c in AudioSegment.stream(io.BytesIO(data)))
+    width = 4 if kind == "radio ogg" else 2
+    for at in (3, 8, 12) if kind != "joined flac" else (3, 21):
+        got = b"".join(c.raw_data for c in AudioSegment.stream(io.BytesIO(data), start_second=at, duration=1))
+        want = whole[at * 22050 * width:(at + 1) * 22050 * width]
+        assert len(got) == len(want) == 22050 * width
+        code = "i" if width == 4 else "h"
+        assert max(abs(a - b) for a, b in zip(array.array(code, got), array.array(code, want))) < 9

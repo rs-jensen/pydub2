@@ -1139,3 +1139,25 @@ def test_wav_read_without_ffmpeg(tmp_path, monkeypatch, codec, kind):
         assert (got.sample_width, got.raw_data) == (want.sample_width, want.raw_data)
     assert b"".join(s.raw_data for s in pydub2.AudioSegment.stream(p)) == want.raw_data
     assert pydub2.AudioSegment.from_file_using_temporary_files(p).raw_data == narrow.raw_data
+
+
+def test_rf64_whose_sizes_were_never_filled_in(tmp_path):
+    # what a recorder leaves when it is cut off, it loaded as empty audio
+    pcm = bytes(range(256)) * 40
+    fmt = b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16)
+    path = save(tmp_path, "a.wav", b"RF64\xff\xff\xff\xffWAVEds64" + struct.pack("<I", 28) + bytes(28) + fmt + b"data\xff\xff\xff\xff" + pcm)
+    assert pydub2.AudioSegment.from_file(path).raw_data == pcm == AudioSegment.from_file(path).raw_data
+    assert b"".join(c.raw_data for c in pydub2.AudioSegment.stream(path)) == pcm
+
+
+def test_vorbis_never_ends_early_without_an_error():
+    seg = pydub2.AudioSegment(b"".join(struct.pack("<h", int(x * 20000)) for x in SAMPLES * 10), sample_width=2, frame_rate=RATE, channels=1)
+    data = seg.export(format="ogg").read()
+    at = [m.start() for m in re.finditer(b"OggS\0", data)]
+    whole = _pydub2.decode(data)[0]
+    # a page with nothing in it is allowed, all after it was lost
+    empty = data[at[3]:at[3] + 5] + b"\0" + b"\xff" * 8 + data[at[3] + 14:at[3] + 26] + b"\0"
+    assert _pydub2.decode(data[:at[3]] + empty * 3 + data[at[3]:])[0] == whole
+    # the same pages again, only ffmpeg goes on there
+    with pytest.raises(RuntimeError):
+        _pydub2.decode(data + data[at[2]:] * 2)

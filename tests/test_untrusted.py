@@ -917,3 +917,43 @@ def test_timeout_stops_what_a_wrapper_started(tmp_path, monkeypatch):
     finally:
         if alive(pid, "sleep"):
             os.kill(pid, signal.SIGKILL)
+
+
+PCM = b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16)
+TINY = {
+    "id3 tags": lambda n: b"ID3\3" + bytes(6) + (b"ID3\3" + bytes(6)) * n + b"RIFF\0\0\0\0WAVE" + PCM + b"data\2\0\0\0ab",
+    "wav": lambda n: b"RIFF\0\0\0\0WAVE" + PCM + b"data\2\0\0\0ab" * n,
+    "aiff": lambda n: b"FORM\x7f\xff\xff\xffAIFFCOMM" + struct.pack(">IhIh", 18, 1, 2, 16) + bytes.fromhex("400bfa00000000000000") +
+    b"SSND" + struct.pack(">I", 10) + bytes(10) + b"junk\0\0\0\0" * n,
+}
+
+
+@pytest.mark.parametrize("name", TINY)
+def test_very_many_tiny_chunks_open_quickly(tmp_path, name):
+    # each step to the next chunk read 64 KB again on macOS, these took 4 to 6 s
+    path = tmp_path / "a"
+    path.write_bytes(TINY[name](500000))
+    t = time.process_time()
+    assert _pydub2.Decoder(str(path)).frames == 1
+    assert time.process_time() - t < 3
+
+
+def test_a_vorbis_packet_over_very_many_pages():
+    # the time grew with the square of the pages, 80000 of them (2 MB) took 6 s and 370000 two minutes
+    data = AudioSegment(bytes(os.urandom(200000)), sample_width=2, frame_rate=44100, channels=1).export(format="ogg").read()
+    at = data.index(b"OggS\0\0", data.index(b"OggS\0\0", 100) + 1)
+
+    def page(flags, body):
+        return b"OggS\0" + bytes([flags]) + b"\xff" * 8 + data[14:18] + bytes(8) + bytes([len(body) // 255]) + b"\xff" * (len(body) // 255) + body
+
+    t = time.process_time()
+    with pytest.raises(RuntimeError):
+        _pydub2.decode(data[:at] + page(0, bytes(255)) + page(1, b"") * 100000 + data[at:])
+    assert time.process_time() - t < 4
+
+
+def test_mediainfo_of_a_wav_with_an_empty_list_chunk(tmp_path, monkeypatch):
+    path = tmp_path / "a.wav"
+    path.write_bytes(b"RIFF\0\0\0\0WAVE" + PCM + b"data\2\0\0\0abLIST\0\0\0\0INFO")
+    monkeypatch.setenv("PATH", "")
+    assert utils.mediainfo(str(path))["sample_rate"] == "8000"

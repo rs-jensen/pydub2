@@ -64,6 +64,7 @@ struct Input {
     const uint8_t *buf = NULL;
     uint64_t len = 0, pos = 0;
     uint64_t base = 0;  // len and pos count from here, behind an id3 tag
+    uint64_t file = 0;  // where f stands, counted from its start
     bool rf64 = false;  // the riff size of an rf64 is read as 0xffffffff, which is all dr_wav takes
 };
 
@@ -72,6 +73,7 @@ static size_t in_read(void *u, void *out, size_t n) {
     n = (size_t)std::min<uint64_t>(n, in->len - std::min(in->len, in->pos));
     if (in->f) {
         n = fread(out, 1, n, in->f);
+        in->file += n;
     } else if (n) {
         memcpy(out, in->buf + in->base + in->pos, n);
     }
@@ -100,8 +102,27 @@ static uint32_t le32(const uint8_t *p) {
 
 static bool in_seek(Input *in, int64_t off, int origin) {
     int64_t at = off + (origin == SEEK_SET ? 0 : origin == SEEK_CUR ? (int64_t)in->pos : (int64_t)in->len);
-    if (at < 0 || at > (int64_t)in->len || (in->f && fseeko(in->f, (int64_t)in->base + at, SEEK_SET))) {
+    if (at < 0 || at > (int64_t)in->len) {
         return false;
+    }
+    if (in->f) {
+        // a short step ahead is read, not sought: after fseeko macOS fills the whole buffer again, which took 10 s for a
+        // million tiny chunks
+        uint64_t to = in->base + (uint64_t)at;
+        char b[4096];
+        if (to < in->file || to - in->file > 1 << 16) {
+            if (fseeko(in->f, (int64_t)to, SEEK_SET)) {
+                return false;
+            }
+            in->file = to;
+        }
+        while (in->file < to) {
+            size_t k = fread(b, 1, (size_t)std::min<uint64_t>(to - in->file, sizeof(b)), in->f);
+            if (!k) {
+                return false;
+            }
+            in->file += k;
+        }
     }
     in->pos = (uint64_t)at;
     return true;
@@ -225,11 +246,9 @@ struct Wav : Dec {
         }
         // like ffmpeg: a data size of 0 or 0xffffffff (a pipe) runs to the end of the file, and a later data chunk wins
         uint8_t h[8];
-        for (uint64_t at = w.dataChunkDataPos; w.container == drwav_container_riff && at >= 4;) {
-            if (!seek_to(&in, at - 4) || in_read(&in, h, 4) < 4) {
-                break;
-            }
-            uint64_t size = le32(h);
+        bool sized = w.container == drwav_container_riff && w.dataChunkDataPos >= 4 && seek_to(&in, w.dataChunkDataPos - 4) && in_read(&in, h + 4, 4) == 4;
+        for (uint64_t at = sized ? w.dataChunkDataPos : 0; at;) {
+            uint64_t size = le32(h + 4);
             size = size && size != 0xffffffff ? std::min(size, in.len - at) : in.len - at;
             w.dataChunkDataPos = at;
             w.dataChunkDataSize = w.bytesRemaining = size;
@@ -245,6 +264,11 @@ struct Wav : Dec {
                 // in 64 bits, a size near 4 GB must not wrap round to a small step
                 next += 8 + (uint64_t)le32(h + 4) + (h[4] & 1u);
             }
+        }
+        if (w.container == drwav_container_rf64 && !w.dataChunkDataSize) {
+            // written to a pipe or cut off while recording, the sizes in ds64 were never filled in. pydub reads all there is
+            w.dataChunkDataSize = w.bytesRemaining = in.len - std::min<uint64_t>(in.len, w.dataChunkDataPos);
+            w.totalPCMFrameCount = w.dataChunkDataSize / frame;
         }
         if (w.translatedFormatTag == DR_WAVE_FORMAT_PCM && bits == 16 && wav_coded(in, w.dataChunkDataPos, w.dataChunkDataSize)) {
             throw std::runtime_error("compressed audio in a wav, ffmpeg reads it");
@@ -515,6 +539,8 @@ struct Flac : Dec {
         if (!f) {
             fail();
         }
+        // without a length dr_flac believes the seek table without a look at the frames
+        f->_noSeekTableSeek = !f->totalPCMFrameCount;
         rate = (int)f->sampleRate;
         channels = f->channels;
         width = f->bitsPerSample <= 16 ? 2 : 4;
@@ -590,10 +616,22 @@ struct Flac : Dec {
 
     void seek(uint64_t to) {
         moved = true;
-        end = !drflac_seek_to_pcm_frame(f, to);
-        pos = UINT64_MAX;
         owed = 0;
-        held = lost = false;
+        end = held = lost = false;
+        // two files joined go on behind the length in the header, dr_flac would stop there. The frames are counted from the
+        // start where damage keeps it from finding the place, and in a file cut out of a longer one, whose first number is not 0
+        uint64_t at = f->totalPCMFrameCount ? std::min<uint64_t>(to, f->totalPCMFrameCount) : to;
+        if ((drflac_seek_to_pcm_frame(f, 0) && pull(1, one) && first()) || !drflac_seek_to_pcm_frame(f, at)) {
+            at = 0;
+            end = !drflac_seek_to_pcm_frame(f, 0);
+        }
+        pos = UINT64_MAX;
+        std::vector<char> skip(4096 * channels * width);
+        while (at < to && !end) {
+            size_t k = read(skip.data(), (size_t)std::min<uint64_t>(to - at, 4096)) / channels / width;
+            end = !k;
+            at += k;
+        }
     }
 };
 
@@ -1156,6 +1194,7 @@ struct Packet {
 struct Page {
     uint64_t at;
     int64_t gran;
+    uint64_t end; // samples given out up to the end of the page
 };
 
 // the length ffmpeg gives, worked out like its ogg demuxer and vorbis parser do. -1 if unsure, -2 for a chained file
@@ -1191,7 +1230,7 @@ static int64_t vorbis_len(Input &in, std::vector<Page> &pages) {
         memcpy(serial, buf + 14, 4);
         int64_t gran;
         memcpy(&gran, buf + 6, 8);
-        pages.push_back({at, gran});
+        pages.push_back({at, gran, 0});
         size_t n = buf[26], j = 27 + n;
         for (size_t s = 0; s < n; s++) {
             size_t k = buf[27 + s];
@@ -1289,6 +1328,10 @@ static int64_t vorbis_len(Input &in, std::vector<Page> &pages) {
     for (size_t k = 0; k < pk.size(); k++) {
         d = dur(prev, pk[k].b);
         total += k ? d : 0;
+        pages[(size_t)pk[k].page].end = (uint64_t)total;
+    }
+    for (size_t i = 1; i < pages.size(); i++) {
+        pages[i].end = std::max(pages[i].end, pages[i - 1].end);
     }
     if (!pk.back().eos || pk.size() < 2) {
         return total;
@@ -1325,6 +1368,7 @@ struct Vorbis : Dec {
     size_t lpos = 0;
     // pos is where left[lpos] sits in the output. after a seek it is unknown until stb has read past sync
     uint64_t pos = 0, target = 0, sync = 0;
+    uint64_t shift = 0; // from granules to samples given out, a recording of a radio stream starts at any granule
 
     ~Vorbis() {
         if (v) {
@@ -1339,18 +1383,25 @@ struct Vorbis : Dec {
         win.erase(0, at);
         woff += at;
         at = 0;
-        uint64_t off = in.pos;
-        size_t old = win.size();
-        int r = ogg_page(in, win);
-        eof = r <= 0;
-        if (r > 0 && want >= 0 && off == pages.back().at) {
-            // push the last granule out so stb keeps the padding ffmpeg may keep too
-            uint64_t gran;
-            memcpy(&gran, &win[old + 6], 8);
-            gran += 1 << 24;
-            memcpy(&win[old + 6], &gran, 8);
+        size_t had = win.size();
+        // up to a page a packet ends in, stb goes through all pages of a packet again on each try
+        for (bool open = true; open && !eof;) {
+            uint64_t off = in.pos;
+            size_t old = win.size();
+            int r = ogg_page(in, win);
+            eof = r <= 0;
+            for (size_t s = 0; r > 0 && s < (uint8_t)win[old + 26]; s++) {
+                open = open && (uint8_t)win[old + 27 + s] == 255;
+            }
+            if (r > 0 && want >= 0 && off == pages.back().at) {
+                // push the last granule out so stb keeps the padding ffmpeg may keep too
+                uint64_t gran;
+                memcpy(&gran, &win[old + 6], 8);
+                gran += 1 << 24;
+                memcpy(&win[old + 6], &gran, 8);
+            }
         }
-        return win.size() > old;
+        return win.size() > had;
     }
 
     void restart() {
@@ -1418,11 +1469,17 @@ struct Vorbis : Dec {
     // decode the next packet into left, false at the end
     bool frame() {
         for (;;) {
+            // stb stops at a page with nothing in it
+            while (win.size() - at >= 27 && !memcmp(&win[at], "OggS", 4) && !win[at + 26]) {
+                at += 27;
+            }
             int k = 0;
             float **o;
             int used = stb_vorbis_decode_frame_pushdata(v, (const uint8_t *)win.data() + at, (int)(win.size() - at), NULL, &o, &k);
             at += (size_t)used;
-            if (!used && !k && !more()) {
+            // more data does not help when it does not like the pages it has
+            int err = stb_vorbis_get_error(v);
+            if (!used && !k && (err == VORBIS_invalid_stream || !more())) {
                 return false;
             }
             if (k <= 0 || (sync && woff + at < sync)) {
@@ -1430,8 +1487,13 @@ struct Vorbis : Dec {
             }
             size_t nk = (size_t)k;
             if (sync) {
-                pos = (uint64_t)stb_vorbis_get_sample_offset64(v) - nk;
                 sync = 0;
+                int64_t loc = stb_vorbis_get_sample_offset64(v);
+                if (loc < 0) {
+                    restart(); // damage, count from the start
+                    continue;
+                }
+                pos = (uint64_t)loc + shift - nk;
             }
             size_t c = channels;
             left.resize(nk * c);
@@ -1454,6 +1516,10 @@ struct Vorbis : Dec {
             size_t have = left.size() / c - lpos;
             if (!have) {
                 if (!frame()) {
+                    // damage where stb stops and ffmpeg goes on, a few lost packets are fine
+                    if (want > 0 && pos + (uint64_t)rate / 2 < (uint64_t)want) {
+                        fail();
+                    }
                     break;
                 }
                 continue;
@@ -1471,10 +1537,11 @@ struct Vorbis : Dec {
     }
 
     void seek(uint64_t to) {
-        // restart after page q, positions are known again once stb is past page q + 1
+        // restart after page q, positions are known again once stb is past page q + 1. A packet has to end in both, the
+        // one in q can be cut off by the restart
         size_t q = 0;
-        for (size_t i = 1; want >= 0 && i + 2 < pages.size(); i++) {
-            if (pages[i].gran > 0 && pages[i + 1].gran >= 0 && (uint64_t)pages[i + 1].gran + 8192 <= to) {
+        for (size_t i = 1; want >= 0 && i + 3 < pages.size(); i++) {
+            if (pages[i - 1].end < pages[i].end && pages[i].end < pages[i + 1].end && pages[i + 1].end + 8192 <= to) {
                 q = i;
             }
         }
@@ -1491,6 +1558,7 @@ struct Vorbis : Dec {
             lpos = 0;
             pos = 0;
             sync = pages[q + 2].at;
+            shift = pages[q + 1].end - (uint64_t)pages[q + 1].gran;
         }
         target = to;
     }
@@ -1867,7 +1935,8 @@ struct Webm : Dec {
         // start two seconds early so the decoder settles, like the ogg opus seek
         uint64_t from = to - std::min<uint64_t>(to, 96000);
         size_t i = 0;
-        while (i + 1 < packets.size() && packets[i + 1].start <= from) {
+        // near the start from the first packet on, those inside the pre-skip start at 0 too
+        while (from && i + 1 < packets.size() && packets[i + 1].start <= from) {
             i++;
         }
         restart(i, to - packets[i].start);
@@ -1921,13 +1990,14 @@ static bool child(Input *in, const Box &of, const char *type, Box *b) {
 
 // False for an mp4 the decoders of the system never come back from: AudioToolbox goes round and round over a box whose 64
 // bit size is negative, and it makes a list of all packets a fragment claims, where a few bytes can ask for 2^32.
-// An hour in fragments of 0.1 s took it 19 s to open, and the time grows with the square of their number
+// An hour in fragments of 0.1 s took it 19 s to open, and the time grows with the square of their number. So it does with
+// the boxes in one box, 80000 empty tracks (700 KB) took 42 s, and more than 1024 of them are in no real file
 static bool mp4_boxes(Input *in, uint64_t at, uint64_t end, uint64_t *packets, int level = 0) {
     static const char *const holders[] = {"moov", "trak", "mdia", "minf", "stbl", "mvex", "moof", "traf"};
-    int fragments = 0;
+    int fragments = 0, boxes = 0;
     while (at + 8 <= end) {
         uint8_t h[16], n[8];
-        if (!read_at(in, at, h, 8)) {
+        if ((level && ++boxes > 1024) || !read_at(in, at, h, 8)) {
             return false;
         }
         uint64_t size = be32(h), head = 8;

@@ -537,7 +537,7 @@ def damaged(f, head, fmt):
 
 def aiff_chunks(at):
     # (id, start of the body, size) the way the built in reader and ffmpeg walk them: a pad byte after
-    # every chunk but COMM. at(i, n) reads n bytes from i
+    # every chunk but COMM, and 4 bytes in FVER whatever its size says. at(i, n) reads n bytes from i
     i = 12
     for _ in range(1000000):  # as many as the built in reader takes
         h = at(i, 8)
@@ -545,7 +545,7 @@ def aiff_chunks(at):
             return
         size = struct.unpack(">I", h[4:])[0]
         yield h[:4], i + 8, size
-        i += 8 + size + (size & 1 if h[:4] != b"COMM" else 0)
+        i += 12 if h[:4] == b"FVER" else 8 + size + (size & 1 if h[:4] != b"COMM" else 0)
 
 
 def aiff_comm(at):
@@ -919,7 +919,7 @@ def _wav_tags(at, spans):
                 upto = _id3_chunk(at, i, None, out, idx, budget)
                 n += was - budget[1]
             continue
-        body = at(i, min(end - i, budget[0]))
+        body = at(i, max(min(end - i, budget[0]), 0))
         budget[0] -= len(body)
         j = 0
         while j + 8 <= len(body) and n < MAX_TAGS:
