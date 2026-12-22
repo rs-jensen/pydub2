@@ -335,8 +335,15 @@ def test_lame_fills_its_tables_once():
         pow43[1] = 1.0
 
 
+def plain_m4a(tmp_path):
+    wav, m4a = str(tmp_path / "a.wav"), str(tmp_path / "a.m4a")
+    (SEG[:1000] * 5).export(wav, format="wav")
+    subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", wav, m4a], check=True)
+    return m4a
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="AudioToolbox after a fork on macOS")
-def test_m4a_in_a_child_forked_from_a_process_with_threads():
+def test_m4a_in_a_child_forked_from_a_process_with_threads(tmp_path):
     # without a decode in the parent first, the Objective-C runtime kills the child. A process of its own, so that
     # this one has not used AudioToolbox
     code = """if True:
@@ -347,13 +354,13 @@ def test_m4a_in_a_child_forked_from_a_process_with_threads():
             os._exit(0 if list(pydub2.AudioSegment.stream(sys.argv[1])) else 1)
         sys.exit(0 if os.waitpid(pid, 0)[1] == 0 else 1)
     """
-    path = os.path.join(os.path.dirname(__file__), "data", "he_aac_v2.m4a")
+    path = plain_m4a(tmp_path)
     p = subprocess.run([sys.executable, "-c", code, path], cwd=os.path.dirname(path), capture_output=True, text=True, timeout=120)
     assert p.returncode == 0, p.stderr
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="AudioToolbox after a fork on macOS")
-def test_fork_while_other_threads_read_m4a():
+def test_fork_while_other_threads_read_m4a(tmp_path):
     # a child of a fork in the middle of an AudioToolbox call hung or was killed, about one in seven
     code = """if True:
         import os, signal, sys, threading, warnings, pydub2
@@ -383,6 +390,6 @@ def test_fork_while_other_threads_read_m4a():
             t.join()
         sys.exit("a child ended with status %d" % code if code else 0)
     """
-    path = os.path.join(os.path.dirname(__file__), "data", "he_aac_v2.m4a")
+    path = plain_m4a(tmp_path)
     p = subprocess.run([sys.executable, "-c", code, path], cwd=os.path.dirname(path), capture_output=True, text=True, timeout=200)
     assert p.returncode == 0, p.stderr

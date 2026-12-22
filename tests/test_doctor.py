@@ -378,16 +378,17 @@ def test_format_of_files_only_ffmpeg_reads(tmp_path):
     names = ["ac3", "au", "caf", "w64", "wv", "mp2"]
     for n in names:
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=0.5", str(tmp_path / ("a." + n))], check=True)
-    # a wav behind an id3 tag, and an mp2 named mp3
-    id3 = tmp_path / "id3.mp3"
-    id3.write_bytes(b"ID3\4\0\0\0\0\0\x0a" + b"\0" * 10 + tone(tmp_path / "t.wav", "wav").read_bytes())
+    # an mp2 named mp3
     mp2 = tmp_path / "mp2.mp3"
     mp2.write_bytes((tmp_path / "a.mp2").read_bytes())
-    # newer ffmpeg builds (macOS) cannot read a wav behind an id3 tag, then there is nothing for doctor to report
-    id3_ok = subprocess.run(["ffmpeg", "-v", "error", "-i", str(id3), "-f", "null", "-"]).returncode == 0
-    files = [str(tmp_path / ("a." + n)) for n in names] + ([str(id3)] if id3_ok else []) + [str(mp2)]
+    files = [str(tmp_path / ("a." + n)) for n in names] + [str(mp2)]
     rs = json.loads(cli("--json", *files).stdout)
-    assert [(r["format"], r["how"]) for r in rs] == [(n, "through ffmpeg") for n in names + ["wav"] * id3_ok + ["mp2"]]
+    assert [(r["format"], r["how"]) for r in rs] == [(n, "through ffmpeg") for n in names + ["mp2"]]
+    # a wav behind an id3 tag is read here
+    id3 = tmp_path / "id3.mp3"
+    id3.write_bytes(b"ID3\4\0\0\0\0\0\x0a" + b"\0" * 10 + tone(tmp_path / "t.wav", "wav").read_bytes())
+    r = check_file(str(id3))
+    assert (r["format"], r["how"]) == ("wav", "natively")
     unknown = tmp_path / "x.bin"
     unknown.write_bytes(b"\x01\x02" * 100)
     r = check_file(str(unknown))
