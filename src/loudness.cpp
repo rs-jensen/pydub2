@@ -34,6 +34,12 @@ double loudness(const Audio &a, const Cancel &cancel) {
     if (!st) {
         throw std::runtime_error("cant measure loudness");
     }
+    // the library leaves out what is past 5.1, in 7.1 that is a pair of surround channels
+    if (a.channels == 7 || a.channels == 8) {
+        for (unsigned c = 6; c < a.channels; c++) {
+            ebur128_set_channel(st, c, EBUR128_LEFT_SURROUND);
+        }
+    }
     size_t frames = a.data.size() / (a.width * a.channels);
     int err = 0;
     try {

@@ -1,3 +1,4 @@
+import array
 import io
 import math
 import re
@@ -113,6 +114,17 @@ def test_24_bit_same_as_32(channels, amp):
 def test_24_bit_matches_ffmpeg(tmp_path):
     raw = to24(sine(0.3, 48000, 2, 4))
     assert abs(_pydub2.loudness(raw, 48000, 2, 3) - ffmpeg_lufs(tmp_path, raw, 48000, 2, 3)) < 0.1
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("channels", [7, 8])
+def test_every_channel_of_7_1_counts(tmp_path, channels):
+    one = array.array("h", sine(0.3, 48000, 1, 2))
+    for c in (4, 5, 6, 7)[:channels - 4]:
+        pcm = array.array("h", bytes(len(one) * 2 * channels))
+        pcm[c::channels] = one
+        assert abs(_pydub2.loudness(pcm.tobytes(), 48000, channels, 2)
+                   - ffmpeg_lufs(tmp_path, pcm.tobytes(), 48000, channels, 2)) < 0.1
 
 
 def test_24_bit_negative_samples():
