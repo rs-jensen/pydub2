@@ -135,7 +135,10 @@ struct MfReader {
 
     uint64_t from = 0;   // frames before this one are dropped: the priming samples and what a seek reads early
     bool end = false;
-    uint64_t shift = 0;  // the start of the edit list, the sample times count from there
+    // the start of the edit list. The sample times count from there, but in newer Windows 11 (seen in build 26200) from the
+    // first packet. The first time above 0 shows which, then shift is 0 there
+    uint64_t shift = 0;
+    bool known = false;
     bool counted = false; // the times are no frame numbers, or in ADTS a guess of Media Foundation. A seek reads from the start
 
     ~MfReader() {
@@ -186,8 +189,13 @@ struct MfReader {
         // time 0 like the second, so from the start of the file the packets are counted
         at = next >= 0 ? next : frame_of(t) + (int64_t)shift;
         next = at + (int64_t)(count / channels);
+        int64_t off = at - frame_of(t);
+        if (!counted && !known && t > 0) {
+            shift = std::abs(off) < std::abs(off - (int64_t)shift) ? 0 : shift;
+            known = true;
+        }
         // when the count and the times do not fit, Media Foundation left out packets or cut differently
-        if (!counted && t > 0 && std::abs(at - frame_of(t) - (int64_t)shift) > 512) {
+        if (!counted && t > 0 && std::abs(off - (int64_t)shift) > 512) {
             b->Unlock();
             drop(b);
             drop(s);
@@ -238,6 +246,9 @@ struct MfReader {
     }
 
     void seek(uint64_t to) {
+        while (!counted && !known && !end) {
+            fill();
+        }
         // from a few packets early, so the decoder has settled where the read starts, as in a read from the start
         to += start;
         to = frames ? std::min(to, frames) : to;
