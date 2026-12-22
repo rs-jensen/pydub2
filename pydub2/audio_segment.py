@@ -1431,7 +1431,9 @@ class AudioSegment(object):
                     data = f.read(4096)
             if (sniff(data[:4096]) in ("wav", "flac", "mp3", "ogg", "opus", "aiff")  # type: ignore[index]
                     or (named or "").lower().endswith((".wav", ".flac", ".mp3", ".ogg", ".opus", ".aiff", ".aif", ".aifc"))):
-                raise CouldntDecodeError("cant read this file")
+                with open(filename, "rb") if filename is not None else BytesIO(cast(bytes, data)) as f:
+                    more = needs_ffmpeg(f, data[:4096])  # type: ignore[index]
+                raise CouldntDecodeError("cant read this file" + (", from_file can with ffmpeg" if more else ""))
             raise CouldntDecodeError("stream only reads wav, flac, mp3, ogg, opus, aiff, opus in webm, "
                                      "and most mono or stereo m4a and aac on macOS and Windows. from_file reads the rest with ffmpeg")
 

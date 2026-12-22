@@ -526,9 +526,14 @@ def damaged(f, head, fmt):
         return not ogg_chained(f)
     if fmt == "aiff":
         return not aifc_for_ffmpeg(f)
+    f.seek(0)
+    if fmt == "mp3":
+        try:
+            _pydub2.Decoder(f.read())
+        except RuntimeError as e:
+            return "rate changes" not in str(e)
     if fmt != "wav":
         return True
-    f.seek(0)
     try:
         # 1 MB holds what the reader looks at
         _pydub2.Decoder(f.read(1 << 20))
