@@ -122,6 +122,7 @@ template <class T> static void drop(T *&p) {
 
 struct MfReader {
     IMFSourceReader *r = NULL;
+    InStream *s = NULL;
     int rate = 0;
     size_t channels = 0, width = 2;
     uint64_t start = 0;  // the priming frames the edit list leaves out, Media Foundation does not
@@ -136,6 +137,13 @@ struct MfReader {
 
     ~MfReader() {
         drop(r);
+        if (s) {
+            // Media Foundation can hold on to the stream and have a read waiting on a thread of its own, and the file or
+            // memory below it goes away after this
+            std::lock_guard<std::mutex> g(s->m);
+            s->io.len = 0;
+        }
+        drop(s);
     }
 
     int64_t frame_of(LONGLONG t) const {
@@ -262,10 +270,9 @@ MfReader *mf_open(const MfIo &io, bool adts) {
         fail();
     }
     std::unique_ptr<MfReader> d(new MfReader);
-    InStream *s = new InStream(io);
+    d->s = new InStream(io);
     IMFByteStream *bs = NULL;
-    HRESULT hr = MFCreateMFByteStreamOnStream(s, &bs);
-    s->Release();
+    HRESULT hr = MFCreateMFByteStreamOnStream(d->s, &bs);
     if (FAILED(hr)) {
         fail();
     }

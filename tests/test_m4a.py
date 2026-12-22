@@ -110,7 +110,22 @@ def test_damaged_m4a_raises(files, no_ffmpeg):
         AudioSegment.from_file(__import__("io").BytesIO(data[:600]), format="m4a")
 
 
-@pytest.mark.skipif(not MAC, reason="AudioToolbox stops at the junk")
+def test_aac_of_silence_and_then_sound_keeps_its_end(tmp_path, monkeypatch, no_imageio_ffmpeg):
+    # the frames of silence are a few bytes, a length guessed from the first ones is far off
+    from pydub2.generators import WhiteNoise
+    for name, parts in (("quiet", [0, 1]), ("loud", [1, 0])):
+        path = str(tmp_path / (name + ".aac"))
+        two = [AudioSegment.silent(4000, 44100), WhiteNoise(sample_rate=44100).to_audio_segment(4000, -3)]
+        sum(two[i] for i in parts).export(str(tmp_path / "a.wav"), format="wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(tmp_path / "a.wav"), "-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k", path],
+                       check=True, timeout=60)  # the default coder of ffmpeg 9.1 never ends on this sound
+        want = ffmpeg_reads(path)
+        with monkeypatch.context() as m:
+            m.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")
+            assert abs(len(AudioSegment.from_file(path)) - len(want)) < 50
+            assert abs(sum(len(c) for c in AudioSegment.stream(path)) - len(want)) < 50
+
+
 def test_aac_with_junk_in_the_middle_is_not_cut_short(files, no_ffmpeg):
     # everything after the junk was left out without a word
     data = open(files["adts"], "rb").read()
