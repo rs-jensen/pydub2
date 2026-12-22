@@ -9,6 +9,30 @@
 
 namespace pydub2 {
 
+// the sum of squares of n samples in 128 bits, h and l
+template <size_t W>
+static void squares(const char *p, size_t n, uint64_t &h, uint64_t &l) {
+    h = l = 0;
+    // the low and high halves of the squares add up on their own, 2^32 of them fit before the carry
+    for (size_t i = 0; i < n;) {
+        uint64_t lo = 0, hi = 0;
+        for (size_t end = i + std::min<size_t>(n - i, 1 << 20); i < end; i++) {
+            int64_t v = get(p + i * W, W);
+            uint64_t q = (uint64_t)(v * v);
+            lo += q & 0xffffffff;
+            hi += q >> 32;
+        }
+        uint64_t add = (hi << 32) + lo;
+        h += (hi >> 32) + (add < lo);
+        l += add;
+        h += l < add;
+    }
+}
+
+static void squares(const char *p, size_t width, size_t n, uint64_t &h, uint64_t &l) {
+    (width == 1 ? squares<1> : width == 2 ? squares<2> : width == 3 ? squares<3> : squares<4>)(p, n, h, l);
+}
+
 Ranges detect_silence(const Audio &a, int min_silence_len, double silence_thresh, int seek_step, bool fused, const Cancel &cancel) {
     if (a.width < 1 || a.width > 4) {
         throw std::invalid_argument("bad sample width");
@@ -58,17 +82,18 @@ Ranges detect_silence(const Audio &a, int min_silence_len, double silence_thresh
         int j = i + min_silence_len;
         size_t s = (size_t)((double)i * per_ms), e = (size_t)((double)j * per_ms);
         size_t n = (e - s) * a.channels;
-        for (size_t end = std::min(e * a.channels, total); front < end; front++) {
-            int64_t v = get(p + front * w, w);
-            uint64_t q = (uint64_t)(v * v);
-            l += q;
-            h += l < q;
+        uint64_t qh, ql;
+        if (size_t end = std::min(e * a.channels, total); front < end) {
+            squares(p + front * w, w, end - front, qh, ql);
+            l += ql;
+            h += qh + (l < ql);
+            front = end;
         }
-        for (size_t start = std::min(s * a.channels, total); back < start; back++) {
-            int64_t v = get(p + back * w, w);
-            uint64_t q = (uint64_t)(v * v);
-            h -= l < q;
-            l -= q;
+        if (size_t start = std::min(s * a.channels, total); back < start) {
+            squares(p + back * w, w, start - back, qh, ql);
+            h -= qh + (l < ql);
+            l -= ql;
+            back = start;
         }
         bool quiet = n == 0 ? thresh >= 0 : all;
         if (n > 0 && !all) {
