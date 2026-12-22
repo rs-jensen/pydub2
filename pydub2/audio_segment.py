@@ -2262,3 +2262,7 @@ if not TYPE_CHECKING:
             # the wave module pydub writes with counts the pad byte of odd data from python 3.15 on, the core always does
             return wave_pads_odd_data()
         return _audioop(name)
+
+
+# import * gives the names __getattr__ makes too, as in pydub
+__all__ = [n for n in dir() if not n.startswith("_")] + ["TemporaryFile", "NamedTemporaryFile"]

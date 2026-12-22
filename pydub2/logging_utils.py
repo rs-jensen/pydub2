@@ -25,3 +25,7 @@ def log_subprocess_output(output: Optional[Union[str, bytes]]) -> None:
     if output:
         for line in output.rstrip().splitlines():
             _logger().debug('subprocess output: %s', line.rstrip())
+
+
+# import * gives the names __getattr__ makes too, as in pydub
+__all__ = [n for n in dir() if not n.startswith("_")] + ["converter_logger"]

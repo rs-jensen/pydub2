@@ -291,3 +291,12 @@ def test_import_leaves_the_slow_modules_for_later():
     code = "import sys; import pydub2; print(sorted(m for m in %r if m in sys.modules))" % (slow + ["re"] * (sys.version_info >= (3, 13)),)
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=dict(os.environ, PYTHONWARNINGS="ignore"))
     assert out.stdout.strip() == "[]", out.stderr
+
+@pytest.mark.parametrize("module, names", [("utils", "Popen PIPE TemporaryFile mediainfo"),
+                                           ("audio_segment", "TemporaryFile NamedTemporaryFile AudioSegment"),
+                                           ("logging_utils", "converter_logger log_conversion")])
+def test_import_star_gives_the_names_pydub_has(module, names):
+    got = {}
+    exec("from pydub2.%s import *" % module, got)
+    assert set(names.split()) <= set(got)
+
