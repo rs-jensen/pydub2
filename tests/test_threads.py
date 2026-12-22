@@ -478,3 +478,34 @@ def test_ffmpeg_ends_while_a_process_forked_since_it_began_lives(tmp_path):
     os.waitpid(pid, 0)
     t.join()
     assert not hangs
+
+
+@needs_fork
+@pytest.mark.parametrize("ext", ["wav", "flac", "m4a"])
+def test_a_forked_process_that_ends_leaves_the_writer_alone(tmp_path, ext):
+    # it left the with block too and removed the file, so the audio of the first process was lost
+    if ext == "m4a" and not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    code = """if True:
+        import os, sys
+        from pydub2 import AudioSegment
+        seg = AudioSegment(bytes(range(256)) * 40, sample_width=2, frame_rate=44100, channels=2)
+        for leave in (sys.exit, lambda: None):
+            with AudioSegment.writer(sys.argv[1]) as out:
+                out.write(seg)
+                pid = os.fork()
+                if not pid:
+                    try:
+                        out.write(seg)
+                    except ValueError:
+                        leave()
+                else:
+                    assert os.waitpid(pid, 0)[1] == 0
+                    out.write(seg)
+            if not pid:
+                sys.exit()
+            assert os.listdir(".") == [sys.argv[1]]
+            if not sys.argv[1].endswith("m4a"):
+                assert AudioSegment.from_file(sys.argv[1]) == seg + seg
+    """
+    subprocess.run([sys.executable, "-c", code, "a." + ext], cwd=str(tmp_path), check=True, timeout=60)
