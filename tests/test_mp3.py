@@ -193,13 +193,15 @@ gapless = [(r, c, b) for r in (8000, 11025, 16000, 22050, 24000, 32000, 44100, 4
 
 @has_mp3
 @pytest.mark.parametrize("rate,channels,bitrate", gapless)
-def test_length_survives_low_bitrates(rate, channels, bitrate, monkeypatch):
+def test_length_survives_low_bitrates(rate, channels, bitrate, monkeypatch, tmp_path):
     monkeypatch.setattr(_ffmpeg, "find", lambda converter: None)
     seg = chirp(rate, channels, secs=0.5)
     mp3 = ours(seg, bitrate=bitrate)
     assert len(AudioSegment.from_file(io.BytesIO(mp3), format="mp3").raw_data) == len(seg.raw_data)
     if shutil.which("ffmpeg"):
-        p = subprocess.run(["ffmpeg", "-v", "error", "-i", "-", "-f", "s16le", "-"], input=mp3,
+        # from a file, ffmpeg 5 and older keep the padding at the end of any mp3 on a pipe
+        (tmp_path / "a.mp3").write_bytes(mp3)
+        p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(tmp_path / "a.mp3"), "-f", "s16le", "-"],
                            capture_output=True, check=True)
         assert len(p.stdout) == len(seg.raw_data)
 

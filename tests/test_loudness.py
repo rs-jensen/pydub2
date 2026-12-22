@@ -37,7 +37,8 @@ def ffmpeg_lufs(tmp_path, raw, rate, channels, width):
     path.write_bytes(wav(raw, rate, channels, width))
     res = subprocess.run([ff, "-nostats", "-i", str(path), "-filter_complex", "ebur128",
                           "-f", "null", "-"], capture_output=True, text=True)
-    return float(re.search(r"Integrated loudness:\s+I:\s+(-?\d+\.\d+) LUFS", res.stderr).group(1))
+    # ffmpeg 5 and older print an empty summary of -70 before the real one
+    return float(re.findall(r"Integrated loudness:\s+I:\s+(-?\d+\.\d+) LUFS", res.stderr)[-1])
 
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which(ff) is None, reason="no ffmpeg")

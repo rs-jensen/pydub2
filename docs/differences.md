@@ -49,7 +49,7 @@ Without ffmpeg, macOS and Windows read m4a, m4b, mp4 and aac files with the deco
 ### How the samples differ
 
 - mp3 decodes to the same length as ffmpeg. A few samples in 1000 are off by 1 LSB (up to 1.5 in 100 against an x86 ffmpeg), because minimp3 does its float synthesis a little differently from ffmpeg's mp3float.
-- ogg vorbis has the same length as ffmpeg. Samples differ by under 1024 at 32 bit scale, from float rounding in a different decoder.
+- ogg vorbis has the same length as ffmpeg. ffmpeg 4 keeps the padding at the end of many files, so with it pydub gives up to about 1000 samples more there. Samples differ by under 1024 at 32 bit scale, from float rounding in a different decoder.
 - opus goes through libopus, where ffmpeg uses its own opus decoder. The length is the same, but samples can differ a lot: with six short sounds at 6, 12 and 24 kbps the largest difference was three quarters of full scale. Neither decoder came out closer to the original. The samples are the same as ffmpeg's with `-c:a libopus`, except near peaks at full scale, which that decoder clips softly and pydub2 cuts off.
 - mp3 from iTunes, which has no LAME tag, is cut as its `iTunSMPB` comment says, like ffmpeg 9.1 does. ffmpeg 8 and older keep the padding, so pydub gives a few thousand samples more there, mostly at the end, and starts about 12 ms earlier.
 - A float sample exactly halfway between two 16 bit values goes to the even one there, as in ffmpeg on x86. ffmpeg on arm64 rounds it up, so on Apple silicon pydub is 1 higher in half of those, about 1 sample in 1000 of loud 32 bit float.
