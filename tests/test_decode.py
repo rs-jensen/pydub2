@@ -631,6 +631,15 @@ def test_mp3_seek_after_a_dropped_frame(tmp_path):
         assert d.read(1500) == whole[at * 4:(at + 1500) * 4]
 
 
+# a frame of MPEG-2 is one granule. where one frame was enough for the reservoir the first 25 ms after a seek were off
+def test_mp3_seek_in_large_mpeg2_frames(tmp_path):
+    d = _pydub2.Decoder(make(tmp_path, "a.mp3", 1, "-ar", "8000", "-c:a", "libmp3lame", "-b:a", "64k", samples=CLICKS))
+    whole = d.read()
+    for at in range(0, len(whole) // 2 - 700, 191):
+        d.seek(at)
+        assert d.read(700) == whole[at * 2:(at + 700) * 2], at
+
+
 # the last n bytes of main data in the frames before frame i, which is the bit reservoir frame i can reach back into
 def main_data_before(m, starts, i, n):
     out = b""
@@ -1165,6 +1174,22 @@ def test_rf64_whose_sizes_were_never_filled_in(tmp_path):
     path = save(tmp_path, "a.wav", b"RF64\xff\xff\xff\xffWAVEds64" + struct.pack("<I", 28) + bytes(28) + fmt + b"data\xff\xff\xff\xff" + pcm)
     assert pydub2.AudioSegment.from_file(path).raw_data == pcm == AudioSegment.from_file(path).raw_data
     assert b"".join(c.raw_data for c in pydub2.AudioSegment.stream(path)) == pcm
+
+
+@pytest.mark.parametrize("bits", [16, 32])
+def test_rf64_with_a_wrong_sample_count(tmp_path, bits):
+    # the length came from the number of samples in ds64 and the sound from the size of the data. A start past the size gave
+    # other samples, and float ended at the number
+    pcm = array.array("h" if bits == 16 else "f", [x / 4 if bits == 32 else int(x * 8000) for x in SAMPLES[:4000]]).tobytes()
+    want = _pydub2.decode(pcm_wav(pcm, 8000, 1, bits, 1 if bits == 16 else 3))[0]
+    for count in (0, 1000, 9000):
+        data = (b"RF64\xff\xff\xff\xffWAVEds64" + struct.pack("<IQQQI", 28, 0, len(pcm), count, 0) +
+                pcm_wav(pcm, 8000, 1, bits, 1 if bits == 16 else 3)[12:36] + b"data\xff\xff\xff\xff" + pcm + b"LIST\4\0\0\0INFO")
+        d = _pydub2.Decoder(data)
+        assert (d.frames, d.read()) == (4000, want)
+        for at in (3999, 4000, 4500, 8000):
+            d.seek(at)
+            assert d.read(100) == want[at * bits // 8:]
 
 
 def test_vorbis_never_ends_early_without_an_error():

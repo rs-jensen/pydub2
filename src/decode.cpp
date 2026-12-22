@@ -246,7 +246,11 @@ struct Wav : Dec {
         }
         // like ffmpeg: a data size of 0 or 0xffffffff (a pipe) runs to the end of the file, and a later data chunk wins
         uint8_t h[8];
-        bool sized = w.container == drwav_container_riff && w.dataChunkDataPos >= 4 && seek_to(&in, w.dataChunkDataPos - 4) && in_read(&in, h + 4, 4) == 4;
+        // an rf64 has its size in ds64. One that was written to a pipe or cut off while recording does not, and is read like a wav
+        bool rf64 = w.container == drwav_container_rf64 && w.dataChunkDataSize;
+        bool sized = !rf64 && w.dataChunkDataPos >= 4 && seek_to(&in, w.dataChunkDataPos - 4) && in_read(&in, h + 4, 4) == 4;
+        // not by the number of samples in ds64, with a wrong one a seek went to the wrong place
+        w.totalPCMFrameCount = rf64 ? w.dataChunkDataSize / frame : w.totalPCMFrameCount;
         for (uint64_t at = sized ? w.dataChunkDataPos : 0; at;) {
             uint64_t size = le32(h + 4);
             size = size && size != 0xffffffff ? std::min(size, in.len - at) : in.len - at;
@@ -264,11 +268,6 @@ struct Wav : Dec {
                 // in 64 bits, a size near 4 GB must not wrap round to a small step
                 next += 8 + (uint64_t)le32(h + 4) + (h[4] & 1u);
             }
-        }
-        if (w.container == drwav_container_rf64 && !w.dataChunkDataSize) {
-            // written to a pipe or cut off while recording, the sizes in ds64 were never filled in. pydub reads all there is
-            w.dataChunkDataSize = w.bytesRemaining = in.len - std::min<uint64_t>(in.len, w.dataChunkDataPos);
-            w.totalPCMFrameCount = w.dataChunkDataSize / frame;
         }
         if (w.translatedFormatTag == DR_WAVE_FORMAT_PCM && bits == 16 && wav_coded(in, w.dataChunkDataPos, w.dataChunkDataSize)) {
             throw std::runtime_error("compressed audio in a wav, ffmpeg reads it");
@@ -1124,9 +1123,12 @@ struct Mp3 : Dec {
         size_t at = 0;
         for (; at < fr.size() && (fr[at].bad || g++ < want); at++) {
         }
-        // the overlap comes from the last kept frame, its reservoir from up to 511 bytes of main data before it
+        // the overlap comes from the last kept frame, its reservoir from up to 511 bytes of main data before it. A frame of
+        // MPEG-2 is one granule, and the filter holds what the overlap of one more made
         k = at;
-        while (k > 0 && fr[--k].bad) {
+        for (int i = spf == 1152 ? 1 : 2; i > 0 && k > 0; i--) {
+            while (k > 0 && fr[--k].bad) {
+            }
         }
         size_t front = spf == 1152 ? 38 : 23;
         for (size_t b = 0, i = 0; k > 0 && b < 511 + front * i; i++) {
