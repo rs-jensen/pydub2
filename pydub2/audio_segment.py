@@ -1439,7 +1439,8 @@ class AudioSegment(object):
                     except CouldntDecodeError:
                         yield from split(d, prev)
                         raise
-                    if k <= 0 or len(cur) < k * fw:
+                    # at the end of duration too, what comes last can be shorter than the cut below
+                    if k <= 0 or len(cur) < k * fw or got == n:
                         break
                     yield from split(d, prev)
                     prev = cur

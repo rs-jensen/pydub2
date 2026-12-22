@@ -1919,6 +1919,41 @@ static bool child(Input *in, const Box &of, const char *type, Box *b) {
     return next_box(in, &at, of.end, type, b);
 }
 
+// False for an mp4 the decoders of the system never come back from: AudioToolbox goes round and round over a box whose 64
+// bit size is negative, and it makes a list of all packets a fragment claims, where a few bytes can ask for 2^32
+static bool mp4_boxes(Input *in, uint64_t at, uint64_t end, uint64_t *packets, int level = 0) {
+    static const char *const holders[] = {"moov", "trak", "mdia", "minf", "stbl", "mvex", "moof", "traf"};
+    while (at + 8 <= end) {
+        uint8_t h[16], n[8];
+        if (!read_at(in, at, h, 8)) {
+            return false;
+        }
+        uint64_t size = be32(h), head = 8;
+        if (size == 1) {
+            if (!read_at(in, at + 8, h + 8, 8)) {
+                return true; // the file ends here
+            }
+            size = (uint64_t)be32(h + 8) << 32 | be32(h + 12);
+            head = 16;
+        } else if (size == 0) {
+            size = end - at;
+        }
+        if (size < head || size >> 62) {
+            return false;
+        }
+        uint64_t next = at + std::min(size, end - at);
+        if (!memcmp(h + 4, "trun", 4) && read_at(in, at + head, n, 8) && (*packets += be32(n + 4)) > in->len) {
+            return false;
+        }
+        bool holds = std::any_of(holders, holders + 8, [&](const char *t) { return !memcmp(h + 4, t, 4); });
+        if (holds && (level > 8 || !mp4_boxes(in, at + head, next, packets, level + 1))) {
+            return false;
+        }
+        at = next;
+    }
+    return true;
+}
+
 // faac writes its name into its first packet and starts with 1024 frames of nothing, which ffmpeg leaves out by that name
 static bool faac(Input *in, uint64_t at) {
     char h[48] = {};
@@ -1936,7 +1971,7 @@ struct Mp4 {
     bool odd = false;                 // packets of different lengths before the last one, as in joined files
     bool tag = false;                 // iTunSMPB
     bool named = false;               // by faac
-    uint64_t from = 0, dur = 0, front = 0, valid = 0;
+    uint64_t from = 0, dur = 0, front = 0, back = 0, valid = 0;
     std::vector<std::pair<uint32_t, uint32_t>> stts; // packets, length of each
     double total = 0;
 
@@ -2051,6 +2086,7 @@ struct Mp4 {
             if (data != std::string::npos && data + 12 < n && sscanf(h + data + 12, "%*x %x %x %llx", &pre, &pad, &len) == 3 && len) {
                 tag = true;
                 front = pre;
+                back = pad;
                 valid = len;
                 return true;
             }
@@ -2082,9 +2118,17 @@ struct Mp4 {
         *last = frag ? UINT64_MAX : frame(edit && dur ? (double)from + (double)dur * scale / movie : total, true, rate, fpp);
     }
 
-    // the tag counts, unless an edit cuts away more
+    // the tag counts, unless an edit cuts away more. One whose frames end more than a packet before those of the file is
+    // from before something was joined to it, or damaged like one that leaves out everything, and ffmpeg reads those
     bool tagged(double rate) const {
-        return tag && (double)from * rate / scale <= (double)front + 1;
+        if (!tag || (double)from * rate / scale > (double)front + 1) {
+            return false;
+        }
+        double all = total * rate / scale;
+        if (!frag && (all > (double)front + (double)valid + back + 1024 || all <= front)) {
+            fail();
+        }
+        return true;
     }
 };
 
@@ -2252,16 +2296,16 @@ struct Apple : Dec {
             }
             return;
         }
+        // of a file cut off in its last packets AudioToolbox leaves out up to four whole ones, further in it refuses it
+        std::vector<uint8_t> p;
+        if (packets && !packet((SInt64)packets - 1, p)) {
+            fail();
+        }
         if (type == kAudioFileCAFType) {
             return;
         }
         Mp4 m;
         if (!m.read(&in) || !f.mFramesPerPacket) {
-            fail();
-        }
-        // of a file cut off in its last packets AudioToolbox leaves out up to four whole ones, further in it refuses it
-        std::vector<uint8_t> p;
-        if (packets && !packet((SInt64)packets - 1, p)) {
             fail();
         }
         // ALAC whose last packet is full has no table
@@ -2300,7 +2344,11 @@ struct Apple : Dec {
         UInt32 n = sizeof(f);
         SInt64 count = 0;
         UInt32 m = sizeof(count);
-        if (AudioFileOpenWithCallbacks(&in, at, NULL, size, NULL, 0, &file) || ExtAudioFileWrapAudioFileID(file, false, &ext) ||
+        uint8_t h[8];
+        bool is_mp4 = read_at(&in, 0, h, 8) && !memcmp(h + 4, "ftyp", 4);
+        uint64_t packets = 0;
+        if ((is_mp4 && !mp4_boxes(&in, 0, in.len, &packets)) ||
+            AudioFileOpenWithCallbacks(&in, at, NULL, size, NULL, 0, &file) || ExtAudioFileWrapAudioFileID(file, false, &ext) ||
             ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileDataFormat, &n, &f) ||
             ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileLengthFrames, &m, &count) || count < 0 || stopped()) {
             fail();
@@ -2419,7 +2467,8 @@ struct Windows : Dec {
     void init() {
         // the boxes are read before Media Foundation reads the file on threads of its own
         Mp4 m;
-        if (!adts && !m.read(&in)) {
+        uint64_t packets = 0;
+        if (!adts && (!mp4_boxes(&in, 0, in.len, &packets) || !m.read(&in))) {
             fail();
         }
         int base = 0;
