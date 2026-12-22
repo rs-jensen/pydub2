@@ -988,3 +988,75 @@ def test_ogg_same_samples_on_every_platform():
     # arm64 compilers fuse multiply and add in stb_vorbis unless told not to, and msvc needs _USE_MATH_DEFINES for a double M_PI
     seg = pydub2.AudioSegment.from_file(os.path.join(os.path.dirname(__file__), "data", "noise.ogg"))
     assert hashlib.md5(seg.raw_data).hexdigest() == "a2c849bb853529c2e047469014df0fb9"
+
+
+def smpb_tag(version, priming, remainder, samples):
+    text = b" 00000000 %08X %08X %016X 00000000" % (priming, remainder, samples)
+    if version == 2:
+        body = b"\x00engiTunSMPB\x00" + text
+        frame = b"COM" + len(body).to_bytes(3, "big") + body
+    else:
+        body = b"\x01eng" + "iTunSMPB\0".encode("utf-16") + text.decode().encode("utf-16")
+        frame = b"COMM" + len(body).to_bytes(4, "big") + b"\x00\x00" + body
+    n = len(frame)
+    return b"ID3" + bytes([version, 0, 0, n >> 21 & 127, n >> 14 & 127, n >> 7 & 127, n & 127]) + frame
+
+
+@pytest.mark.parametrize("version", [2, 3])
+def test_mp3_itunsmpb(tmp_path, version):
+    # iTunes writes no LAME tag, the padding is in an id3 comment. ffmpeg 9 cuts it off
+    p = str(tmp_path / "a.mp3")
+    subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "sine=d=1", "-write_xing", "0", "-id3v2_version", "0", p],
+                   check=True)
+    plain = pydub2.AudioSegment.from_file(p)
+    total = int(plain.frame_count())
+    priming, samples = 528, total - 528 - 2000
+    with open(p, "rb") as f:
+        data = f.read()
+    with open(p, "wb") as f:
+        f.write(smpb_tag(version, priming, 2000, samples) + data)
+    got = pydub2.AudioSegment.from_file(p)
+    assert got.raw_data == plain.raw_data[priming * 2:(priming + samples) * 2]
+    if FF_MAJOR >= 9:
+        assert int(AudioSegment.from_file(p).frame_count()) == samples
+
+
+@pytest.mark.parametrize("args", [["-ac", "1"], ["-ar", "22050", "-ac", "2"]], ids=["channels", "rate"])
+def test_flac_that_changes_on_the_way(tmp_path, args):
+    # ffmpeg converts the later frames to the first format, the built in decoder stopped or played them as they were
+    def make(name, *a):
+        p = str(tmp_path / name)
+        subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "sine=d=1", *a, "-sample_fmt", "s16", p], check=True)
+        with open(p, "rb") as f:
+            return p, f.read()
+
+    def audio(data):
+        at = 4
+        while not data[at] & 128:
+            at += 4 + int.from_bytes(data[at + 1:at + 4], "big")
+        return at + 4 + int.from_bytes(data[at + 1:at + 4], "big")
+
+    p, first = make("a.flac", "-ac", "2", "-ar", "44100")
+    _, second = make("b.flac", *(["-ar", "44100"] + args))
+    data = bytearray(first + second[audio(second):])
+    data[21] &= 0xf0
+    data[22:26] = bytes(4)  # total samples unknown
+    with open(p, "wb") as f:
+        f.write(data)
+    want = AudioSegment.from_file(p)
+    got = pydub2.AudioSegment.from_file(p)
+    assert len(want) > 1500
+    assert (got.channels, got.frame_rate, got.raw_data) == (want.channels, want.frame_rate, want.raw_data)
+
+
+def test_flac_behind_an_id3_tag(tmp_path, monkeypatch):
+    p = str(tmp_path / "a.flac")
+    subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "sine=d=1", p], check=True)
+    want = pydub2.AudioSegment.from_file(p)
+    with open(p, "rb") as f:
+        data = f.read()
+    with open(p, "wb") as f:
+        f.write(b"ID3\x04\x00\x00\x00\x00\x00\x10" + bytes(16) + data)
+    monkeypatch.setattr(pydub2.AudioSegment, "converter", str(tmp_path / "no-ffmpeg"))
+    assert pydub2.AudioSegment.from_file(p).raw_data == want.raw_data
+    assert b"".join(s.raw_data for s in pydub2.AudioSegment.stream(p)) == want.raw_data

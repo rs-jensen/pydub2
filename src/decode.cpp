@@ -439,6 +439,7 @@ struct Flac : Dec {
     drflac *f = NULL;
     bool end = false, lost = false, held = false, got = false, moved = false;
     uint64_t pos = UINT64_MAX, owed = 0;
+    int odd = 0;
     char one[32];
 
     ~Flac() {
@@ -489,11 +490,21 @@ struct Flac : Dec {
             } else if (bad < 64) {
                 uint64_t was = pos, blk = f->currentFLACFrame.header.blockSizeInPCMFrames;
                 if (!pull(1, one)) {
+                    // dr_flac refuses a frame with another channel count, ffmpeg remixes it
+                    drflac_frame_header &h = f->currentFLACFrame.header;
+                    int c = h.channelAssignment < 8 ? h.channelAssignment + 1 : 2;
+                    if (c != f->channels && h.bitsPerSample == f->bitsPerSample && h.sampleRate == f->sampleRate && ++odd > 1) {
+                        fail();
+                    }
                     bad++;
                     lost = true;
                     continue;
                 }
                 bad = 0;
+                // ffmpeg resamples a new rate to the first one, that we leave to it
+                if (f->currentFLACFrame.header.sampleRate && f->currentFLACFrame.header.sampleRate != f->sampleRate) {
+                    fail();
+                }
                 // frame numbers count in max block size only when the frames before had that size
                 bool counted = f->currentFLACFrame.header.pcmFrameNumber || blk == f->maxBlockSizeInPCMFrames;
                 uint64_t gap = first() - was;
@@ -593,6 +604,39 @@ static uint64_t mp3_tag(Input &in, uint64_t at, size_t &skip, size_t &cut, uint6
     }
     // a tag that counts neither frames nor bytes is audio to ffmpeg, its delay still counts
     return frames || size ? at + mp3_size(f) : at;
+}
+
+// priming, remainder and samples from the iTunSMPB comment in the id3v2 tags in front of end
+static bool mp3_smpb(Input &in, uint64_t end, unsigned long long (&v)[3]) {
+    auto safe = [](const uint8_t *p) { return (p[0] & 127u) << 21 | (p[1] & 127u) << 14 | (p[2] & 127u) << 7 | (p[3] & 127u); };
+    uint8_t h[10], f[512];
+    for (uint64_t tag = 0; tag < end && seek_to(&in, tag) && in_read(&in, h, 10) == 10;) {
+        uint64_t p = tag + 10, next = p + safe(h + 6) + (h[5] & 16 ? 10u : 0u);
+        if (h[3] > 2 && h[5] & 64 && in_read(&in, f, 4) == 4) {
+            p += h[3] == 3 ? be32(f) + 4ull : safe(f);
+        }
+        size_t head = h[3] == 2 ? 6 : 10;
+        while (p + head <= std::min(next, end) && seek_to(&in, p) && in_read(&in, f, head) == head && f[0]) {
+            uint32_t n = h[3] == 2 ? f[3] << 16 | f[4] << 8 | f[5] : h[3] == 3 ? be32(f + 4) : safe(f + 4);
+            bool comm = !memcmp(f, "COM", 3), txxx = !memcmp(f, "TXX", 3);
+            p += head + n;
+            if ((comm || txxx) && n <= sizeof(f) && in_read(&in, f, n) == n) {
+                // the digits and the name are ascii in every encoding, the rest of utf-16 falls away
+                std::string s;
+                for (uint32_t i = comm ? 4 : 1; i < n; i++) {
+                    if (f[i] && f[i] < 128) {
+                        s += (char)f[i];
+                    }
+                }
+                unsigned long long r;
+                if (!s.rfind("iTunSMPB", 0) && sscanf(s.c_str() + 8, "%16llx %16llx %16llx %16llx", &r, v, v + 1, v + 2) == 4) {
+                    return true;
+                }
+            }
+        }
+        tag = next;
+    }
+    return false;
 }
 
 static int bits(const uint8_t *o, size_t p, int n) {
@@ -724,6 +768,7 @@ struct Mp3 : Dec {
         if (!at && !sync && (len < 8 || mp3_container(h0, len))) {
             fail();
         }
+        bool layer3 = valid && (h0[1] & 6) == 2;
         auto chain = [&](uint64_t q, int n) {
             uint32_t a = 0;
             for (int k = 0; k < n; k++) {
@@ -768,6 +813,14 @@ struct Mp3 : Dec {
         bool none = true, after = false;
         int gaps = 0, heads = 0;
         uint32_t last = 0;
+        // like ffmpeg 9, without a LAME tag the iTunSMPB of iTunes says what to cut, if it fits the frame count
+        unsigned long long v[3];
+        if (!skip && layer3 && mp3_smpb(in, at, v) && v[0] <= 16384 && v[2] &&
+            v[1] < 1ull << 40 && v[2] < 1ull << 40 && (!count || v[0] + v[1] + v[2] == e)) {
+            skip = (size_t)v[0];
+            cut = (size_t)v[1];
+            e = v[0] + v[1] + v[2];
+        }
         cut = e < cut ? 0 : cut;
         for (uint64_t p = first; p < len;) {
             uint64_t h = p;
@@ -2115,6 +2168,14 @@ static bool ogg_has(const uint8_t *buf, size_t len, const char *magic, size_t n)
     return len >= 27 && len >= 27 + buf[26] + n && !memcmp(buf, "OggS", 4) && !memcmp(buf + 27 + buf[26], magic, n);
 }
 
+// some taggers put an id3v2 tag in front of a flac, dr_flac skips it
+static bool flac_at(Input &in, uint64_t at) {
+    uint8_t m[4];
+    bool is = seek_to(&in, at) && in_read(&in, m, 4) == 4 && !memcmp(m, "fLaC", 4);
+    seek_to(&in, 0);
+    return is;
+}
+
 static std::unique_ptr<Decoder> detect(Input in) {
     uint8_t h[512];
     size_t len = in_read(&in, h, sizeof(h));
@@ -2124,7 +2185,7 @@ static std::unique_ptr<Decoder> detect(Input in) {
         d.reset(new Wav);
     } else if (len >= 12 && !memcmp(h, "FORM", 4) && (!memcmp(h + 8, "AIFF", 4) || !memcmp(h + 8, "AIFC", 4))) {
         d.reset(new Aiff);
-    } else if (len >= 4 && !memcmp(h, "fLaC", 4)) {
+    } else if (len >= 4 && (!memcmp(h, "fLaC", 4) || (!memcmp(h, "ID3", 3) && flac_at(in, mp3_id3(in))))) {
         d.reset(new Flac);
     } else if (len >= 4 && !memcmp(h, "\x1a\x45\xdf\xa3", 4)) {
         d.reset(new Webm);
