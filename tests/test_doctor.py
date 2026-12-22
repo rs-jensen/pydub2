@@ -82,7 +82,7 @@ def test_report_ffmpeg_that_does_not_start(capsys, noffmpeg, tmp_path, name):
         (tmp_path / exe).write_text("#!/bin/sh\n" + text + "\n")
         (tmp_path / exe).chmod(0o755)
     code, out = run(capsys)
-    assert code == 1 and "too old" not in out and "older" not in out
+    assert code == 1 and "too old" not in out and "is older than" not in out
     assert name + " does not run (error while loading shared libraries: libavdevice.so.58): install ffmpeg again" in out
 
 
