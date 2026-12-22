@@ -126,7 +126,7 @@ static void unmap(char *p, size_t n) {
 struct Sink {
     static constexpr size_t block = 1 << 20;
     std::vector<char *> blocks;
-    size_t pos = 0, size = 0;
+    uint64_t pos = 0, size = 0; // a writer goes past 4 GB on 32 bit too
 
     Sink() = default;
     Sink(const Sink &) = delete;
@@ -139,13 +139,13 @@ struct Sink {
     }
 
     void write(const char *buf, size_t len) {
-        while (blocks.size() * block < pos + len) {
+        while ((uint64_t)blocks.size() * block < pos + len) {
             blocks.reserve(blocks.size() + 1);
             blocks.push_back(map(block));
         }
         for (size_t done = 0; done < len;) {
-            size_t at = (pos + done) % block, n = std::min(len - done, block - at);
-            char *&b = blocks[(pos + done) / block];
+            size_t at = (size_t)((pos + done) % block), n = std::min(len - done, block - at);
+            char *&b = blocks[(size_t)((pos + done) / block)];
             if (!b) {
                 b = map(block); // drained already, libFLAC goes back to the stream info at the end
             }
@@ -157,10 +157,10 @@ struct Sink {
     }
 
     // bytes from to to, each block is let go once it has been copied
-    char *drain(char *out, size_t from, size_t to) {
+    char *drain(char *out, uint64_t from, uint64_t to) {
         while (from < to) {
-            size_t at = from % block, n = std::min(to - from, block - at);
-            char *&b = blocks[from / block];
+            size_t at = (size_t)(from % block), n = (size_t)std::min<uint64_t>(to - from, block - at);
+            char *&b = blocks[(size_t)(from / block)];
             memcpy(out, b + at, n);
             out += n;
             from += n;
@@ -173,9 +173,9 @@ struct Sink {
     }
 
     // the same, one new piece at most a block long for each step, so the file is never held whole twice
-    void pieces(const Alloc &piece, size_t from, size_t to) {
+    void pieces(const Alloc &piece, uint64_t from, uint64_t to) {
         while (from < to) {
-            size_t n = std::min(to - from, block - from % block);
+            size_t n = (size_t)std::min<uint64_t>(to - from, block - from % block);
             drain(piece(n), from, from + n);
             from += n;
         }
@@ -235,14 +235,14 @@ struct Flac : Encoder {
     std::string top = std::string(info, 0), comment;
     FLAC__StreamEncoder *enc = FLAC__stream_encoder_new();
     std::vector<FLAC__int32> buf;
-    size_t given = 0;
+    uint64_t given = 0;
 
     static FLAC__StreamEncoderWriteStatus put(const FLAC__StreamEncoder *, const FLAC__byte b[], size_t len, uint32_t,
                                               uint32_t, void *user) {
         Flac &f = *(Flac *)user;
         try {
             if (f.s.pos < info) {
-                memcpy(&f.top[f.s.pos], b, std::min(len, info - f.s.pos));
+                memcpy(&f.top[f.s.pos], b, std::min<size_t>(len, info - (size_t)f.s.pos));
             }
             f.s.write((const char *)b, len);
         } catch (...) {
@@ -349,7 +349,8 @@ struct Flac : Encoder {
     }
 
     void whole(const Alloc &alloc, const Alloc &piece) override {
-        size_t cut = old(), at = comment.empty() ? s.size : info;
+        size_t cut = old();
+        uint64_t at = comment.empty() ? s.size : info;
         if (piece) {
             s.pieces(piece, 0, at);
             if (!comment.empty()) {
@@ -372,7 +373,7 @@ struct Flac : Encoder {
             given = info + cut;
         }
         size_t at = r.size();
-        r.resize(at + s.size - given);
+        r.resize(at + (size_t)(s.size - given));
         s.drain(&r[0] + at, given, s.size);
         given = s.size;
         return r;
