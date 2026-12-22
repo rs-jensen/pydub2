@@ -203,6 +203,7 @@ struct Stream {
     nb::bytes keep; // what the decoder reads from, if it is memory
     std::unique_ptr<Decoder> d;
     std::mutex lock{}; // seek and read from two threads
+    std::atomic<uint64_t> pos{0}; // frames, only says how much room to make
 };
 
 struct Writer {
@@ -225,7 +226,8 @@ static nb::bytes take(Stream &s, int64_t n) {
     Decoder &d = *s.d;
     size_t fw = d.channels * d.width;
     uint64_t left = n >= 0 ? (uint64_t)n : UINT64_MAX;
-    uint64_t size = (n < 0 ? (d.exact ? d.frames : 0) : std::min<uint64_t>(left, d.exact ? d.frames : ((size_t)64 << 20) / fw)) * fw;
+    uint64_t rem = d.frames - std::min<uint64_t>(d.frames, s.pos);
+    uint64_t size = (n < 0 ? (d.exact ? rem : 0) : std::min<uint64_t>(left, d.exact ? rem : ((size_t)64 << 20) / fw)) * fw;
     nb::object out = blank(size);
     size_t room = (size_t)size, got = 0;
     std::vector<std::string> rest; // pieces, one string that grows would copy itself and hold twice the memory
@@ -259,6 +261,7 @@ static nb::bytes take(Stream &s, int64_t n) {
             left -= r / fw;
             full = r == m * fw;
         }
+        s.pos += (got + more) / fw;
     }
     if (got < room || more) {
         nb::object all = blank(got + more);
@@ -462,6 +465,7 @@ NB_MODULE(_pydub2, m) {
             Release g;
             std::lock_guard<std::mutex> hold(s.lock);
             s.d->seek(frame);
+            s.pos = frame;
         })
         .def("read", &take, nb::arg("n") = -1);
 

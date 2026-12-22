@@ -761,8 +761,15 @@ def test_over_2_gb(tmp_path):
             f.seek(f.tell() + n * 4 - 192000)
             f.write(b"\1\2\3\4")
             f.truncate(54 + n * 4)
-        part = AudioSegment.from_file(path, start_second=n / 48000 - 2)
+        tracemalloc.start()
+        try:
+            part = AudioSegment.from_file(path, start_second=n / 48000 - 2)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
         assert len(part) == 2000
         assert part.raw_data.index(b"\2\1\4\3") == 192000
+        # room for the two seconds, not for the whole file
+        assert peak < 10 << 20
     finally:
         os.remove(path)

@@ -72,6 +72,7 @@ What changed in each release.
 - `loudness` counts all surround channels of 6.1 and 7.1, and is `-inf` for an empty segment, which raised `RuntimeError`.
 - `detect_speech` and `split_on_speech` with a `threshold` of 0.15 or lower find where the speech ends.
 - An aiff over 2 GB was cut at 2 GB without an error.
+- `start_second` without `duration` near the end of a long aiff made room for the whole file, a MemoryError on 32 bit. It makes room for what is left.
 - `start_second` in a flac with a damaged frame could land a frame or more late.
 - `overlay` works on a wav that was cut off inside its last frame when that part is not mixed, like in pydub.
 - The first use of pydub2 from several threads at once could turn off every warning of the program.
