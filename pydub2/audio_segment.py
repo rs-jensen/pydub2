@@ -1924,7 +1924,9 @@ class AudioSegment(object):
         return ratio_to_db(self.max, self.max_possible_amplitude)
 
     def loudness(self) -> float:
-        """integrated loudness in LUFS (EBU R128)"""
+        """integrated loudness in LUFS (EBU R128), -inf for silence"""
+        if not self._data:
+            return -float("inf")
         rate = check_rate(self.frame_rate, "measure loudness")
         return _pydub2.loudness(self._data, rate, self.channels, self.sample_width)
 

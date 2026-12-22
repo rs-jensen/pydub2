@@ -9,6 +9,7 @@ import wave
 import pytest
 
 import _pydub2
+import pydub2
 
 ff = shutil.which("ffmpeg") or "ffmpeg"
 
@@ -79,6 +80,10 @@ def test_gating_matches_ffmpeg(tmp_path, quiet):
 def test_silence_is_minus_inf():
     raw = b"\0" * (44100 * 2 * 2)
     assert _pydub2.loudness(raw, 44100, 2, 2) == -math.inf
+
+
+def test_empty_is_minus_inf():
+    assert pydub2.AudioSegment.empty().loudness() == -math.inf
 
 
 def test_short_is_minus_inf():
