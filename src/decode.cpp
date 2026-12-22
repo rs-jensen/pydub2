@@ -1757,6 +1757,52 @@ struct Webm : Dec {
     }
 };
 
+#if defined(__APPLE__) || defined(_WIN32)
+// the length of the ADTS frame that starts here, 0 when none does
+static size_t adts(const uint8_t *p, size_t left) {
+    size_t n = left >= 7 && p[0] == 0xff && (p[1] & 0xf6) == 0xf0 ? (size_t)(p[3] & 3) << 11 | (size_t)p[4] << 3 | p[5] >> 5 : 0;
+    return n < 7 ? 0 : n;
+}
+
+// the blocks of 1024 frames in an aac (ADTS) file, counted from its headers with the junk between them left out, and the
+// rate the first one gives. Media Foundation guesses the length and AudioToolbox stops at junk
+static uint64_t adts_blocks(Input *in, int *rate) {
+    static const int rates[16] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
+    const size_t most = 8191 + 7; // the longest frame and the header after it
+    std::vector<uint8_t> b;
+    uint64_t at = 0, n = 0, i = 0;
+    bool sync = false;
+    *rate = 0;
+    while (i < in->len) {
+        if (i + most > at + b.size() && at + b.size() < in->len) {
+            b.resize(1 << 16);
+            at = i;
+            b.resize(seek_to(in, i) ? in_read(in, b.data(), b.size()) : 0);
+            if (b.empty()) {
+                break;
+            }
+        }
+        const uint8_t *p = b.data() + (i - at);
+        size_t left = b.size() - (size_t)(i - at), k = adts(p, left);
+        if (!i && left >= 10 && !memcmp(p, "ID3", 3)) {
+            i = 10 + ((uint64_t)(p[6] & 127) << 21 | (p[7] & 127) << 14 | (p[8] & 127) << 7 | (p[9] & 127));
+            b.clear();
+            at = 0;
+        } else if (k && (sync || k >= left || adts(p + k, left - k))) {
+            // out of step it takes two in a row, two bytes that look like a header can be anywhere
+            n += (p[6] & 3) + 1;
+            *rate = *rate ? *rate : rates[p[2] >> 2 & 15];
+            sync = true;
+            i += k;
+        } else {
+            sync = false;
+            i++;
+        }
+    }
+    return n;
+}
+#endif
+
 #ifdef __APPLE__
 // m4a, mp4, aac and caf through AudioToolbox, which comes with macOS. Gapless like ffmpeg, AAC within 1 LSB of it and
 // ALAC the same bits. Elsewhere these go to ffmpeg
@@ -1786,11 +1832,6 @@ struct Apple : Dec {
         return (SInt64)((Input *)u)->len;
     }
 
-    // the length of the ADTS frame that starts here, 0 when none does
-    static size_t adts(const uint8_t *p, size_t left) {
-        return left >= 7 && p[0] == 0xff && (p[1] & 0xf6) == 0xf0 ? (size_t)(p[3] & 3) << 11 | (size_t)p[4] << 3 | p[5] >> 5 : 0;
-    }
-
     // AudioToolbox stops at the first junk between two ADTS frames as if the file ended there. True when frames follow
     bool stopped() {
         AudioFileTypeID type = 0;
@@ -1800,26 +1841,9 @@ struct Apple : Dec {
         }
         UInt64 count = 0;
         n = sizeof(count);
-        if (AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &n, &count) || !count) {
-            return false;
-        }
-        AudioBytePacketTranslation last{};
-        last.mPacket = (SInt64)count - 1;
-        n = sizeof(last);
-        if (AudioFileGetProperty(file, kAudioFilePropertyPacketToByte, &n, &last) || last.mByte < 0 || !seek_to(&in, (uint64_t)last.mByte)) {
-            return false;
-        }
-        // shortcut: junk of over 1 MB hides what is after it, read on in pieces to see past it
-        std::vector<uint8_t> b((size_t)std::min<uint64_t>(in.len - in.pos, 1 << 20));
-        b.resize(in_read(&in, b.data(), b.size()));
-        for (size_t i = 0; i < b.size(); i++) {
-            // two in a row, two bytes that look like a header can be anywhere
-            size_t k = adts(&b[i], b.size() - i);
-            if (k >= 7 && k < b.size() - i && adts(&b[i + k], b.size() - i - k) >= 7) {
-                return true;
-            }
-        }
-        return false;
+        int r;
+        // a last frame that is cut is one more
+        return !AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &n, &count) && adts_blocks(&in, &r) > count + 1;
     }
 
     void init() {
@@ -2029,12 +2053,19 @@ struct Windows : Dec {
         // the boxes are read before Media Foundation reads the file on threads of its own
         double skip = 0, len = 0;
         bool edit = !adts && mp4_edit(&in, &skip, &len);
+        int base = 0;
+        uint64_t blocks = adts ? adts_blocks(&in, &base) : 0;
         seek_to(&in, 0);
         MfIo io{&in, in_read, seek_cb, in.len};
         r = mf_open(io, adts);
         mf_info(r, &rate, &channels, &width, &frames);
         if (edit) {
             mf_trim(r, (uint64_t)llround(skip * rate), (uint64_t)llround(len * rate));
+            mf_info(r, &rate, &channels, &width, &frames);
+        }
+        if (adts && base) {
+            // the rate of HE-AAC is twice that of its headers, and so are the frames
+            mf_trim(r, 0, blocks * 1024 * (uint64_t)rate / (uint64_t)base);
             mf_info(r, &rate, &channels, &width, &frames);
         }
         // the duration comes from the header, which a damaged file can make up

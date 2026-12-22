@@ -134,6 +134,7 @@ struct MfReader {
 
     uint64_t from = 0;   // frames before this one are dropped: the priming samples and what a seek reads early
     bool end = false;
+    bool adts = false;   // no index in the file, so a seek by time lands where Media Foundation guesses
 
     ~MfReader() {
         drop(r);
@@ -234,7 +235,7 @@ struct MfReader {
         to = frames ? std::min(to, frames) : to;
         uint64_t early = to - std::min<uint64_t>(to, 4096);
         // near the start it reads from the first packet on, to count the packets from there
-        early = early > start ? early - start : 0;
+        early = early > start && !adts ? early - start : 0;
         next = early ? -1 : 0;
         PROPVARIANT v;
         PropVariantInit(&v);
@@ -270,6 +271,7 @@ MfReader *mf_open(const MfIo &io, bool adts) {
         fail();
     }
     std::unique_ptr<MfReader> d(new MfReader);
+    d->adts = adts;
     d->s = new InStream(io);
     IMFByteStream *bs = NULL;
     HRESULT hr = MFCreateMFByteStreamOnStream(d->s, &bs);

@@ -124,6 +124,8 @@ def test_aac_of_silence_and_then_sound_keeps_its_end(tmp_path, monkeypatch, no_i
             m.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")
             assert abs(len(AudioSegment.from_file(path)) - len(want)) < 50
             assert abs(sum(len(c) for c in AudioSegment.stream(path)) - len(want)) < 50
+            whole = AudioSegment.from_file(path)
+            assert close(AudioSegment.from_file(path, start_second=5, duration=1), whole[5000:6000])
 
 
 def test_aac_with_junk_in_the_middle_is_not_cut_short(files, no_ffmpeg):
