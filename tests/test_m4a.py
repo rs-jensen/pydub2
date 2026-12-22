@@ -9,6 +9,7 @@ from io import BytesIO
 
 import pytest
 
+import _pydub2
 import pydub2
 from pydub2 import AudioSegment
 
@@ -484,3 +485,18 @@ def test_plain_aac_at_a_low_rate(files, tmp_path, monkeypatch, no_imageio_ffmpeg
         path = str(tmp_path / name)
         ffmpeg("-i", files["wav"], "-ar", "22050", "-c:a", "aac", "-aac_pns", "0", path)
         assert like_ffmpeg(path, monkeypatch, refuse=name == "a.aac" and not MAC) or not MAC
+
+
+@pytest.mark.skipif(not MAC, reason="AudioToolbox")
+def test_very_many_boxes_in_one_go_to_ffmpeg(files, no_ffmpeg):
+    # AudioToolbox takes a time that grows with the square of them, 80000 tracks of 8 bytes took 42 s
+    data = open(files["aac"], "rb").read()
+    at = data.index(b"moov") - 4
+    end = at + int.from_bytes(data[at:at + 4], "big")
+    for n, ok in ((900, True), (2000, False)):
+        more = data[:at] + (end - at + 8 * n).to_bytes(4, "big") + data[at + 4:end] + b"\0\0\0\x08trak" * n + data[end:]
+        if ok:
+            _pydub2.Decoder(more)
+        else:
+            with pytest.raises(RuntimeError):
+                _pydub2.Decoder(more)
