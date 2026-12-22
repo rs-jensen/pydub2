@@ -740,3 +740,11 @@ def test_export_takes_aiff_from_the_name(noffmpeg, tmp_path, ext):
     path = tmp_path / ("a." + ext)
     AudioSegment.silent(100).export(str(path)).close()
     assert path.read_bytes()[:4] == b"FORM"
+
+
+def test_a_wrong_size_in_fver_does_not_hide_the_format(noffmpeg, tmp_path):
+    # the audio loaded, mediainfo raised TypeError
+    body = b"FVER" + bytes(4) + struct.pack(">I", 0xA2805140) + comm(1, 100, 16, 44100, b"NONE") + ssnd(bytes(200))
+    path = write(tmp_path, form(body, b"AIFC"))
+    assert AudioSegment.from_file(path).frame_count() == 100
+    assert utils.mediainfo(path)["sample_rate"] == "44100"
