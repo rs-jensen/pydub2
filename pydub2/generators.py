@@ -9,6 +9,7 @@ here: http://en.wikipedia.org/wiki/Waveform
 
 from __future__ import annotations
 
+import io
 import math
 import array
 import itertools
@@ -83,11 +84,11 @@ def _wave(gen, count, top, gain, width):
                 and random.getrandbits == random._inst.getrandbits:
             # random.random() takes two 32 bit words, getrandbits gives the same words in order. Below 1.0 no sample
             # is out of range, so the state is only used when the samples are made
-            out = []
+            out = io.BytesIO()  # gives its buffer away, joining a list held the noise twice
             for at in range(0, count, 1 << 16):
                 k = min(1 << 16, count - at)
-                out.append(_pydub2.wave(3, k, 0.0, 0.0, 0.0, top, gain, width, random.getrandbits(64 * k).to_bytes(8 * k, "little")))
-            return b"".join(out)
+                out.write(_pydub2.wave(3, k, 0.0, 0.0, 0.0, top, gain, width, random.getrandbits(64 * k).to_bytes(8 * k, "little")))
+            return out.getvalue()
         else:
             return None
     except Exception:

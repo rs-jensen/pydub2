@@ -759,7 +759,9 @@ class AudioSegment(object):
         datas = []
         while parts:
             parts, data, _ = parts
-            datas.append(data)
+            if len(data):
+                # join gives a lone bytes object back as it is, so audio added to an empty segment is not copied
+                datas.append(data)
         # the first one stays, without the gil a pickle in another thread reads it from the dict and does not hold it
         data = d.setdefault("_data", b"".join(reversed(datas)))
         d.pop("_parts", None)
@@ -1284,20 +1286,22 @@ class AudioSegment(object):
         if not pydub2.strict and (own or (codec is None and parameters is None)) and not cut and plain and not apple:
             tried = True
             try:
-                d = _pydub2.Decoder(filename if data is None else data)
+                # a short wav is all in head, opening the file twice more takes longer than the rest
+                src = head if own and data is None and len(head) < 65536 else data
+                d = _pydub2.Decoder(filename if src is None else src)
                 if d.chained and _ffmpeg.find(cls.converter):
                     raise RuntimeError("ffmpeg joins the links")
                 stray = b""
                 if own:
-                    fh = open(filename, "rb") if data is None else None
+                    fh = open(filename, "rb") if src is None else None
 
                     def read_at(at, n):
                         if fh is None:
-                            return data[at:at + n]
+                            return src[at:at + n]
                         fh.seek(at)
                         return fh.read(n)
                     try:
-                        cut_at, stray = _own_wav(head, len(data) if data is not None else os.path.getsize(filename), read_at)
+                        cut_at, stray = _own_wav(head, len(src) if src is not None else os.path.getsize(filename), read_at)
                         if cut_at is not None:
                             d = _pydub2.Decoder(read_at(0, cut_at))
                     finally:

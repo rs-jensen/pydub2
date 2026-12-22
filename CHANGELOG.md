@@ -31,6 +31,7 @@ What changed in each release.
   `speedup` takes a hundredth of the time it takes in pydub, and `overlay` a tenth of what it took here.
 - Much faster on long audio, with the same samples: joining many clips with a crossfade or with `len()` in the loop, `strip_silence`, `detect_silence` and loops over each ms.
   `time_stretch`, `pitch_shift`, aiff export and `from_numpy` with floats use less than half the memory.
+- Adding audio to an empty segment does not copy it.
 - `import pydub2` in a fresh process takes less time than `import pydub` (15 against 22 ms on an M2 Pro).
   Where the slow standard modules are imported already, pydub2 takes 3 to 4 ms more than pydub.
 
@@ -67,6 +68,18 @@ What changed in each release.
 - A script that ends while daemon threads use pydub2 no longer aborts on Linux with Python 3.12 and older, and nothing is printed about leaks at exit.
 - `loudness` and `normalize(target_lufs=...)` are right for audio under 3364 Hz. They gave hundreds of LUFS, and `normalize` then made it silent.
 - mp3 export with `tags={}` and a cover keeps the `id3v2_version` it was given, like pydub.
+- `normalize(target_lufs=...)` brings a clip under 400 ms or under -70 LUFS to the target. It came out at full scale.
+- `loudness` counts all surround channels of 6.1 and 7.1, and is `-inf` for an empty segment, which raised `RuntimeError`.
+- `detect_speech` and `split_on_speech` with a `threshold` of 0.15 or lower find where the speech ends.
+- An aiff over 2 GB was cut at 2 GB without an error.
+- `start_second` in a flac with a damaged frame could land a frame or more late.
+- `overlay` works on a wav that was cut off inside its last frame when that part is not mixed, like in pydub.
+- The first use of pydub2 from several threads at once could turn off every warning of the program.
+- A process forked while other threads work could hang on mp3 export, or keep ffmpeg waiting for the end of its input.
+- Pickling or copying a segment while another thread uses it could fail.
+- Clearer errors for an empty file or a file object at its end, a playlist, a cover that is not there, a file too big for memory, an export past 4 GB,
+  and a joined mp3 whose sample rate changes, which was called damaged.
+- `bitrate` as an int and numbers for `pydub2.max_duration` and the other limits pass type checkers.
 
 ## [0.2.1] - 2026-12-21
 
