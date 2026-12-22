@@ -51,6 +51,8 @@ What changed in each release.
 - An app packed with PyInstaller uses pydub2 for `import pydub` with pydub2-compat. It got the real pydub, or none.
 - `start_second` of an ogg recorded from the middle of a radio stream or with a lost page, and of a flac whose beginning is gone, gave audio from another place. Ogg only in `stream`, or without ffmpeg.
 - An RF64 wav whose sizes were never filled in, as a recorder leaves it when it is cut off, loaded as empty audio.
+- An RF64 wav with a wrong number of samples in its header gave audio from another place with `start_second`, and a float one ended early.
+- `start_second` in an mp3 of 24 kHz or less at a high bitrate, like 64 kbit/s at 8 kHz, was off in the first 25 ms.
 - An ogg with an empty page in the middle was cut short there. One where the pages repeat goes to ffmpeg.
 - `mediainfo` and `read_tags` raised `TypeError` for an aiff-c with a damaged FVER chunk, and `ValueError` for a wav with an empty LIST chunk.
 - Damaged or hostile files of a few MB with very many tiny chunks, tags or pages took from 10 s to several minutes to open.
