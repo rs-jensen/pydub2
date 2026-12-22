@@ -222,3 +222,11 @@ def test_a_wav_at_a_high_rate(tmp_path, rate):
     seg.export(tmp_path / "a.wav", format="wav").close()
     assert b"".join(c.raw_data for c in AudioSegment.stream(tmp_path / "a.wav", chunk_ms=1)) == seg.raw_data
     assert AudioSegment.from_file(tmp_path / "a.wav") == seg
+
+
+def test_a_duration_that_ends_in_a_short_block(files):
+    # up to a ms too much came out when the last block was shorter than what is cut from the end
+    for d in (0.29046464, 0.27001, 0.4007):
+        want = AudioSegment.from_file(files["flac"], duration=d).raw_data
+        for ms in (1, 3, 7, 50):
+            assert b"".join(c.raw_data for c in AudioSegment.stream(files["flac"], ms, duration=d)) == want, (d, ms)
