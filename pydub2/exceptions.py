@@ -1,6 +1,4 @@
 import functools
-import sys
-import warnings
 
 class PydubException(Exception):
     """
@@ -52,14 +50,8 @@ def tagged(e, format=None, reason=None, hint=None):
 @functools.lru_cache(None)
 def _value_error():
     # a ValueError that `except audioop.error` and `except wave.Error` catch too, as pydub raises those
-    bases = [ValueError]
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        try:
-            import audioop
-            bases.append(audioop.error)
-        except ImportError:
-            pass
+    from ._audioop import audioop
+    bases = [ValueError] + ([audioop.error] if audioop else [])
     import wave
     bases.append(wave.Error)
     cls = type("AudioopError", tuple(bases), {"__module__": __name__})
