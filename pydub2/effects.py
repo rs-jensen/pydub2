@@ -69,6 +69,11 @@ def normalize(seg: _S, headroom: float = 0.1, target_lufs: Optional[float] = Non
     if target_lufs is not None:
         rate = check_rate(seg.frame_rate, "measure loudness")
         current = _pydub2.loudness(seg.raw_data, rate, seg.channels, seg.sample_width)
+        if current == -math.inf:
+            # under 400 ms or -70 LUFS there is no integrated loudness. The clip in a loop, lifted to the peak, has one
+            loud = seg.apply_gain(needed_boost)
+            loops = -(-2 * rate * seg.frame_width // (5 * len(seg._data)))
+            current = _pydub2.loudness(bytes(loud._data) * loops, rate, seg.channels, seg.sample_width) - needed_boost
         # like loudness tools, never lift the peak past full scale minus headroom
         needed_boost = min(target_lufs - current, needed_boost)
     return seg.apply_gain(needed_boost)
