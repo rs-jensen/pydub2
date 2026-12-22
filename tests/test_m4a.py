@@ -230,6 +230,37 @@ def test_an_edit_far_into_the_file(files, tmp_path, monkeypatch, no_imageio_ffmp
     assert like_ffmpeg(path, monkeypatch, refuse=not MAC) or not MAC
 
 
+def test_a_part_that_starts_near_the_edit(files, tmp_path, monkeypatch, no_imageio_ffmpeg):
+    # the packet the edit cuts in two has time 0 in some versions of Windows, a seek to it counted from the wrong frame
+    path = str(tmp_path / "a.m4a")
+    ffmpeg("-i", files["wav"], "-c:a", "aac", "-aac_pns", "0", "-movie_timescale", "44100", path)
+    edits(path, (44100, 2112))
+    monkeypatch.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")
+    whole = AudioSegment.from_file(path)
+    for ms in range(0, 300, 10):
+        assert close(AudioSegment.from_file(path, start_second=ms / 1000, duration=0.05), whole[ms:ms + 50]), ms
+
+
+def test_a_fragment_that_claims_billions_of_packets(files, tmp_path, no_ffmpeg):
+    # AudioToolbox made a list of them all, minutes and gigabytes for a small file
+    path = str(tmp_path / "a.mp4")
+    ffmpeg("-i", files["wav"], "-c:a", "aac", "-movflags", "+frag_keyframe+empty_moov", "-frag_duration", "300000", path)
+    data = bytearray(open(path, "rb").read())
+    assert AudioSegment.from_file(BytesIO(data)).frame_count() > 57330
+    struct.pack_into(">I", data, data.index(b"trun") + 8, 1 << 25)
+    with pytest.raises(FileNotFoundError, match="ffmpeg"):
+        AudioSegment.from_file(BytesIO(data))
+
+
+def test_a_box_with_a_negative_size(files, no_ffmpeg):
+    # AudioToolbox went round between the same two boxes for ever. From a subprocess, a hang cannot be stopped in here
+    data = open(files["aac"], "rb").read()
+    at = struct.unpack(">I", data[:4])[0]
+    bad = data[:at] + struct.pack(">I4sI4sq", 8, b"free", 1, b"free", -8) + data[at:]
+    code = "import _pydub2, sys\ntry:\n    _pydub2.Decoder(sys.stdin.buffer.read())\nexcept RuntimeError:\n    print('no')"
+    assert subprocess.run([sys.executable, "-c", code], input=bad, capture_output=True, timeout=30).stdout.strip() == b"no"
+
+
 def test_several_edits_go_to_ffmpeg(files, tmp_path, no_ffmpeg):
     # only the first was read
     path = str(tmp_path / "a.m4a")
@@ -252,30 +283,44 @@ def test_the_default_track_is_read(files, tmp_path, monkeypatch, no_imageio_ffmp
         assert (got is None) == (second == "default")
 
 
-def test_the_padding_tag_of_itunes(files, tmp_path, no_ffmpeg):
-    # iTunes and afconvert say what to leave out in a tag, not in an edit. Windows gave the priming frames as sound
-    path = str(tmp_path / "a.m4a")
-    ffmpeg("-i", files["wav"], "-c:a", "aac", "-aac_pns", "0", path)
-    want = AudioSegment.from_file(path)
-    ffmpeg("-i", files["wav"], "-c:a", "aac", "-aac_pns", "0", "-use_editlist", "0", path)
+def with_smpb(path, front, back, n):
+    # writes the iTunSMPB tag into a file from ffmpeg, whose moov, udta, meta and ilst are last, one in the other
     data = bytearray(open(path, "rb").read())
-    n = int(want.frame_count())
-    text = b" 00000000 %08X %08X %016X" % (1024, -(n + 1024) % 1024, n) + b" 00000000" * 8
+    text = b" 00000000 %08X %08X %016X" % (front, back, n) + b" 00000000" * 8
 
     def box(kind, body):
         return struct.pack(">I", len(body) + 8) + kind + body
     tag = box(b"----", box(b"mean", bytes(4) + b"com.apple.iTunes") + box(b"name", bytes(4) + b"iTunSMPB") +
               box(b"data", struct.pack(">II", 1, 0) + text))
-    # moov, udta, meta and ilst are the last things in the file, one in the other
     for kind in (b"moov", b"udta", b"meta", b"ilst"):
         at = data.rindex(kind) - 4
         size = struct.unpack(">I", data[at:at + 4])[0]
         assert at + size == len(data)
         struct.pack_into(">I", data, at, size + len(tag))
     open(path, "wb").write(data + tag)
+
+
+def test_the_padding_tag_of_itunes(files, tmp_path, no_ffmpeg):
+    # iTunes and afconvert say what to leave out in a tag, not in an edit. Windows gave the priming frames as sound
+    path = str(tmp_path / "a.m4a")
+    ffmpeg("-i", files["wav"], "-c:a", "aac", "-aac_pns", "0", path)
+    want = AudioSegment.from_file(path)
+    ffmpeg("-i", files["wav"], "-c:a", "aac", "-aac_pns", "0", "-use_editlist", "0", path)
+    n = int(want.frame_count())
+    with_smpb(path, 1024, -(n + 1024) % 1024, n)
     whole = AudioSegment.from_file(path)
     assert close(whole, want)
     assert close(AudioSegment.from_file(path, start_second=0.9, duration=0.2), whole[900:1100])
+
+
+@pytest.mark.parametrize("front, n", [(1024, 20000), (200000, 57330)])
+def test_a_padding_tag_that_does_not_fit_goes_to_ffmpeg(files, tmp_path, no_ffmpeg, front, n):
+    # a file joined to one with the tag was cut to the length of the first
+    path = str(tmp_path / "a.m4a")
+    ffmpeg("-i", files["wav"], "-c:a", "aac", "-use_editlist", "0", path)
+    with_smpb(path, front, 0, n)
+    with pytest.raises(FileNotFoundError, match="ffmpeg"):
+        AudioSegment.from_file(path)
 
 
 @pytest.mark.skipif(not MAC, reason="ALAC goes to ffmpeg on Windows")
@@ -326,6 +371,17 @@ def test_a_file_cut_off_in_its_last_packet(files, tmp_path, monkeypatch, no_imag
         assert "ffmpeg" in str(e)
     else:
         assert got.frame_count() >= want.frame_count()
+
+
+@pytest.mark.skipif(not MAC, reason="Windows reads no caf")
+def test_a_caf_cut_off_in_its_last_packet(files, tmp_path, no_ffmpeg):
+    # it lost three whole packets too
+    path = str(tmp_path / "a.caf")
+    subprocess.run(["afconvert", "-f", "caff", "-d", "aac", files["wav"], path], check=True)
+    data = open(path, "rb").read()
+    assert len(AudioSegment.from_file(BytesIO(data))) == 1300
+    with pytest.raises(FileNotFoundError, match="ffmpeg"):
+        AudioSegment.from_file(BytesIO(data[:-10]))
 
 
 def adts_frames(data):
