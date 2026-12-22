@@ -1,6 +1,7 @@
 """What AudioSegment.writer gives: a file written a piece at a time, so a long one is never held in memory."""
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import signal
@@ -437,7 +438,8 @@ class Writer:
             elif self._seeks:
                 self._f.seek(0)  # ready to read, like export leaves it
             if self._part is not None:
-                if os.path.exists(self._path):
+                # some drives have no chmod, that is no reason to lose the audio
+                with contextlib.suppress(OSError):
                     shutil.copymode(self._path, self._part)
                 try:
                     os.replace(self._part, self._path)

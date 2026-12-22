@@ -442,6 +442,19 @@ def test_an_old_file_that_is_open_elsewhere(tmp_path, monkeypatch, code):
     assert AudioSegment.from_file(path) == sound(100) and os.listdir(tmp_path) == ["a.wav"]
 
 
+def test_a_disk_without_chmod(tmp_path, monkeypatch):
+    # a Windows drive in WSL and some network drives refuse it, that threw the finished file away
+    def refuse(*a, **kw):
+        raise PermissionError(1, "Operation not permitted")
+
+    path = tmp_path / "a.wav"
+    path.write_bytes(b"old")
+    monkeypatch.setattr("os.chmod", refuse)
+    with AudioSegment.writer(path) as out:
+        out.write(sound(100))
+    assert AudioSegment.from_file(path) == sound(100)
+
+
 def test_a_finished_file_that_cannot_be_put_in_place_is_kept(tmp_path, monkeypatch):
     def refuse(a, b):
         raise PermissionError(13, "Access is denied")
