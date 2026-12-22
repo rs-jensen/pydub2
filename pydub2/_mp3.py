@@ -29,8 +29,16 @@ MPEG = [(3, [44100, 48000, 32000], [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160
         (0, [11025, 12000, 8000], [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160])]
 
 
-# lame fills static tables the first time it is set up
-setup = threading.Lock()
+def new_locks():
+    # setup because lame fills static tables the first time it is set up, turns is for serial
+    global setup, turns
+    setup, turns = threading.Lock(), threading.Lock()
+
+
+new_locks()
+if hasattr(os, "register_at_fork"):
+    # a process forked while another thread held one would wait for it for good
+    os.register_at_fork(after_in_child=new_locks)
 
 
 @functools.lru_cache(None)
@@ -49,11 +57,10 @@ def available():
     return lib() is not None
 
 
-@functools.lru_cache(None)
 def serial():
     # a system LAME refills its shared tables in every setup while other encoders read them, so those take turns
     import pydub2_mp3
-    return contextlib.nullcontext() if getattr(pydub2_mp3, "patched", True) else threading.Lock()
+    return contextlib.nullcontext() if getattr(pydub2_mp3, "patched", True) else turns
 
 
 # the suffixes of ffmpeg's number parser, as powers of ten
