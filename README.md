@@ -92,13 +92,14 @@ pydub's memory is its Python process. The ffmpeg it starts uses another 50 MiB o
 A long file does not have to be loaded. The writer, `split_to_length` and speech detection over a stream are new in 0.3:
 
 ```python
-from pydub2 import silence
+from pydub2 import AudioSegment, silence
 
 with AudioSegment.writer("louder.flac") as out:  # written a piece at a time
     for chunk in AudioSegment.stream("long.flac"):  # one piece in memory at a time
         out.write(chunk + 3)
 
 silence.detect_speech(AudioSegment.stream("long.flac"))  # built in Silero VAD model
+seg = AudioSegment.from_file("song.wav")
 silence.split_to_length(seg, 30000)  # pieces of 30 seconds at most, cut in the pauses
 ```
 

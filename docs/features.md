@@ -1,6 +1,6 @@
 # What pydub2 adds
 
-The API is pydub's. This page is about the rest: which formats need ffmpeg, the functions pydub does not have, strict mode and the `doctor` command.
+The API is pydub's. This page is about the rest: which formats need ffmpeg, the functions pydub does not have, strict mode and the `doctor` command. In the examples `seg` and `intro` are `AudioSegment`s you have loaded, and `AudioSegment` is imported from `pydub2`.
 
 ## Formats
 
@@ -13,7 +13,8 @@ The API is pydub's. This page is about the rest: which formats need ffmpeg, the 
 | webm and matroska | built in for opus with one audio track (what browsers record), ffmpeg for the rest | built in for webm with opus and no tags, ffmpeg for the rest |
 | mp3 | built in | `pydub2-mp3` package, or ffmpeg |
 | aiff | built in for pcm, and for the aiff-c types `NONE`, `twos`, `sowt`, `fl32` and `fl64`. Every other aiff-c type (ulaw, alaw, `raw `, `in24` and so on) goes to ffmpeg | built in for 16 bit mono or stereo without tags, cover, codec, bitrate or parameters, ffmpeg for the rest |
-| m4a/aac, wma, video files | ffmpeg | ffmpeg |
+| m4a/aac | mono and stereo AAC built in on macOS and Windows, ALAC on macOS (new in 0.3), ffmpeg for the rest | ffmpeg |
+| wma, video files | ffmpeg | ffmpeg |
 
 The ffmpeg rows need ffmpeg 3.3 or newer installed. Everything marked built in works without it. That includes
 writing tags to flac, ogg and opus files and reading tags with `mediainfo`, also the id3 tags inside wav and aiff files.
@@ -45,7 +46,7 @@ chained vorbis file or an mp3 export with unusual `parameters`.
 ## New compared with pydub
 
 Read a long file piece by piece ([more](long-files.md)). `AudioSegment.stream` yields `chunk_ms` long segments and holds
-only the current one in memory. It reads wav, flac, mp3, ogg, opus, aiff and opus in webm. A file object or a named pipe is
+only the current one in memory. It reads wav, flac, mp3, ogg, opus, aiff and opus in webm, and m4a and aac on macOS and Windows. A file object or a named pipe is
 read whole first.
 
 ```python
@@ -85,11 +86,14 @@ import pydub2
 seg.export("out.mp3", format="mp3", tags=pydub2.read_tags("song.wav"), cover=pydub2.read_cover("song.wav"))
 ```
 
+`read_tags` of an m4a needs ffmpeg, also where the audio loads without it.
+
 Join files into an audiobook with a chapter for each, new in 0.3. A chapter is `(start_ms, end_ms, title)`. `writer` reads the
-list when the file is closed, so append to it while you write:
+list when the file is closed, so append to it while you write. Writing m4b needs ffmpeg:
 
 ```python
 import pydub2
+from pydub2 import AudioSegment
 chapters, at = [], 0
 with AudioSegment.writer("book.m4b", chapters=chapters) as out:
     for name in ["song.wav", "long.flac"]:
@@ -128,6 +132,12 @@ integer type. `from_numpy` takes an int8, int16 or int32 array, or floats betwee
 ```python
 x = seg.to_numpy()
 seg2 = AudioSegment.from_numpy(x, seg.frame_rate)
+```
+
+Write 24 bit wav with `codec`. 24 bit audio is held as 32 bit, so without it you get a 32 bit file:
+
+```python
+seg.export("out.wav", format="wav", codec="pcm_s24le")
 ```
 
 Read the stream info of a file with `mediainfo`. For wav, flac, ogg, opus and mp3 this works

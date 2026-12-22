@@ -77,7 +77,7 @@ This works with no ffmpeg on `PATH`. Without the encoder package and without ffm
 
 ## ffmpeg and AudioSegment.converter
 
-pydub2 reads wav, flac, ogg, opus, mp3, aiff and opus in webm without ffmpeg, and writes wav, flac, ogg, opus, webm with opus (no tags) and 16 bit mono or stereo aiff (no tags, cover, codec or parameters) without it. Everything else still goes to ffmpeg: m4a and aac, wma, video files, aiff-c files of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`, and mp3 writing if you did not install the encoder package. pydub2 never needs ffprobe to read a file. It asks ffmpeg when it must.
+pydub2 reads wav, flac, ogg, opus, mp3, aiff and opus in webm without ffmpeg, and writes wav, flac, ogg, opus, webm with opus (no tags) and 16 bit mono or stereo aiff (no tags, cover, codec or parameters) without it. On macOS and Windows it also reads AAC in m4a and aac files (new in 0.3). Everything else still goes to ffmpeg: other m4a and aac reading and all m4a and aac writing, wma, video files, aiff-c files of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`, and mp3 writing if you did not install the encoder package. pydub2 never needs ffprobe to read a file. It asks ffmpeg when it must.
 
 `AudioSegment.converter` is still there. Set it to a full path when ffmpeg is not on `PATH`:
 
