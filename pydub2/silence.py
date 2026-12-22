@@ -166,11 +166,15 @@ def detect_speech(audio_segment: Union[AudioSegment, Iterable[AudioSegment]], th
     """
     if hasattr(audio_segment, "raw_data"):
         seg = cast("AudioSegment", audio_segment)
+        if not seg.raw_data:
+            return []  # AudioSegment.empty() has a rate of 1
         rate = check_rate(seg.frame_rate, "detect speech")
         return _pydub2.detect_speech(seg.raw_data, rate, seg.channels, seg.sample_width,
                                      threshold, min_speech_len, min_silence_len)
     speech, kind = None, None
     for seg in audio_segment:
+        if not seg.raw_data:
+            continue
         if speech is None:
             kind = (check_rate(seg.frame_rate, "detect speech"), seg.channels, seg.sample_width)
             speech = _pydub2.Speech(*kind)
@@ -206,6 +210,9 @@ def split_on_speech(audio_segment: _S, keep_silence: Union[int, bool] = 100, thr
         max_len = operator.index(max_len)
         if max_len < 1:
             raise ValueError("max_len has to be 1 or more")
+    if not hasattr(audio_segment, "raw_data"):
+        raise TypeError("split_on_speech takes an AudioSegment and not %s, only detect_speech takes the pieces of a stream"
+                        % type(audio_segment).__name__)
     output = detect_speech(audio_segment, threshold, min_speech_len, min_silence_len)
     return _cut_ranges(audio_segment, output, keep_silence, return_ranges, max_len)
 

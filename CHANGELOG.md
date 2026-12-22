@@ -42,6 +42,7 @@ What changed in each release.
 - `apply_gain` with an infinite gain keeps silence silent, so `seg.apply_gain(-20 - seg.dBFS)` works on a silent segment. It raised `not a number`.
 - `fade(to_gain=-6)` without both `start` and `end` works as the docstring says. It raised `TypeError`, like pydub.
 - `set_channels(1)` of 3 or more channels at negative full scale raised `OverflowError`, like pydub.
+- `detect_speech` and `split_on_speech` give `[]` for `AudioSegment.empty()`. They raised `RuntimeError`.
 - `scipy_effects`: the three filters raised on empty audio, and `eq` with one channel raised unless the length was a whole number of ms.
 - `AudioSegment(data=...)` reads a wav with an odd sized chunk before the data. It raised `CouldntDecodeError`, like pydub.
 - `stream` reads a wav above 384 kHz.

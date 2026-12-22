@@ -111,3 +111,20 @@ def test_stream_gives_the_ranges_of_the_whole():
     assert silence.detect_speech(iter([])) == []
     with pytest.raises(ValueError, match="differ"):
         silence.detect_speech([seg, seg.set_frame_rate(8000)])
+
+
+def test_no_audio():
+    from pydub2 import AudioSegment, silence
+    seg = AudioSegment((talk(2) * 32767).astype("<i2").tobytes(), sample_width=2, frame_rate=rate, channels=1)
+    empty = AudioSegment.empty()
+    assert silence.detect_speech(empty) == silence.split_on_speech(empty) == silence.split_on_speech(empty, max_len=1000) == []
+    assert silence.detect_speech([empty, seg, empty]) == silence.detect_speech(seg) != []
+
+
+def test_split_on_speech_refuses_the_pieces_of_a_stream():
+    import pytest
+    from pydub2 import AudioSegment, silence
+    seg = AudioSegment.silent(1000)
+    for pieces in ([seg, seg], iter([seg]), "a.wav"):
+        with pytest.raises(TypeError, match="takes an AudioSegment"):
+            silence.split_on_speech(pieces)
