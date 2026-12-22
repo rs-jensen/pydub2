@@ -437,10 +437,17 @@ class Writer:
                     shutil.copymode(self._path, self._part)
                 try:
                     os.replace(self._part, self._path)
-                except PermissionError:
-                    # Windows, while another program has the old file open. Writing into it works then, as export does
-                    shutil.copyfile(self._part, self._path)
-                    os.unlink(self._part)
+                except OSError:
+                    # Windows, while another program has the old file open, or a file mounted by itself in a container.
+                    # Writing into it works then, as export does. All the audio is in part, so that stays when it does not
+                    if not os.path.exists(self._part):
+                        raise
+                    part, self._part = self._part, None
+                    try:
+                        shutil.copyfile(part, self._path)
+                    except OSError as e:
+                        raise OSError(e.errno, "%s, the finished file is kept as %s" % (e.strerror, part), self._path)
+                    os.unlink(part)
                 self._part = None
             self._f = None
         except BaseException as e:
