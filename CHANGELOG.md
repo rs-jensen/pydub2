@@ -6,47 +6,45 @@ What changed in each release.
 
 ### Added
 
-- Wheels for 32 bit Windows, and for 32 bit arm Linux (armv7, like Raspberry Pi OS) from Python 3.11. A Pyodide wheel, for Python in the browser, comes with the GitHub release: there pydub2 reads wav, flac, ogg, opus and mp3 and writes all of them but mp3, without ffmpeg.
-- `AudioSegment.writer(path)` writes a file a segment at a time in constant memory, the other half of `stream`. wav, flac, ogg, opus and mp3 are built in, the rest goes to ffmpeg through a pipe. An error leaves the file that was there as it was.
+- m4a, m4b, mp4 and aac (AAC, mono and stereo) load without ffmpeg on macOS and Windows, ALAC and caf too on macOS. HE-AAC still needs ffmpeg.
+  With ffmpeg installed, `from_file` uses it as before. On macOS, ALAC gives exactly the encoded samples and AAC is within 1 for most files.
+- `AudioSegment.writer(path)` writes a file a segment at a time in constant memory, the other half of `stream`.
+  wav, flac, ogg, opus and mp3 are built in, the rest goes to ffmpeg. An error leaves the old file as it was.
 - `silence.split_to_length(seg, max_len, min_len)` cuts audio into pieces of a limited length at the quietest places, and nothing is left out.
-- `silence.split_on_speech(seg, max_len=30000)` packs the speech into pieces of at most that many ms, for speech-to-text. Long silence between the pieces is left out.
+- `silence.split_on_speech(seg, max_len=30000)` packs the speech into pieces of at most that many ms, for speech-to-text.
+- `silence.detect_speech` also takes the pieces of `AudioSegment.stream(path)`, so a recording of any length is gone through in little memory.
+- `read_tags` and `mediainfo` read m4a, m4b and mp4 files without ffmpeg, with the tags ffprobe gives.
+- `pydub2.read_cover(path)` gives the cover picture of a file, and `export` takes those bytes as `cover`, also for m4a, m4b and mp4.
+- `pydub2.read_chapters(path)` gives the chapters of an mp3, m4a, m4b or mp4 file, and `export` and `writer` write them with `chapters`.
 - `append(seg, crossfade, equal_power=True)` keeps the loudness even through the crossfade.
 - `seg.bass(gain_db, freq)` and `seg.treble(gain_db, freq)`.
-- `pydub2.read_cover(path)` gives the cover picture of a file, and `export` takes those bytes as `cover`. m4a, m4b and mp4 can get a cover too, where pydub only allows mp3.
-- `read_tags` and `mediainfo` read m4a, m4b and mp4 files without ffmpeg, with the tags ffprobe gives.
-- `pydub2.read_chapters(path)` gives the chapters of an mp3, m4a, m4b or mp4 file, and `export` and `writer` write them with `chapters`. With `writer` the list can grow while the file is written.
-- `export("book.m4b")` and `export("book.mp4")` without a `format` write m4b and mp4, where they wrote mp3 data.
-- `silence.detect_speech` also takes the pieces of `AudioSegment.stream(path)`, so a recording of any length is gone through in little memory. The ranges are the same as on the whole file.
-- On macOS without ffmpeg, m4a, m4b, mp4, aac and caf (AAC and ALAC, mono and stereo) are read with the decoders macOS has, and `stream` reads them there with or without ffmpeg. ALAC gives exactly the samples that were encoded, AAC within 1 of it for most files. An aac file with an id3 tag in front loads too. HE-AAC still needs ffmpeg. With ffmpeg, `from_file` still uses it, as its AAC decoder gives the same bytes on every load.
-- Windows without ffmpeg reads AAC in m4a, m4b, mp4 and aac files too, mono and stereo, with the decoder in Media Foundation. ALAC and HE-AAC still need ffmpeg there.
+- Wheels for 32 bit Windows and for 32 bit arm Linux (armv7) from Python 3.11. A Pyodide wheel comes with the GitHub release.
 
 ### Changed
 
-- An export through ffmpeg no longer holds a second copy of the audio: the samples go to ffmpeg in a file as they are, like in pydub. 10 minutes of stereo to mp3 peaked at 232 MB and now 132 MB.
-- `import pydub2` in a fresh process takes less time than `import pydub` (15 against 22 ms on an M2 Pro): subprocess, tempfile, logging, json and the other slow standard modules are imported when they are first used. In a program that has already imported those, pydub2 takes 3 to 4 ms more than pydub, which is the loading of its C++ core.
-- `python -m pydub2 doctor --scan` no longer lists `except audioop.error`, `except wave.Error` or a `codec` that `export` handles itself.
-- What pydub raises as `audioop.error` or `wave.Error` is now `pydub2.exceptions.AudioopError`, which is all three of `ValueError`, `wave.Error` and `audioop.error`, so `except audioop.error` keeps working.
-- The generators (`Sine`, `Square`, `Pulse`, `Sawtooth`, `Triangle`, `WhiteNoise`) make their samples in C++, ten times as fast as in pydub, with the same samples and the same random numbers used.
-- Reading `_data` costs about half of what a property costs, which most calls do at least once.
-- Fades up to 100 ms and crossfades are 15 to 20 times as fast, `speedup` takes a hundredth of the time it takes in pydub, and `overlay` a tenth of what it took here. The samples are the same.
+- `export("book.m4b")` and `export("book.mp4")` without a `format` write m4b and mp4, where they wrote mp3 data.
+- What pydub raises as `audioop.error` or `wave.Error` is now `pydub2.exceptions.AudioopError`, so `except audioop.error` and `except wave.Error` catch it.
+  `python -m pydub2 doctor --scan` no longer lists those, or a `codec` that `export` handles itself.
+- An export through ffmpeg no longer holds a second copy of the audio. 10 minutes of stereo to mp3 peaked at 232 MB and now 132 MB.
+- Faster, with the same samples: the generators are ten times as fast as in pydub, fades up to 100 ms and crossfades 15 to 20 times as fast,
+  `speedup` takes a hundredth of the time it takes in pydub, and `overlay` a tenth of what it took here.
+- `import pydub2` in a fresh process takes less time than `import pydub` (15 against 22 ms on an M2 Pro).
+  Where the slow standard modules are imported already, pydub2 takes 3 to 4 ms more than pydub.
 
 ### Fixed
 
-- AC-3 and DTS stored in a wav that calls itself 16 bit pcm, raw or as S/PDIF, loaded as full scale noise from a file object or a path without `.wav`. ffmpeg reads them now, when they show in the first 8 KB of the data. A `.wav` path is still read as pcm, like in pydub.
-- An RF64 file whose RIFF size is filled in, and a wav behind an ID3 tag, load without ffmpeg.
-- mp3 from iTunes kept the encoder padding, so the audio started 12 ms late and ran long compared with ffmpeg 9.1. The `iTunSMPB` comment is read now.
-- A flac whose sample rate or channel count changes on the way was cut short or played at the wrong speed. It goes to ffmpeg now.
-- A flac with an id3v2 tag in front needed ffmpeg to load, and `stream` refused it.
-- `stream` reads a wav above 384 kHz, as `from_file` does.
-- A caf or m4a whose packet table claims far more audio than the file holds no longer makes the reader ask for room for all of it. Found by fuzzing.
-- `AudioSegment(data=...)` reads a wav with a chunk of odd size and its pad byte before the data, where it raised `CouldntDecodeError` like pydub.
-- `set_channels(1)` of 3 or more channels at negative full scale gives full scale, where it raised `OverflowError` like pydub.
-- `fade(to_gain=-6)` without `start` or `end`, or with only one of them, fades from the start or to the end of the segment as the docstring says, where it raised `TypeError` like pydub.
-- `low_pass_filter`, `high_pass_filter` and `band_pass_filter` of `scipy_effects` give empty audio back, where they raised `ValueError` like pydub.
-- `apply_gain` with an infinite gain keeps silence silent, so the common `seg.apply_gain(-20 - seg.dBFS)` works on a silent segment like in pydub. It raised `not a number`.
-- `scipy_effects.eq` with one channel (`L`, `R`, `M` or `S`) takes audio of any length. It raised `ValueError` unless the length was a whole number of ms.
+- AC-3 and DTS in a wav that says it is 16 bit pcm loaded as full scale noise from a file object or a path without `.wav`. ffmpeg reads them now, when they show in the first 8 KB.
 - Audio over 4 GB that comes through ffmpeg loads, like an m4b of 7 hours in stereo. It raised `struct.error`.
-- 24 bit flac or alac in mka or m4a whose track is marked as default loads with all 24 bits, where it was cut to 16. pydub raises `Unknown encoder 'pcm_s0le'` on such a file.
+- mp3 from iTunes started 12 ms late and ran long compared with ffmpeg 9.1.
+- A flac whose sample rate or channel count changes on the way was cut short or played at the wrong speed. It goes to ffmpeg now.
+- A flac behind an id3v2 tag, a wav behind an ID3 tag and an RF64 file with its RIFF size filled in load without ffmpeg.
+- 24 bit flac or alac in mka or m4a marked as the default track was cut to 16 bit.
+- `apply_gain` with an infinite gain keeps silence silent, so `seg.apply_gain(-20 - seg.dBFS)` works on a silent segment. It raised `not a number`.
+- `fade(to_gain=-6)` without both `start` and `end` works as the docstring says. It raised `TypeError`, like pydub.
+- `set_channels(1)` of 3 or more channels at negative full scale raised `OverflowError`, like pydub.
+- `scipy_effects`: the three filters raised on empty audio, and `eq` with one channel raised unless the length was a whole number of ms.
+- `AudioSegment(data=...)` reads a wav with an odd sized chunk before the data. It raised `CouldntDecodeError`, like pydub.
+- `stream` reads a wav above 384 kHz.
 
 ## [0.2.1] - 2026-12-21
 
