@@ -124,3 +124,12 @@ def test_third_party_versions_match_the_build():
         parts = [re.search(r"#define %s_VERSION_%s\s+(\d+)" % (prefix, part), text).group(1)
                  for part in ("MAJOR", "MINOR", "(?:REVISION|PATCH)")]
         assert ".".join(parts) == have[name], name
+
+
+def test_wheel_halves_are_the_build_list():
+    if not (ROOT / ".github").exists():
+        pytest.skip("not in the sdist")
+    text = (ROOT / ".github/workflows/wheels.yml").read_text(encoding="utf-8")
+    halves = " ".join(re.search(r"part == 1 && '([^']+)' \|\| '([^']+)'", text).groups())
+    build = re.search(r'^build = "([^"]+)"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M).group(1)
+    assert halves.split() == build.split()
