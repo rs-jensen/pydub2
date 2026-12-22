@@ -394,3 +394,14 @@ def test_an_old_file_that_is_open_elsewhere(tmp_path, monkeypatch):
     with AudioSegment.writer(path) as out:
         out.write(sound(100))
     assert AudioSegment.from_file(path) == sound(100) and os.listdir(tmp_path) == ["a.wav"]
+
+
+def test_close_from_inside_a_write_is_refused():
+    # a signal handler that closed the writer ran in the middle of the encoder, which then waited for itself for good
+    class Out(io.BytesIO):
+        def write(self, data):
+            w.close()
+
+    w = AudioSegment.writer(Out(), "flac")
+    with pytest.raises(ValueError, match="in the middle of its own write"):
+        w.write(sound(100))
