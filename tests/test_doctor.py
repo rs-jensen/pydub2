@@ -54,7 +54,7 @@ def test_report_without_ffmpeg(capsys, noffmpeg, monkeypatch):
     assert code == 0 and r["ffmpeg"] is None
     assert 'pip install "pydub2[ffmpeg]"' in [f["run"] for f in r["fixes"]]
     code, out = run(capsys)
-    assert "ffmpeg: none found" in out and ('missing, %s and video files: pip install "pydub2[ffmpeg]"' % ("wma" if sys.platform in ("darwin", "win32") else "m4a, aac, wma")) in out
+    assert "ffmpeg: none found" in out and ('missing, %s and video files: pip install "pydub2[ffmpeg]"' % ("HE-AAC, wma" if sys.platform in ("darwin", "win32") else "m4a, aac, wma")) in out
     monkeypatch.setattr(pydub2, "strict", True)
     code, out = run(capsys, "--json")
     assert code == 1 and json.loads(out)["strict"] is True

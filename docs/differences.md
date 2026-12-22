@@ -27,7 +27,7 @@ Without ffmpeg, macOS and Windows read m4a, m4b, mp4 and aac files with the deco
 - Also needs ffmpeg on Windows: ALAC, aac files of 24000 Hz or less, an m4a at those rates unless its header says it is not HE-AAC (ffmpeg writes that, Apple does not), and an m4a whose times do not fit its edit list. The N editions and Server Core have no decoder, everything goes to ffmpeg there.
 - Samples and length: ALAC gives exactly the samples that were encoded (ffmpeg 8 shifts them). AAC is within 1 for most files. Where the encoder filled quiet bands with noise, as ffmpeg's does for noisy sound, each decoder makes its own noise, and the difference can be large. An m4a has the length its edit list gives, ffmpeg before 8 adds the padding of the last packet (up to 1024 samples).
 - In a video whose sound starts later than the picture, `start_second` counts from the start of the sound, as in `from_file(file)[start:]`. ffmpeg counts from the start of the picture.
-- On macOS, a process forked from one that has threads can only read these when pydub2 was imported before the fork, else it crashes. `spawn`, the default of `multiprocessing` there, does not fork.
+- On macOS, a forked process needs ffmpeg for these, as Apple's decoder can crash after a fork. That goes for `multiprocessing` with `fork`. Its default there, `spawn`, is fine. Import pydub2 before the fork, else it cannot tell.
 - `mediainfo` of aac and caf files still asks ffprobe.
 
 ### Unusual wav files
