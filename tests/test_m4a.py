@@ -142,3 +142,18 @@ def test_aac_with_junk_in_the_middle_is_not_cut_short(files, no_ffmpeg):
     # a cut last frame and a tag at the end are no damage
     for end in (data + b"TAG" + bytes(125), data[:-5]):
         assert 0 <= whole - len(AudioSegment.from_file(__import__("io").BytesIO(end), format="aac")) < 25
+
+
+@pytest.mark.parametrize("args", [["-use_editlist", "0"], ["-movflags", "+frag_keyframe+empty_moov"]])
+def test_m4a_without_an_edit_list_keeps_its_start(files, tmp_path, monkeypatch, no_imageio_ffmpeg, args):
+    # AudioToolbox makes up 2112 frames to leave out
+    path = str(tmp_path / "a.m4a")
+    subprocess.run(["ffmpeg", "-v", "error", "-i", files["wav"], "-c:a", "aac", "-aac_pns", "0", *args, path], check=True, timeout=60)
+    want = ffmpeg_reads(path).get_array_of_samples()
+    monkeypatch.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")
+    whole = AudioSegment.from_file(path)
+    got = whole.get_array_of_samples()
+    # the padding of the last packet can be there or not
+    assert abs(len(got) - len(want)) <= 2 * 1024 and max(abs(x - y) for x, y in zip(got, want)) <= 1
+    assert close(AudioSegment.from_file(path, start_second=0.4, duration=0.5), whole[400:900])
+    assert close(whole._spawn(b"".join(c.raw_data for c in AudioSegment.stream(path, 300))), whole)

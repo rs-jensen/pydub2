@@ -1758,189 +1758,6 @@ struct Webm : Dec {
 };
 
 #if defined(__APPLE__) || defined(_WIN32)
-// the length of the ADTS frame that starts here, 0 when none does
-static size_t adts(const uint8_t *p, size_t left) {
-    size_t n = left >= 7 && p[0] == 0xff && (p[1] & 0xf6) == 0xf0 ? (size_t)(p[3] & 3) << 11 | (size_t)p[4] << 3 | p[5] >> 5 : 0;
-    return n < 7 ? 0 : n;
-}
-
-// the blocks of 1024 frames in an aac (ADTS) file, counted from its headers with the junk between them left out, and the
-// rate the first one gives. Media Foundation guesses the length and AudioToolbox stops at junk
-static uint64_t adts_blocks(Input *in, int *rate) {
-    static const int rates[16] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
-    const size_t most = 8191 + 7; // the longest frame and the header after it
-    std::vector<uint8_t> b;
-    uint64_t at = 0, n = 0, i = 0;
-    bool sync = false;
-    *rate = 0;
-    while (i < in->len) {
-        if (i + most > at + b.size() && at + b.size() < in->len) {
-            b.resize(1 << 16);
-            at = i;
-            b.resize(seek_to(in, i) ? in_read(in, b.data(), b.size()) : 0);
-            if (b.empty()) {
-                break;
-            }
-        }
-        const uint8_t *p = b.data() + (i - at);
-        size_t left = b.size() - (size_t)(i - at), k = adts(p, left);
-        if (!i && left >= 10 && !memcmp(p, "ID3", 3)) {
-            i = 10 + ((uint64_t)(p[6] & 127) << 21 | (p[7] & 127) << 14 | (p[8] & 127) << 7 | (p[9] & 127));
-            b.clear();
-            at = 0;
-        } else if (k && (sync || k >= left || adts(p + k, left - k))) {
-            // out of step it takes two in a row, two bytes that look like a header can be anywhere
-            n += (p[6] & 3) + 1;
-            *rate = *rate ? *rate : rates[p[2] >> 2 & 15];
-            sync = true;
-            i += k;
-        } else {
-            sync = false;
-            i++;
-        }
-    }
-    return n;
-}
-#endif
-
-#ifdef __APPLE__
-// m4a, mp4, aac and caf through AudioToolbox, which comes with macOS. Gapless like ffmpeg, AAC within 1 LSB of it and
-// ALAC the same bits. Elsewhere these go to ffmpeg
-struct Apple : Dec {
-    AudioFileID file = NULL;
-    ExtAudioFileRef ext = NULL;
-    // AAC as 32 bit, rounded to 16 here. It is within 1 of ffmpeg like the float output, and the float output changes
-    // in its last bits from run to run. ALAC comes as the integers it holds
-    bool aac = true;
-
-    ~Apple() {
-        if (ext) {
-            ExtAudioFileDispose(ext);
-        }
-        if (file) {
-            AudioFileClose(file);
-        }
-    }
-
-    static OSStatus at(void *u, SInt64 pos, UInt32 n, void *out, UInt32 *got) {
-        Input *in = (Input *)u;
-        *got = pos >= 0 && seek_to(in, (uint64_t)pos) ? (UInt32)in_read(in, out, n) : 0;
-        return noErr;
-    }
-
-    static SInt64 size(void *u) {
-        return (SInt64)((Input *)u)->len;
-    }
-
-    // AudioToolbox stops at the first junk between two ADTS frames as if the file ended there. True when frames follow
-    bool stopped() {
-        AudioFileTypeID type = 0;
-        UInt32 n = sizeof(type);
-        if (AudioFileGetProperty(file, kAudioFilePropertyFileFormat, &n, &type) || type != kAudioFileAAC_ADTSType) {
-            return false;
-        }
-        UInt64 count = 0;
-        n = sizeof(count);
-        int r;
-        // a last frame that is cut is one more
-        return !AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &n, &count) && adts_blocks(&in, &r) > count + 1;
-    }
-
-    void init() {
-        AudioStreamBasicDescription f{};
-        UInt32 n = sizeof(f);
-        SInt64 count = 0;
-        UInt32 m = sizeof(count);
-        if (AudioFileOpenWithCallbacks(&in, at, NULL, size, NULL, 0, &file) || ExtAudioFileWrapAudioFileID(file, false, &ext) ||
-            ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileDataFormat, &n, &f) ||
-            ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileLengthFrames, &m, &count) || count < 0 || stopped()) {
-            fail();
-        }
-        // shortcut: more than two channels go to ffmpeg, which puts them in wav order. Reorder here to keep them
-        if (f.mChannelsPerFrame < 1 || f.mChannelsPerFrame > 2 || !(f.mSampleRate >= 1 && f.mSampleRate < 2147483648.0)) {
-            fail();
-        }
-        if (f.mFormatID == kAudioFormatAppleLossless) {
-            static const size_t depth[] = {0, 16, 20, 24, 32};
-            size_t bits = f.mFormatFlags >= 1 && f.mFormatFlags <= 4 ? depth[f.mFormatFlags] : 0;
-            width = bits == 16 ? 2 : 4;
-            aac = false;
-            if (!bits) {
-                fail();
-            }
-        } else if (f.mFormatID != kAudioFormatMPEG4AAC && f.mFormatID != kAudioFormatMPEG4AAC_HE &&
-                   f.mFormatID != kAudioFormatMPEG4AAC_HE_V2) {
-            // mp3 in these is left to ffmpeg, Apple's mp3 decoder never returns on some damaged files
-            fail();
-        }
-        channels = f.mChannelsPerFrame;
-        rate = (int)f.mSampleRate;
-        width = aac ? 2 : width;
-        AudioStreamBasicDescription c{};
-        c.mSampleRate = f.mSampleRate;
-        c.mFormatID = kAudioFormatLinearPCM;
-        c.mChannelsPerFrame = f.mChannelsPerFrame;
-        c.mFramesPerPacket = 1;
-        // 24 bit comes as 32 with a zero low byte, like ffmpeg gives it
-        c.mBitsPerChannel = aac ? 32 : (UInt32)width * 8;
-        c.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
-        c.mBytesPerFrame = c.mBytesPerPacket = c.mBitsPerChannel / 8 * c.mChannelsPerFrame;
-        if (ExtAudioFileSetProperty(ext, kExtAudioFileProperty_ClientDataFormat, sizeof(c), &c)) {
-            fail();
-        }
-        frames = (uint64_t)count;
-        // the frame count comes from the packet table, which a damaged file can make up
-        exact = plausible(frames, channels * width, in.len, aac ? 64 : 20);
-    }
-
-    size_t read(char *out, size_t n) {
-        size_t done = 0, in_frame = (aac ? 4 : width) * channels;
-        std::vector<char> tmp(4096 * in_frame);
-        while (done < n) {
-            AudioBufferList list;
-            list.mNumberBuffers = 1;
-            list.mBuffers[0].mNumberChannels = (UInt32)channels;
-            list.mBuffers[0].mDataByteSize = (UInt32)tmp.size();
-            list.mBuffers[0].mData = tmp.data();
-            UInt32 k = (UInt32)std::min<size_t>(n - done, 4096);
-            if (ExtAudioFileRead(ext, &k, &list)) {
-                fail();
-            }
-            if (!k) {
-                break;
-            }
-            char *o = out + done * channels * width;
-            if (aac) {
-                for (size_t i = 0; i < k * channels; i++) {
-                    int32_t v;
-                    memcpy(&v, &tmp[i * 4], 4);
-                    int16_t r = (int16_t)std::min(32767L, lrint(v / 65536.0));
-                    memcpy(o + i * 2, &r, 2);
-                }
-            } else {
-                memcpy(o, tmp.data(), k * in_frame);
-            }
-            done += k;
-        }
-        return done * channels * width;
-    }
-
-    void seek(uint64_t to) {
-        // from a few packets early, so the decoder has settled where the read starts, as in a read from the start
-        to = std::min(to, frames);
-        uint64_t from = to - std::min<uint64_t>(to, 4096);
-        if (ExtAudioFileSeek(ext, (SInt64)from)) {
-            fail();
-        }
-        std::vector<char> skip((size_t)(to - from) * channels * width + 1);
-        if (read(skip.data(), (size_t)(to - from)) != (size_t)(to - from) * channels * width) {
-            fail();
-        }
-    }
-};
-#endif
-
-#ifdef _WIN32
 struct Box {
     uint64_t body, end;
 };
@@ -2035,6 +1852,217 @@ static bool mp4_edit(Input *in, double *skip, double *len) {
     return false;
 }
 
+// the length of the ADTS frame that starts here, 0 when none does
+static size_t adts(const uint8_t *p, size_t left) {
+    size_t n = left >= 7 && p[0] == 0xff && (p[1] & 0xf6) == 0xf0 ? (size_t)(p[3] & 3) << 11 | (size_t)p[4] << 3 | p[5] >> 5 : 0;
+    return n < 7 ? 0 : n;
+}
+
+// the blocks of 1024 frames in an aac (ADTS) file, counted from its headers with the junk between them left out, and the
+// rate the first one gives. Media Foundation guesses the length and AudioToolbox stops at junk
+static uint64_t adts_blocks(Input *in, int *rate) {
+    static const int rates[16] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
+    const size_t most = 8191 + 7; // the longest frame and the header after it
+    std::vector<uint8_t> b;
+    uint64_t at = 0, n = 0, i = 0;
+    bool sync = false;
+    *rate = 0;
+    while (i < in->len) {
+        if (i + most > at + b.size() && at + b.size() < in->len) {
+            b.resize(1 << 16);
+            at = i;
+            b.resize(seek_to(in, i) ? in_read(in, b.data(), b.size()) : 0);
+            if (b.empty()) {
+                break;
+            }
+        }
+        const uint8_t *p = b.data() + (i - at);
+        size_t left = b.size() - (size_t)(i - at), k = adts(p, left);
+        if (!i && left >= 10 && !memcmp(p, "ID3", 3)) {
+            i = 10 + ((uint64_t)(p[6] & 127) << 21 | (p[7] & 127) << 14 | (p[8] & 127) << 7 | (p[9] & 127));
+            b.clear();
+            at = 0;
+        } else if (k && (sync || k >= left || adts(p + k, left - k))) {
+            // out of step it takes two in a row, two bytes that look like a header can be anywhere
+            n += (p[6] & 3) + 1;
+            *rate = *rate ? *rate : rates[p[2] >> 2 & 15];
+            sync = true;
+            i += k;
+        } else {
+            sync = false;
+            i++;
+        }
+    }
+    return n;
+}
+#endif
+
+#ifdef __APPLE__
+// m4a, mp4, aac and caf through AudioToolbox, which comes with macOS. Gapless like ffmpeg, AAC within 1 LSB of it and
+// ALAC the same bits. Elsewhere these go to ffmpeg
+struct Apple : Dec {
+    AudioFileID file = NULL;
+    ExtAudioFileRef ext = NULL;
+    // AAC as 32 bit, rounded to 16 here. It is within 1 of ffmpeg like the float output, and the float output changes
+    // in its last bits from run to run. ALAC comes as the integers it holds
+    bool aac = true;
+
+    ~Apple() {
+        if (ext) {
+            ExtAudioFileDispose(ext);
+        }
+        if (file) {
+            AudioFileClose(file);
+        }
+    }
+
+    static OSStatus at(void *u, SInt64 pos, UInt32 n, void *out, UInt32 *got) {
+        Input *in = (Input *)u;
+        *got = pos >= 0 && seek_to(in, (uint64_t)pos) ? (UInt32)in_read(in, out, n) : 0;
+        return noErr;
+    }
+
+    static SInt64 size(void *u) {
+        return (SInt64)((Input *)u)->len;
+    }
+
+    // AudioToolbox stops at the first junk between two ADTS frames as if the file ended there. True when frames follow
+    bool stopped() {
+        AudioFileTypeID type = 0;
+        UInt32 n = sizeof(type);
+        if (AudioFileGetProperty(file, kAudioFilePropertyFileFormat, &n, &type) || type != kAudioFileAAC_ADTSType) {
+            return false;
+        }
+        UInt64 count = 0;
+        n = sizeof(count);
+        int r;
+        // a last frame that is cut is one more
+        return !AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &n, &count) && adts_blocks(&in, &r) > count + 1;
+    }
+
+    // For an m4a that does not say how many frames to leave out at the start, AudioToolbox makes up 2112 and sound goes
+    // missing. Then all of it is read, like ffmpeg does
+    void keep_start(const AudioStreamBasicDescription &f, SInt64 *count) {
+        AudioFileTypeID type = 0;
+        AudioFilePacketTableInfo t{};
+        UInt64 packets = 0;
+        UInt32 a = sizeof(type), b = sizeof(t), c = sizeof(packets);
+        double skip, len;
+        if (AudioFileGetProperty(file, kAudioFilePropertyFileFormat, &a, &type) || type == kAudioFileAAC_ADTSType ||
+            type == kAudioFileCAFType || AudioFileGetProperty(file, kAudioFilePropertyPacketTableInfo, &b, &t) ||
+            AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &c, &packets) || packets > (UInt64)1 << 40) {
+            return;
+        }
+        // shortcut: an iTunSMPB tag with no padding at the end looks the same, it keeps its priming. Read the tag to tell
+        SInt64 all = (SInt64)(packets * f.mFramesPerPacket);
+        if (t.mPrimingFrames <= 0 || t.mRemainderFrames || t.mNumberValidFrames + t.mPrimingFrames != all || mp4_edit(&in, &skip, &len)) {
+            return;
+        }
+        t.mNumberValidFrames = all;
+        t.mPrimingFrames = 0;
+        if (!ExtAudioFileSetProperty(ext, kExtAudioFileProperty_PacketTable, sizeof(t), &t)) {
+            *count = all;
+        }
+    }
+
+    void init() {
+        AudioStreamBasicDescription f{};
+        UInt32 n = sizeof(f);
+        SInt64 count = 0;
+        UInt32 m = sizeof(count);
+        if (AudioFileOpenWithCallbacks(&in, at, NULL, size, NULL, 0, &file) || ExtAudioFileWrapAudioFileID(file, false, &ext) ||
+            ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileDataFormat, &n, &f) ||
+            ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileLengthFrames, &m, &count) || count < 0 || stopped()) {
+            fail();
+        }
+        // shortcut: more than two channels go to ffmpeg, which puts them in wav order. Reorder here to keep them
+        if (f.mChannelsPerFrame < 1 || f.mChannelsPerFrame > 2 || !(f.mSampleRate >= 1 && f.mSampleRate < 2147483648.0)) {
+            fail();
+        }
+        if (f.mFormatID == kAudioFormatAppleLossless) {
+            static const size_t depth[] = {0, 16, 20, 24, 32};
+            size_t bits = f.mFormatFlags >= 1 && f.mFormatFlags <= 4 ? depth[f.mFormatFlags] : 0;
+            width = bits == 16 ? 2 : 4;
+            aac = false;
+            if (!bits) {
+                fail();
+            }
+        } else if (f.mFormatID != kAudioFormatMPEG4AAC && f.mFormatID != kAudioFormatMPEG4AAC_HE &&
+                   f.mFormatID != kAudioFormatMPEG4AAC_HE_V2) {
+            // mp3 in these is left to ffmpeg, Apple's mp3 decoder never returns on some damaged files
+            fail();
+        }
+        channels = f.mChannelsPerFrame;
+        rate = (int)f.mSampleRate;
+        width = aac ? 2 : width;
+        if (aac) {
+            keep_start(f, &count);
+        }
+        AudioStreamBasicDescription c{};
+        c.mSampleRate = f.mSampleRate;
+        c.mFormatID = kAudioFormatLinearPCM;
+        c.mChannelsPerFrame = f.mChannelsPerFrame;
+        c.mFramesPerPacket = 1;
+        // 24 bit comes as 32 with a zero low byte, like ffmpeg gives it
+        c.mBitsPerChannel = aac ? 32 : (UInt32)width * 8;
+        c.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+        c.mBytesPerFrame = c.mBytesPerPacket = c.mBitsPerChannel / 8 * c.mChannelsPerFrame;
+        if (ExtAudioFileSetProperty(ext, kExtAudioFileProperty_ClientDataFormat, sizeof(c), &c)) {
+            fail();
+        }
+        frames = (uint64_t)count;
+        // the frame count comes from the packet table, which a damaged file can make up
+        exact = plausible(frames, channels * width, in.len, aac ? 64 : 20);
+    }
+
+    size_t read(char *out, size_t n) {
+        size_t done = 0, in_frame = (aac ? 4 : width) * channels;
+        std::vector<char> tmp(4096 * in_frame);
+        while (done < n) {
+            AudioBufferList list;
+            list.mNumberBuffers = 1;
+            list.mBuffers[0].mNumberChannels = (UInt32)channels;
+            list.mBuffers[0].mDataByteSize = (UInt32)tmp.size();
+            list.mBuffers[0].mData = tmp.data();
+            UInt32 k = (UInt32)std::min<size_t>(n - done, 4096);
+            if (ExtAudioFileRead(ext, &k, &list)) {
+                fail();
+            }
+            if (!k) {
+                break;
+            }
+            char *o = out + done * channels * width;
+            if (aac) {
+                for (size_t i = 0; i < k * channels; i++) {
+                    int32_t v;
+                    memcpy(&v, &tmp[i * 4], 4);
+                    int16_t r = (int16_t)std::min(32767L, lrint(v / 65536.0));
+                    memcpy(o + i * 2, &r, 2);
+                }
+            } else {
+                memcpy(o, tmp.data(), k * in_frame);
+            }
+            done += k;
+        }
+        return done * channels * width;
+    }
+
+    void seek(uint64_t to) {
+        // from a few packets early, so the decoder has settled where the read starts, as in a read from the start
+        to = std::min(to, frames);
+        uint64_t from = to - std::min<uint64_t>(to, 4096);
+        if (ExtAudioFileSeek(ext, (SInt64)from)) {
+            fail();
+        }
+        std::vector<char> skip((size_t)(to - from) * channels * width + 1);
+        if (read(skip.data(), (size_t)(to - from)) != (size_t)(to - from) * channels * width) {
+            fail();
+        }
+    }
+};
+#endif
+
+#ifdef _WIN32
 struct Windows : Dec {
     MfReader *r = NULL;
     bool adts = false;
