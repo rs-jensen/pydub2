@@ -295,3 +295,11 @@ def test_no_channels(channels, data):
                  lambda: core.compress(data, 2, channels, 1000.0, 2.0, 10.0, 10.0, 100)):
         with pytest.raises(ValueError):
             call()
+
+
+@pytest.mark.skipif(sys.maxsize > 2 ** 32, reason="64 bit memory has room for it")
+@pytest.mark.parametrize("call", [lambda d: core.widen24(d, 1), lambda d: core.lin2lin(d, 1, 4), lambda d: core.lin2lin(d, 1, 2)])
+def test_a_result_over_32_bits_is_a_memory_error(call):
+    # the size wrapped to 4 KB and the samples were written past it
+    with pytest.raises(MemoryError):
+        call(bytes(2 ** 30 + 1024))

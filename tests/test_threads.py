@@ -335,6 +335,35 @@ def test_lame_fills_its_tables_once():
         pow43[1] = 1.0
 
 
+@pytest.mark.parametrize("work", [
+    "seg + 3", "seg.set_frame_rate(48000, resample_quality='high')", "seg.export(io.BytesIO(), format='flac')",
+    "(next(AudioSegment.stream(io.BytesIO(wav))), time.sleep(9))", "(AudioSegment.writer(io.BytesIO(), 'flac').write(seg), time.sleep(9))"])
+def test_python_ends_while_daemon_threads_work(work):
+    # up to Python 3.12 nearly every exit was an abort with "terminate called without an active exception", and one with a
+    # stream or writer open printed that nanobind leaked
+    code = """
+import io, threading, time
+from pydub2 import AudioSegment
+seg = AudioSegment(bytes(range(256)) * 4000, sample_width=2, frame_rate=44100, channels=2)
+wav = seg.export(io.BytesIO(), format="wav").read()
+class Late:
+    # runs when python is ending, in the thread that ends it
+    def __del__(self, io=io, seg=seg):
+        assert len(seg + 3) == len(seg)
+late = Late()
+late.itself = late
+def loop():
+    while True:
+        %s
+for _ in range(4):
+    threading.Thread(target=loop, daemon=True).start()
+time.sleep(0.2)
+""" % work
+    for _ in range(5):
+        p = subprocess.run([sys.executable, "-W", "ignore", "-c", code], capture_output=True, text=True, timeout=120)
+        assert (p.returncode, p.stderr) == (0, "")
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="AudioToolbox after a fork on macOS")
 def test_a_forked_process_leaves_m4a_to_ffmpeg(tmp_path):
     # AudioToolbox crashed or hung there, now and then

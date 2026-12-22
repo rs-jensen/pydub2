@@ -1,6 +1,7 @@
 import io
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -8,6 +9,7 @@ import tracemalloc
 
 import pytest
 
+import _pydub2
 import pydub2
 import pydub2.generators
 from pydub2 import AudioSegment, utils
@@ -399,3 +401,22 @@ def test_a_pipe_from_a_process(cap):
         finally:
             p.stdout.close()
             p.wait()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a sparse file")
+def test_a_wav_over_2_gb_opens(tmp_path):
+    # the 32 bit wheels could not open one, stream then said it cant read the file
+    path, n = str(tmp_path / "big.wav"), 3 << 30
+    try:
+        with open(path, "wb") as f:
+            f.write(b"RIFF" + struct.pack("<I", 36 + n) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 176400, 4, 16) +
+                    b"data" + struct.pack("<I", n))
+            f.seek(44 + n - 176400)
+            f.write(b"\1\2\3\4")
+            f.truncate(44 + n)
+        # not through stream, conftest skips what it says without ffmpeg
+        d = _pydub2.Decoder(path)
+        d.seek(n // 4 - 44100)
+        assert (d.frames, d.read(1)) == (n // 4, b"\1\2\3\4")
+    finally:
+        os.remove(path)

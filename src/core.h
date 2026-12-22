@@ -55,8 +55,8 @@ typedef std::vector<std::pair<std::string, std::string>> Tags; // vorbis comment
 // the long loops call this every so often, it throws to stop the work
 typedef std::function<void()> Cancel;
 
-// the result goes into memory the caller hands out, n bytes, so nothing is copied again
-typedef std::function<char *(size_t)> Alloc;
+// the result goes into memory the caller hands out, n bytes, so nothing is copied again. More than 32 bit memory has throws
+typedef std::function<char *(uint64_t)> Alloc;
 
 // decode.cpp
 // wav, aiff, flac, mp3, ogg vorbis, opus and opus in webm, a piece at a time. open throws std::runtime_error on anything else

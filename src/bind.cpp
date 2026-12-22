@@ -6,6 +6,7 @@
 #include <cstring>
 #include <mutex>
 #include <optional>
+#include <thread>
 #include <vector>
 
 #include <nanobind/nanobind.h>
@@ -19,6 +20,51 @@
 
 namespace nb = nanobind;
 using namespace pydub2;
+
+// the gil let go of while the core works. A daemon thread that comes back when python has ended never gets it again: python
+// before 3.13 unwinds the thread then, which a destructor turns into an abort of the whole process, so it waits here
+struct Release {
+    static thread_local Release *now;
+    Release *before = now;
+    bool ends = !Py_IsInitialized(); // the thread that ends python, it still runs __del__ methods
+    PyThreadState *state = PyEval_SaveThread();
+    Release() {
+        now = this;
+    }
+    Release(const Release &) = delete;
+    ~Release() {
+        now = before;
+        back();
+    }
+    void back() noexcept {
+        try {
+            if (!ends && !Py_IsInitialized()) {
+                wait();
+            }
+            PyEval_RestoreThread(state);
+        } catch (...) {
+            wait(); // glibc ends the process when this catch is left
+        }
+    }
+    [[noreturn]] static void wait() {
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::hours(1));
+        }
+    }
+};
+thread_local Release *Release::now = nullptr;
+
+// the gil back for a moment inside a Release
+struct Acquire {
+    Release *r = Release::now;
+    Acquire() {
+        r->back();
+    }
+    Acquire(const Acquire &) = delete;
+    ~Acquire() {
+        PyEval_SaveThread();
+    }
+};
 
 // signals only reach the main thread, the others get a check that does nothing
 static unsigned long main_thread;
@@ -75,7 +121,7 @@ static Cancel interrupt() {
             return;
         }
         last = now;
-        nb::gil_scoped_acquire g;
+        Acquire g;
         if (PyErr_CheckSignals()) {
             throw nb::python_error();
         }
@@ -104,7 +150,10 @@ struct View {
     }
 };
 
-static nb::object blank(size_t n) {
+static nb::object blank(uint64_t n) {
+    if (n > (uint64_t)PY_SSIZE_T_MAX) {
+        throw std::bad_alloc(); // more than 32 bit memory can hold
+    }
     nb::object out = nb::steal(PyBytes_FromStringAndSize(NULL, (Py_ssize_t)n));
     if (!out.is_valid()) {
         throw nb::python_error();
@@ -114,8 +163,8 @@ static nb::object blank(size_t n) {
 
 // the core fills the bytes python gets, no second copy
 static Alloc into(nb::object &out) {
-    return [&out](size_t n) {
-        nb::gil_scoped_acquire g;
+    return [&out](uint64_t n) {
+        Acquire g;
         out = blank(n);
         return PyBytes_AS_STRING(out.ptr());
     };
@@ -123,8 +172,8 @@ static Alloc into(nb::object &out) {
 
 // each piece is bytes of its own at the end of the list
 static Alloc append(nb::list &list) {
-    return [&list](size_t n) {
-        nb::gil_scoped_acquire g;
+    return [&list](uint64_t n) {
+        Acquire g;
         nb::object b = blank(n);
         list.append(b);
         return PyBytes_AS_STRING(b.ptr());
@@ -183,14 +232,15 @@ static nb::bytes take(Stream &s, int64_t n) {
     Decoder &d = *s.d;
     size_t fw = d.channels * d.width;
     uint64_t left = n >= 0 ? (uint64_t)n : UINT64_MAX;
-    size_t room = (n < 0 ? (d.exact ? d.frames : 0) : std::min<uint64_t>(left, d.exact ? d.frames : ((size_t)64 << 20) / fw)) * fw, got = 0;
-    nb::object out = blank(room);
+    uint64_t size = (n < 0 ? (d.exact ? d.frames : 0) : std::min<uint64_t>(left, d.exact ? d.frames : ((size_t)64 << 20) / fw)) * fw;
+    nb::object out = blank(size);
+    size_t room = (size_t)size, got = 0;
     std::vector<std::string> rest; // pieces, one string that grows would copy itself and hold twice the memory
     size_t more = 0;
     {
         char *p = PyBytes_AS_STRING(out.ptr());
         Cancel cancel = interrupt();
-        nb::gil_scoped_release g;
+        Release g;
         std::lock_guard<std::mutex> hold(s.lock);
         size_t step = std::max<size_t>(1, ((size_t)16 << 20) / fw);
         while (got < room) {
@@ -361,6 +411,8 @@ static bool wave(int kind, size_t n, double a, double b, double c, double top, d
 }
 
 NB_MODULE(_pydub2, m) {
+    // a stream or writer that a daemon thread still has at exit is no leak to print about
+    nb::set_leak_warnings(false);
     {
         PyObject *t = PyType_FromSpec(&data_spec);
         PyObject *one = t ? PyObject_CallNoArgs(t) : NULL;
@@ -394,7 +446,7 @@ NB_MODULE(_pydub2, m) {
             {
                 const uint8_t *buf = (const uint8_t *)data.c_str();
                 size_t len = data.size();
-                nb::gil_scoped_release g;
+                Release g;
                 d = open(buf, len);
             }
             new (s) Stream{data, std::move(d)};
@@ -402,7 +454,7 @@ NB_MODULE(_pydub2, m) {
         .def("__init__", [](Stream *s, std::filesystem::path path) {
             std::unique_ptr<Decoder> d;
             {
-                nb::gil_scoped_release g;
+                Release g;
                 d = open(path);
             }
             new (s) Stream{nb::bytes(), std::move(d)};
@@ -414,7 +466,7 @@ NB_MODULE(_pydub2, m) {
         .def_prop_ro("exact", [](Stream &s) { return s.d->exact; })
         .def_prop_ro("chained", [](Stream &s) { return s.d->chained; })
         .def("seek", [](Stream &s, uint64_t frame) {
-            nb::gil_scoped_release g;
+            Release g;
             std::lock_guard<std::mutex> hold(s.lock);
             s.d->seek(frame);
         })
@@ -437,7 +489,7 @@ NB_MODULE(_pydub2, m) {
             {
                 std::string_view d = str(data);
                 Cancel cancel = interrupt();
-                nb::gil_scoped_release g;
+                Release g;
                 std::lock_guard<std::mutex> hold(w.lock);
                 w.e->write(d, cancel);
                 s = w.e->take();
@@ -447,7 +499,7 @@ NB_MODULE(_pydub2, m) {
         .def("finish", [](Writer &w) {
             std::string s, head;
             {
-                nb::gil_scoped_release g;
+                Release g;
                 std::lock_guard<std::mutex> hold(w.lock);
                 w.e->finish();
                 s = w.e->take();
@@ -461,7 +513,7 @@ NB_MODULE(_pydub2, m) {
         {
             const uint8_t *buf = (const uint8_t *)data.c_str();
             size_t len = data.size();
-            nb::gil_scoped_release g;
+            Release g;
             d = open(buf, len);
         }
         Stream s{data, std::move(d)};
@@ -475,7 +527,7 @@ NB_MODULE(_pydub2, m) {
         nb::object out;
         nb::list list;
         {
-            nb::gil_scoped_release g;
+            Release g;
             encode(a, format, bitrate, t, interrupt(), into(out), parts ? append(list) : Alloc());
         }
         if (!parts) {
@@ -500,13 +552,13 @@ NB_MODULE(_pydub2, m) {
     m.def("rms", [](nb::bytes data, long long width) {
         std::string_view s = str(data);
         bool f = fused();
-        nb::gil_scoped_release g;
+        Release g;
         return rms(s, width, f);
     }, nb::arg("data"), nb::arg("width"));
 
     m.def("max", [](nb::bytes data, long long width) {
         std::string_view s = str(data);
-        nb::gil_scoped_release g;
+        Release g;
         return pydub2::max(s, width);
     }, nb::arg("data"), nb::arg("width"));
 
@@ -515,7 +567,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = v.get();
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             mul(s, width, factor, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -525,7 +577,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = str(data);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             lowpass(s, width, channels, alpha, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -535,7 +587,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = str(data);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             highpass(s, width, channels, alpha, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -548,7 +600,7 @@ NB_MODULE(_pydub2, m) {
         Cancel cancel = interrupt();
         bool f = fused();
         try {
-            nb::gil_scoped_release g;
+            Release g;
             compress(s, width, channels, thresh, ratio, attack_frames, release_frames, look, f, cancel, into(out));
         } catch (std::domain_error &e) {
             // pydub divides by a threshold of 0 in python
@@ -563,7 +615,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view x = str(a), y = str(b);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             add(x, y, width, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -574,7 +626,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view hs = h.get(), ts = t.get(), os = o.get();
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             mix(hs, ts, os, width, n, gain.has_value(), gain.value_or(0), into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -588,7 +640,7 @@ NB_MODULE(_pydub2, m) {
         nb::object out;
         bool done;
         {
-            nb::gil_scoped_release g;
+            Release g;
             done = fade(bs, before_gain, ds, width, channels, per_ms, start, count, from_power, step, as, after_gain, into(out));
         }
         return done ? out : nb::object(nb::none());
@@ -604,7 +656,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = str(data);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             fade_frames(s, width, channels, start, count, from_power, step, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -615,7 +667,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = str(data);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             widen24(s, width, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -625,7 +677,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = str(data);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             channel(s, width, channels, index, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -644,7 +696,7 @@ NB_MODULE(_pydub2, m) {
         }
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             interleave(views, width, frames, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -654,7 +706,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = str(data);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             lin2lin(s, width, new_width, into(out), nearest);
         }
         return nb::borrow<nb::bytes>(out);
@@ -664,7 +716,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = str(data);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             tomono(s, width, lfac, rfac, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -674,7 +726,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = str(data);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             tostereo(s, width, lfac, rfac, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -684,7 +736,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = str(data);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             downmix(s, width, channels, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -694,7 +746,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view x = str(a), y = str(b);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             crossfade(x, y, width, channels, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -704,7 +756,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = str(data);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             biquad(s, width, channels, b, a, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -714,7 +766,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = str(data);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             reverse(s, width, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -725,7 +777,7 @@ NB_MODULE(_pydub2, m) {
             throw std::invalid_argument("step should be >= 1 and first >= 0");
         }
         std::string_view s = str(data);
-        nb::gil_scoped_release g;
+        Release g;
         // a step or start past the end of 32 bit memory reads what one at the end reads
         return avg(s, width, (size_t)std::min<unsigned long long>(step, SIZE_MAX), (size_t)std::min<unsigned long long>(first, SIZE_MAX));
     }, nb::arg("data"), nb::arg("width"), nb::arg("step") = 1, nb::arg("first") = 0);
@@ -741,7 +793,7 @@ NB_MODULE(_pydub2, m) {
         }
         bool ok;
         {
-            nb::gil_scoped_release g;
+            Release g;
             ok = wave(kind, n, a, b, c, top, gain, width, w, PyBytes_AS_STRING(out.ptr()));
         }
         return ok ? out : nb::none();
@@ -751,7 +803,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = str(data);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             bias(s, width, bias_, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -761,7 +813,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = str(data);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             bias_pairs(s, width, even, odd, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -771,7 +823,7 @@ NB_MODULE(_pydub2, m) {
         std::string_view s = str(data);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             ratecv(s, width, channels, inrate, outrate, into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -783,7 +835,7 @@ NB_MODULE(_pydub2, m) {
         Ranges r;
         bool f = fused();
         {
-            nb::gil_scoped_release g;
+            Release g;
             r = detect_silence(a, min_silence_len, silence_thresh, seek_step, f, interrupt());
         }
         return ranges(r);
@@ -792,7 +844,7 @@ NB_MODULE(_pydub2, m) {
 
     m.def("quietest", [](nb::bytes data, int rate, int channels, int width, long long first, long long last, long long window) {
         Audio a = audio(data, rate, channels, width);
-        nb::gil_scoped_release g;
+        Release g;
         return quietest(a, first, last, window, interrupt());
     }, nb::arg("data"), nb::arg("rate"), nb::arg("channels"), nb::arg("width"), nb::arg("first"), nb::arg("last"),
        nb::arg("window"));
@@ -804,7 +856,7 @@ NB_MODULE(_pydub2, m) {
         }
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             resample(a, new_rate, interrupt(), into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -814,7 +866,7 @@ NB_MODULE(_pydub2, m) {
         Audio a = audio(data, rate, channels, width);
         nb::object out;
         {
-            nb::gil_scoped_release g;
+            Release g;
             stretch(a, speed, interrupt(), into(out));
         }
         return nb::borrow<nb::bytes>(out);
@@ -822,7 +874,7 @@ NB_MODULE(_pydub2, m) {
 
     m.def("loudness", [](nb::bytes data, int rate, int channels, int width) {
         Audio a = audio(data, rate, channels, width);
-        nb::gil_scoped_release g;
+        Release g;
         return loudness(a, interrupt());
     }, nb::arg("data"), nb::arg("rate"), nb::arg("channels"), nb::arg("width"));
 
@@ -831,13 +883,13 @@ NB_MODULE(_pydub2, m) {
         .def(nb::init<int, size_t, size_t>(), nb::arg("rate"), nb::arg("channels"), nb::arg("width"))
         .def("feed", [](Speech &s, nb::bytes data) {
             std::string_view v = str(data);
-            nb::gil_scoped_release g;
+            Release g;
             s.feed(v, interrupt());
         }, nb::arg("data"))
         .def("finish", [](Speech &s, double threshold, int min_speech_ms, int min_silence_ms) {
             Ranges r;
             {
-                nb::gil_scoped_release g;
+                Release g;
                 r = s.finish(threshold, min_speech_ms, min_silence_ms, interrupt());
             }
             return ranges(r);
@@ -848,7 +900,7 @@ NB_MODULE(_pydub2, m) {
         Audio a = audio(data, rate, channels, width);
         Ranges r;
         {
-            nb::gil_scoped_release g;
+            Release g;
             r = detect_speech(a, threshold, min_speech_ms, min_silence_ms, interrupt());
         }
         return ranges(r);
