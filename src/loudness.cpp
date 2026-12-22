@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "third_party/ebur128.h"
@@ -13,6 +14,15 @@ namespace pydub2 {
 double loudness(const Audio &a, const Cancel &cancel) {
     if (a.width < 1 || a.width > 4) {
         throw std::invalid_argument("bad sample width");
+    }
+    // a filter of the measure sits at 1682 Hz and grows without end at a rate under twice that
+    if (a.rate < 3364) {
+        std::string pcm;
+        resample_each(a, 8000, cancel, [&](std::string_view piece) { pcm.append(piece); });
+        Audio up = a;
+        up.data = pcm;
+        up.rate = 8000;
+        return loudness(up, cancel);
     }
     // the library writes its constants at every init, so the first one runs alone
     static std::once_flag once;

@@ -117,3 +117,10 @@ def test_24_bit_matches_ffmpeg(tmp_path):
 def test_24_bit_negative_samples():
     raw = to24(struct.pack("<i", -2 ** 31) * 48000)
     assert _pydub2.loudness(raw, 48000, 1, 3) == _pydub2.loudness(struct.pack("<i", -2 ** 31) * 48000, 48000, 1, 4)
+
+
+@pytest.mark.parametrize("rate", [100, 1000, 2000, 3000])
+def test_a_low_rate_measures_like_a_high_one(rate):
+    # 100 Hz gave 368 LUFS, and normalize(target_lufs=-20) then made it silent
+    low, high = (_pydub2.loudness(sine(0.25, r, 1, 2, 5, 40), r, 1, 2) for r in (rate, 48000))
+    assert abs(low - high) < 0.5
