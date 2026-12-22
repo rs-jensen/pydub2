@@ -131,10 +131,24 @@ def test_mp3_keeps_gaps_and_has_limits(way):
 @pytest.mark.parametrize("format", ["wav", "ogg", "flac", "raw", "webm"])
 def test_format_without_chapters(tmp_path, format):
     with pytest.raises(ValueError, match="chapters can go in mp3, m4a, m4b, mp4, not in " + format):
-        seg.export(tmp_path / "a", format=format, chapters=[])
+        seg.export(tmp_path / "a", format=format, chapters=[(0, 1000, "a")])
     with pytest.raises(ValueError, match="chapters can go in"):
         AudioSegment.writer(tmp_path / "a", format, chapters=[])
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("format", ["wav", "ogg", "flac", "raw"])
+def test_export_takes_the_empty_list_of_a_file_without_chapters(format):
+    none = pydub2.read_chapters(seg.export(format="wav"))
+    assert none == [] and len(seg.export(format=format, chapters=none).read())
+
+
+def test_chapters_from_a_generator(tmp_path, way):
+    chapters = [(0, 1000, "a"), (1000, 6000, "b")]
+    with AudioSegment.writer(tmp_path / "a.mp3", chapters=(c for c in chapters)) as out:
+        out.write(seg)
+        out.write(seg)
+    assert pydub2.read_chapters(tmp_path / "a.mp3") == chapters
 
 
 @needs_lame

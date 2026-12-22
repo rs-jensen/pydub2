@@ -64,7 +64,7 @@ for piece, (start, end) in silence.split_on_speech(seg, max_len=30000, return_ra
     print(start, end, len(piece))  # ms in the recording
 ```
 
-The pieces hold the speech and the short pauses in it, and long silence between pieces is left out. A full piece ends at the longest pause that leaves it two thirds full or more. Speech that runs longer than `max_len` without a pause is cut where it is quietest. The whole file has to fit in memory.
+The pieces hold the speech and the short pauses in it, and long silence between pieces is left out. A full piece ends at the longest pause that leaves it two thirds full or more. Speech that runs longer than `max_len` without a pause is cut where it is quietest. The whole file has to fit in memory, so the pieces of `stream` raise `TypeError` here.
 
 ## Find speech in a long recording
 

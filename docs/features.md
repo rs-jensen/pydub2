@@ -86,6 +86,9 @@ import pydub2
 seg.export("out.mp3", format="mp3", tags=pydub2.read_tags("song.wav"), cover=pydub2.read_cover("song.wav"))
 ```
 
+`read_tags` gives what ffprobe shows, so a `comment` can be the kind of the cover picture (`Cover (front)`) and an m4a has `major_brand` and
+`handler_name` in it. Take out what the new file should not have.
+
 New in 0.3: `read_tags` reads m4a, m4b and mp4 files without ffmpeg, with the names and values ffprobe gives.
 
 Join files into an audiobook with a chapter for each, new in 0.3. A chapter is `(start_ms, end_ms, title)`. `writer` reads the
@@ -105,7 +108,8 @@ with AudioSegment.writer("book.m4b", chapters=chapters) as out:
 pydub2.read_chapters("book.m4b")  # [(0, 61000, "song.wav"), ...]
 ```
 
-`export` takes the same list. Chapters go in mp3, m4a, m4b and mp4, other formats raise `ValueError`. mp3 with `pydub2-mp3` needs no
+`export` takes the same list. Chapters go in mp3, m4a, m4b and mp4, other formats raise `ValueError`. `export` takes an
+empty list for every format, so `chapters=pydub2.read_chapters(path)` works for a file without chapters. `writer` does not, the list can still grow. mp3 with `pydub2-mp3` needs no
 ffmpeg, and `read_chapters` never does. ffmpeg 8.0 and older do not show an mp3 chapter with a title over 126 bytes, unless
 it is exported with `id3v2_version="3"`. `read_chapters` gives `[]` for a file without chapters and for other formats, and 4096 chapters at most.
 
