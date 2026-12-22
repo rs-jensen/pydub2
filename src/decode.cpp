@@ -24,6 +24,7 @@ extern "C" void crc32_init(void); // not static in our copy
 #include <opusfile.h>
 #ifdef __APPLE__
 #include <AudioToolbox/AudioToolbox.h>
+#include <pthread.h>
 #endif
 
 #include "core.h"
@@ -2181,6 +2182,10 @@ static uint64_t adts_blocks(Input *in, int *rate) {
 #endif
 
 #ifdef __APPLE__
+// AudioToolbox crashes or hangs in a process forked from one with threads, so it is not used in any forked one
+static bool forked = false;
+static int at_fork = pthread_atfork(NULL, NULL, [] { forked = true; });
+
 // m4a, mp4, aac and caf through AudioToolbox, which comes with macOS. Gapless like ffmpeg, AAC within 1 LSB of it and
 // ALAC the same bits. Elsewhere these go to ffmpeg
 struct Apple : Dec {
@@ -2194,6 +2199,9 @@ struct Apple : Dec {
     uint64_t lead = 0, left = UINT64_MAX;
 
     ~Apple() {
+        if (forked) {
+            return;
+        }
         if (ext) {
             ExtAudioFileDispose(ext);
         }
@@ -2329,6 +2337,9 @@ struct Apple : Dec {
     }
 
     void init() {
+        if (forked) {
+            fail();
+        }
         AudioStreamBasicDescription f{};
         UInt32 n = sizeof(f);
         SInt64 count = 0;
@@ -2382,6 +2393,9 @@ struct Apple : Dec {
     }
 
     size_t read(char *out, size_t n) {
+        if (forked) {
+            fail();
+        }
         size_t done = 0, in_frame = (aac ? 4 : width) * channels;
         std::vector<char> tmp(4096 * in_frame);
         n = (size_t)std::min<uint64_t>(n, left);

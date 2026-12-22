@@ -165,8 +165,20 @@ struct MfReader {
             fail();
         }
         if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
-            drop(s);
-            fail();
+            // at 24000 Hz and less it says so at the start, with the type as it was
+            IMFMediaType *now = NULL;
+            GUID sub = GUID_NULL;
+            UINT32 ch = 0, hz = 0;
+            if (SUCCEEDED(r->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, &now))) {
+                now->GetGUID(MF_MT_SUBTYPE, &sub);
+                now->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &ch);
+                now->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &hz);
+            }
+            drop(now);
+            if (sub != MFAudioFormat_Float || ch != channels || hz != (UINT32)rate) {
+                drop(s);
+                fail();
+            }
         }
         if (flags & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR)) {
             end = true;
@@ -187,6 +199,7 @@ struct MfReader {
         held_at = 0;
         // Media Foundation leaves the priming frames of the edit list out of the sample times, and gives the first packet
         // time 0 like the second, so from the start of the file the packets are counted
+        bool lost = next < 0 && t <= 0; // a seek goes to a place after the ones with time 0
         at = next >= 0 ? next : frame_of(t) + (int64_t)shift;
         next = at + (int64_t)(count / channels);
         int64_t off = at - frame_of(t);
@@ -195,7 +208,7 @@ struct MfReader {
             known = true;
         }
         // when the count and the times do not fit, Media Foundation left out packets or cut differently
-        if (!counted && t > 0 && std::abs(off - (int64_t)shift) > 512) {
+        if (!counted && (lost || (t > 0 && std::abs(off - (int64_t)shift) > 512))) {
             b->Unlock();
             drop(b);
             drop(s);
@@ -253,8 +266,7 @@ struct MfReader {
         to += start;
         to = frames ? std::min(to, frames) : to;
         uint64_t early = to - std::min<uint64_t>(to, 4096);
-        // near the start it reads from the first packet on, to count the packets from there. A packet that begins before the
-        // edit has time 0 whatever its place, so a seek has to land well behind those
+        // near the start it reads from the first packet on and counts, as all times before the edit can be 0
         early = early > shift + 4096 && !counted ? early - shift : 0;
         next = early ? -1 : 0;
         PROPVARIANT v;

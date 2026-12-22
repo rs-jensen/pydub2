@@ -6,7 +6,6 @@
 #include <cstring>
 #include <mutex>
 #include <optional>
-#include <shared_mutex>
 #include <vector>
 
 #include <nanobind/nanobind.h>
@@ -63,11 +62,6 @@ static bool fused() {
     fused_state = f;
     return f;
 }
-
-// a child forked while another thread is inside AudioToolbox hangs or is killed when it uses it, so on macOS a fork
-// waits until no decoder is at work
-static std::shared_mutex decoding;
-using Decoding = std::shared_lock<std::shared_mutex>;
 
 // every 100 ms the long loops take the gil to let python run its signal handlers
 static Cancel interrupt() {
@@ -198,16 +192,11 @@ static nb::bytes take(Stream &s, int64_t n) {
         Cancel cancel = interrupt();
         nb::gil_scoped_release g;
         std::lock_guard<std::mutex> hold(s.lock);
-        // not across cancel(), a signal handler runs in there
-        auto read = [&](char *to, size_t m) {
-            Decoding busy(decoding);
-            return d.read(to, m);
-        };
         size_t step = std::max<size_t>(1, ((size_t)16 << 20) / fw);
         while (got < room) {
             cancel();
             size_t m = std::min(step, (room - got) / fw);
-            size_t r = read(p + got, m);
+            size_t r = d.read(p + got, m);
             got += r;
             left -= r / fw;
             if (r < m * fw) {
@@ -220,7 +209,7 @@ static nb::bytes take(Stream &s, int64_t n) {
             // grow with what came, a full step of zeros for a few frames is 16 MB of rss
             size_t m = std::min<uint64_t>(left, std::min(step, std::max<size_t>(more / fw, 4096)));
             std::string piece(m * fw, 0);
-            size_t r = read(&piece[0], m);
+            size_t r = d.read(&piece[0], m);
             piece.resize(r);
             more += r;
             rest.push_back(std::move(piece));
@@ -406,7 +395,6 @@ NB_MODULE(_pydub2, m) {
                 const uint8_t *buf = (const uint8_t *)data.c_str();
                 size_t len = data.size();
                 nb::gil_scoped_release g;
-                Decoding busy(decoding);
                 d = open(buf, len);
             }
             new (s) Stream{data, std::move(d)};
@@ -415,7 +403,6 @@ NB_MODULE(_pydub2, m) {
             std::unique_ptr<Decoder> d;
             {
                 nb::gil_scoped_release g;
-                Decoding busy(decoding);
                 d = open(path);
             }
             new (s) Stream{nb::bytes(), std::move(d)};
@@ -428,23 +415,10 @@ NB_MODULE(_pydub2, m) {
         .def_prop_ro("chained", [](Stream &s) { return s.d->chained; })
         .def("seek", [](Stream &s, uint64_t frame) {
             nb::gil_scoped_release g;
-            Decoding busy(decoding);
             std::lock_guard<std::mutex> hold(s.lock);
             s.d->seek(frame);
         })
         .def("read", &take, nb::arg("n") = -1);
-
-    m.def("fork_wait", [] {
-        nb::gil_scoped_release g;
-        decoding.lock();
-    });
-    m.def("fork_done", [](bool child) {
-        if (child) {
-            new (&decoding) std::shared_mutex();  // the threads that waited for it are not in the child
-        } else {
-            decoding.unlock();
-        }
-    }, nb::arg("child"));
 
     nb::class_<Writer>(m, "Encoder")
         .def("__init__", [](Writer *w, int rate, int channels, int width, std::string format, int bitrate,

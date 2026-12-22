@@ -17,9 +17,9 @@ It is an independent project. The API and most of the Python code come from [pyd
 
 ## Try it
 
-Coming from pydub? Change `from pydub import AudioSegment` to `from pydub2 import AudioSegment`. `python -m pydub2 doctor --scan .` first lists the lines in your project that behave differently. More in [Moving a project from pydub](https://github.com/rs-jensen/pydub2/blob/main/docs/migrating.md).
-
     pip install pydub2
+
+Coming from pydub? Change `from pydub import AudioSegment` to `from pydub2 import AudioSegment`. `python -m pydub2 doctor --scan .` lists the lines in your project that behave differently. More in [Moving a project from pydub](https://github.com/rs-jensen/pydub2/blob/main/docs/migrating.md).
 
 ```python
 from pydub2 import AudioSegment
@@ -121,9 +121,7 @@ Where pydub raises `audioop.error` or `wave.Error`, pydub2's error is also a `Va
 
     python -m pydub2 doctor --scan .
 
-Not there yet:
-
-- wma and video files need ffmpeg, m4a and aac too on Linux (macOS and Windows read them without it, new in 0.3, except HE-AAC), and so do aiff-c files of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`.
+Not there yet: wma and video files need ffmpeg. So do m4a and aac on Linux, HE-AAC everywhere, and aiff-c files other than `NONE`, `twos`, `sowt`, `fl32` and `fl64`. macOS and Windows read other m4a and aac without it, new in 0.3.
 
 If you find a difference from pydub that is not on the differences page, please open an issue.
 
