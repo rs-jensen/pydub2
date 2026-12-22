@@ -8,6 +8,7 @@ import signal
 import threading
 import time
 import warnings
+import weakref
 from math import ceil, gcd
 from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Iterable, Optional, Tuple, TypeVar, Union
 
@@ -18,7 +19,7 @@ shutil, subprocess, tempfile = (Lazy(n) for n in ("shutil", "subprocess", "tempf
 from . import _ffmpeg, _mp3
 from .exceptions import CouldntEncodeError, InvalidTag, tagged
 from .logging_utils import log_conversion
-from .utils import NOWINDOW, fsdecode, timeout
+from .utils import NOWINDOW, _own_files, _start, fsdecode, timeout
 
 if TYPE_CHECKING:
     from .audio_segment import AudioSegment
@@ -161,8 +162,8 @@ class _Pipe:
             self.err = open(os.path.join(self.dir, "err"), "w+b")
             # a group of its own, so a kill also stops what a wrapper script around ffmpeg started, as in utils.run
             try:
-                self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self.err,
-                                             creationflags=NOWINDOW, start_new_session=os.name == "posix")
+                self.proc = _start(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self.err,
+                                   creationflags=NOWINDOW, start_new_session=os.name == "posix")
             except OSError as e:
                 self.err.close()
                 raise tagged(CouldntEncodeError(_ffmpeg.cant_start(e)), format, "cant_start")
@@ -293,6 +294,19 @@ def _alone(method: _F) -> _F:
     return _locked(run)  # type: ignore[arg-type,return-value]
 
 
+_writers: weakref.WeakSet[Writer] = weakref.WeakSet()
+
+
+def _forked():
+    # the writers of the process it was forked from are closed here, else the end of this one would take their files away
+    for w in list(_writers):
+        w._lock, w._busy, w._f, w._part = threading.RLock(), False, None, None
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_forked)
+
+
 class Writer:
     """
     Writes a file a piece at a time, made by AudioSegment.writer. Leaving the with block finishes the file. An error
@@ -304,6 +318,7 @@ class Writer:
                  chapters: Optional[Iterable[Tuple[float, float, str]]] = None) -> None:
         self._lock = threading.RLock()
         self._busy = False
+        _writers.add(self)
         self._f: Optional[IO[bytes]] = None
         self._part: Optional[str] = None
         self._sink: Any = None
@@ -346,6 +361,8 @@ class Writer:
             self._f = open(part, "xb")
             self._part = part
         self._own = path is not None
+        if self._own:
+            _own_files.add(self._f)
         # an http response or a socket file may have no more than write
         self._seeks = bool(getattr(self._f, "seekable", lambda: hasattr(self._f, "seek"))())
         # in append mode every write goes to the end, also the header that is written last
@@ -359,6 +376,7 @@ class Writer:
         if chapters is not None and self._format == "mp3":
             # the chapters go before the audio and are known after it
             self._body = tempfile.TemporaryFile()
+            _own_files.add(self._body)
 
     def _open_sink(self, seg):
         from .audio_segment import _bits_per_second, _vorbis_tags

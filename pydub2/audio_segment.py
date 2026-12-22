@@ -760,7 +760,8 @@ class AudioSegment(object):
         while parts:
             parts, data, _ = parts
             datas.append(data)
-        d["_data"] = data = b"".join(reversed(datas))
+        # the first one stays, without the gil a pickle in another thread reads it from the dict and does not hold it
+        data = d.setdefault("_data", b"".join(reversed(datas)))
         d.pop("_parts", None)
         return data
 
@@ -805,6 +806,8 @@ class AudioSegment(object):
     def __reduce_ex__(self, protocol):
         # a copy or a pickle holds the bytes like in pydub, not the parts
         self._data
+        # a thread in the middle of joining may not have dropped them yet
+        self.__dict__.pop("_parts", None)
         return super(AudioSegment, self).__reduce_ex__(protocol)
 
     @property

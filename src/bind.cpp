@@ -83,21 +83,14 @@ static bool fused() {
     f = nb::cast<int>(nb::module_::import_("sys").attr("version_info")[1]) >= 13;
 #endif
     try {
-        nb::dict d;
-        nb::module_::import_("builtins").attr("exec")(
-            "import warnings\n"
-            "def probe(d):\n"
-            "    with warnings.catch_warnings():\n"
-            "        warnings.simplefilter('ignore')\n"
-            "        import audioop\n"
-            "    return audioop.rms(d, 4)\n", d);
+        nb::object audioop = nb::module_::import_("pydub2._audioop").attr("audioop");
         // these differ with and without the fused multiply add
         std::string probe(28, 0);
         for (int i = 0; i < 7; i++) {
             int32_t v = 2122901605;
             memcpy(&probe[i * 4], &v, 4);
         }
-        long long got = nb::cast<long long>(d["probe"](nb::bytes(probe.data(), probe.size())));
+        long long got = nb::cast<long long>(audioop.attr("rms")(nb::bytes(probe.data(), probe.size()), 4));
         if (got == rms(probe, 4, true)) {
             f = 1;
         } else if (got == rms(probe, 4, false)) {
