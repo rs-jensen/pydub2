@@ -299,49 +299,6 @@ def test_alac_cut_and_joined(files, tmp_path, no_ffmpeg):
     assert AudioSegment.from_file(path, start_second=3, duration=0.5).raw_data == (wav * 3)[3000:3500].raw_data
 
 
-@pytest.mark.parametrize("ext", ["m4a", "aac"])
-def test_he_aac_after_a_seek_has_its_treble_and_stereo(tmp_path, no_ffmpeg, ext):
-    path = HE
-    if ext == "aac":
-        path = str(tmp_path / "a.aac")
-        ffmpeg("-i", HE, "-c", "copy", path)
-    try:
-        whole = AudioSegment.from_file(path)
-    except FileNotFoundError:
-        assert not MAC
-        return
-    assert (whole.frame_rate, whole.channels) == (44100, 2) and 5000 <= len(whole) < 5200
-    for at in (2300, 3100, 4500):
-        part = AudioSegment.from_file(path, start_second=at / 1000, duration=0.4)
-        a, b = part.get_array_of_samples(), whole[at:at + 400].get_array_of_samples()
-        assert len(a) == len(b) and max(abs(x - y) for x, y in zip(a, b)) < 500
-
-
-def test_he_aac_that_the_header_does_not_mention(tmp_path, monkeypatch, no_imageio_ffmpeg):
-    # a radio stream copied into an m4a. It came out as 22050 mono
-    adts, path = str(tmp_path / "a.aac"), str(tmp_path / "a.m4a")
-    ffmpeg("-i", HE, "-c", "copy", adts)
-    ffmpeg("-i", adts, "-c", "copy", path)
-    monkeypatch.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")
-    try:
-        got = AudioSegment.from_file(path)
-    except FileNotFoundError as e:
-        assert "ffmpeg" in str(e)
-    else:
-        assert (got.frame_rate, got.channels) == (44100, 2) and abs(len(got) - 5150) < 60
-
-
-def test_he_aac_without_an_edit_keeps_its_start(tmp_path, no_ffmpeg):
-    path = str(tmp_path / "a.mp4")
-    ffmpeg("-i", HE, "-c", "copy", "-movflags", "+frag_keyframe+empty_moov", path)
-    try:
-        whole = AudioSegment.from_file(path)
-    except FileNotFoundError:
-        assert not MAC
-        return
-    assert whole.frame_count() == 111 * 2048
-
-
 def test_joined_aac_of_two_rates_goes_to_ffmpeg(files, tmp_path, no_ffmpeg):
     # all of it was read at the rate of the first
     other = str(tmp_path / "b.aac")
@@ -428,39 +385,6 @@ def test_faac_starts_where_ffmpeg_starts_it(files, tmp_path, monkeypatch, no_ima
         assert whole.frame_count() == len(rest) * 1024
 
 
-@pytest.mark.parametrize("hide", ["all", "stereo"])
-def test_he_aac_with_a_header_that_says_less(tmp_path, no_ffmpeg, hide):
-    # as some encoders write it, with the time counted in the lower rate. It came out as 22050 mono, or as mono
-    path = str(tmp_path / "a.m4a")
-    data = bytearray(open(HE, "rb").read())
-    if hide == "all":
-        adts = str(tmp_path / "a.aac")
-        ffmpeg("-i", HE, "-c", "copy", adts)
-        ffmpeg("-i", adts, "-c", "copy", path)
-        data = bytearray(open(path, "rb").read())
-        for box, at, old, new in ((b"mdhd", 16, 44100, 22050), (b"stts", 16, 2048, 1024)):
-            i = data.index(box) + at
-            assert struct.unpack_from(">I", data, i)[0] == old
-            struct.pack_into(">I", data, i, new)
-    else:
-        i = data.index(b"\x56\xe5\xa5\x48\x80")
-        data[i:i + 5] = b"\x56\xe5\xa0\0\0"
-    open(path, "wb").write(data)
-    with pytest.raises(FileNotFoundError, match="ffmpeg"):
-        AudioSegment.from_file(path)
-
-
-@pytest.mark.skipif(not MAC, reason="HE-AAC goes to ffmpeg on Windows")
-def test_mono_he_aac_stays_mono(files, tmp_path, no_ffmpeg):
-    # an audiobook. Nothing in it says that it is not stereo, the sound has to tell
-    from pydub2.generators import Square
-    wav, path = str(tmp_path / "a.wav"), str(tmp_path / "a.m4b")
-    (Square(300).to_audio_segment(6000, -12) + Square(500).to_audio_segment(3000, -12)).set_frame_rate(44100).export(wav, format="wav")
-    subprocess.run(["afconvert", "-f", "m4bf", "-d", "aach", "-b", "32000", wav, path], check=True)
-    whole = AudioSegment.from_file(path)
-    assert (whole.frame_rate, whole.channels, len(whole)) == (44100, 1, 9000)
-
-
 def test_m4a_with_a_chapter_track(files, tmp_path, monkeypatch, no_imageio_ffmpeg):
     path, meta = str(tmp_path / "a.m4a"), tmp_path / "c.txt"
     meta.write_text(";FFMETADATA1\n" + "".join("[CHAPTER]\nTIMEBASE=1/1000\nSTART=%d\nEND=%d\ntitle=%d\n" % (a, a + 600, a) for a in (0, 600)))
@@ -469,22 +393,27 @@ def test_m4a_with_a_chapter_track(files, tmp_path, monkeypatch, no_imageio_ffmpe
     like_ffmpeg(path, monkeypatch)
 
 
+def test_he_aac_goes_to_ffmpeg(files, tmp_path, no_ffmpeg):
+    # the decoders here drop its treble and stereo without an error
+    adts, plain = (str(tmp_path / n) for n in ("a.aac", "b.aac"))
+    ffmpeg("-i", HE, "-c", "copy", adts)
+    ffmpeg("-i", files["wav"], "-ar", "22050", "-ac", "1", "-c:a", "aac", plain)
+    he, lc = open(adts, "rb").read(), open(plain, "rb").read()
+    refused = [HE]
+    # only the packets say it, the first ones or later ones
+    for i, data in enumerate((he, lc + he)):
+        open(adts, "wb").write(data)
+        path = str(tmp_path / ("%d.m4a" % i))
+        ffmpeg("-i", adts, "-c", "copy", path)
+        refused += [BytesIO(data), path]
+    for f in refused:
+        with pytest.raises(FileNotFoundError, match="ffmpeg"):
+            AudioSegment.from_file(f)
+
+
 def test_plain_aac_at_a_low_rate(files, tmp_path, monkeypatch, no_imageio_ffmpeg):
-    # HE-AAC is only possible up to 24000. ffmpeg says in the config that this is none
-    path = str(tmp_path / "a.m4a")
-    ffmpeg("-i", files["wav"], "-ar", "22050", "-c:a", "aac", "-aac_pns", "0", path)
-    like_ffmpeg(path, monkeypatch, pad=1024)
-
-
-@pytest.mark.skipif(not MAC, reason="HE-AAC goes to ffmpeg on Windows")
-def test_he_aac_without_an_upper_half_goes_to_ffmpeg(tmp_path, no_ffmpeg):
-    # AudioToolbox leaves the treble and the stereo out of files from an old encoder, without an error. A low tone looks the same
-    from pydub2.generators import Sine
-    wav, path = str(tmp_path / "a.wav"), str(tmp_path / "a.m4a")
-    Sine(440, sample_rate=44100).to_audio_segment(5000, -24).set_channels(2).export(wav, format="wav")
-    subprocess.run(["afconvert", "-f", "m4af", "-d", "aach", wav, path], check=True)
-    with pytest.raises(FileNotFoundError, match="ffmpeg"):
-        AudioSegment.from_file(path)
-    AudioSegment.silent(3000, 44100).export(wav, format="wav")
-    subprocess.run(["afconvert", "-f", "m4af", "-d", "aach", wav, path], check=True)
-    assert len(AudioSegment.from_file(path)) == 3000
+    # as low as the rate HE-AAC has in its header. An m4a from ffmpeg says that it is none, an aac file cant
+    for name in ("a.m4a", "a.aac"):
+        path = str(tmp_path / name)
+        ffmpeg("-i", files["wav"], "-ar", "22050", "-c:a", "aac", "-aac_pns", "0", path)
+        assert like_ffmpeg(path, monkeypatch, refuse=name == "a.aac" and not MAC) or not MAC

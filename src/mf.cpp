@@ -162,7 +162,6 @@ struct MfReader {
             fail();
         }
         if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
-            // shortcut: HE-AAC can switch its rate here, ffmpeg reads those files
             drop(s);
             fail();
         }
@@ -239,11 +238,10 @@ struct MfReader {
     }
 
     void seek(uint64_t to) {
-        // from early on, so the decoder has settled where the read starts, as in a read from the start. HE-AAC has no
-        // treble and no stereo before the next header, which comes every 40 packets or so
+        // from a few packets early, so the decoder has settled where the read starts, as in a read from the start
         to += start;
         to = frames ? std::min(to, frames) : to;
-        uint64_t early = to - std::min<uint64_t>(to, 96000);
+        uint64_t early = to - std::min<uint64_t>(to, 4096);
         // near the start it reads from the first packet on, to count the packets from there
         early = early > shift && !counted ? early - shift : 0;
         next = early ? -1 : 0;
@@ -316,12 +314,10 @@ MfReader *mf_open(const MfIo &io, bool adts) {
     t->GetBlob(MF_MT_USER_DATA, c, sizeof(c), &n);
     drop(t);
     // shortcut: HE-AAC goes to ffmpeg, Media Foundation gives it without treble and stereo at half the rate. The config
-    // names it as its type (5 or 29) or behind the one of plain AAC
-    if (c[12] >> 3 == 5 || c[12] >> 3 == 29 || (c[14] == 0x56 && c[15] == 0xe5 && c[16] & 0x80)) {
-        fail();
-    }
-    // up to 24000 it can also be in the packets alone, only a config that says it is not there tells
-    if (!adts && rate <= 24000 && !(c[14] == 0x56 && c[15] == 0xe5)) {
+    // names it as its type (5 or 29) or behind the one of plain AAC. Up to 24000 it can also be in the packets alone, only a
+    // config that says it is not there tells
+    bool says = c[14] == 0x56 && c[15] == 0xe5;
+    if (c[12] >> 3 == 5 || c[12] >> 3 == 29 || (says ? c[16] & 0x80 : !adts && rate <= 24000)) {
         fail();
     }
     // shortcut: ALAC goes to ffmpeg, Windows has a decoder for it only on some editions and it is not tested here
