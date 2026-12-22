@@ -272,6 +272,19 @@ def test_wav_odd_headers_like_pydub(tmp_path):
                 assert (got.sample_width, got.raw_data) == (want.sample_width, want.raw_data)
 
 
+# up to 64 KB is read once and decoded from memory
+@pytest.mark.parametrize("size", [48, 1001, 65535, 65536, 65537, 70000])
+@pytest.mark.parametrize("bits", [16, 24])
+def test_short_wav_by_name_like_pydub(tmp_path, size, bits):
+    path = str(tmp_path / "a.wav")
+    with open(path, "wb") as f:
+        f.write(wav_file(struct.pack("<HHIIHH", 1, 1, RATE, RATE * bits // 8, bits // 8, bits),
+                         data_chunk(random.Random(1).randbytes(size)))[:size])
+    for kw in ({}, {"start_second": 0.01, "duration": 0.02}):
+        want, got = AudioSegment.from_file(path, **kw), pydub2.AudioSegment.from_file(path, **kw)
+        assert (got.sample_width, got.raw_data) == (want.sample_width, want.raw_data)
+
+
 def test_wav_lies_about_size():
     head = b"RIFF" + struct.pack("<I", 0xfffffff0) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16)
     data, rate, channels, width = _pydub2.decode(head + b"data" + struct.pack("<I", 0xffffff00) + b"\1\0" * 10)
