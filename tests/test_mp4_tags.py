@@ -202,6 +202,7 @@ def test_like_ffprobe(made, monkeypatch):
     no_ffprobe(monkeypatch)
     for path, theirs in want.items():
         tags = theirs.get("TAG", {})
+        tags.pop("vendor_id", None)  # ffprobe before 9 shows it for any file
         assert list(pydub2.read_tags(path).items()) == list(tags.items()), path
         ours = utils.mediainfo(path)
         assert ours.pop("TAG", {}) == tags
