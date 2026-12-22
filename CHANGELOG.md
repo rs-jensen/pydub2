@@ -31,6 +31,9 @@ What changed in each release.
 
 ### Fixed
 
+- mp3 from iTunes kept the encoder padding, so the audio started 12 ms late and ran long compared with ffmpeg 9.1. The `iTunSMPB` comment is read now.
+- A flac whose sample rate or channel count changes on the way was cut short or played at the wrong speed. It goes to ffmpeg now.
+- A flac with an id3v2 tag in front needed ffmpeg to load, and `stream` refused it.
 - `stream` reads a wav above 384 kHz, as `from_file` does.
 - A caf or m4a whose packet table claims far more audio than the file holds no longer makes the reader ask for room for all of it. Found by fuzzing.
 - `AudioSegment(data=...)` reads a wav with a chunk of odd size and its pad byte before the data, where it raised `CouldntDecodeError` like pydub.
