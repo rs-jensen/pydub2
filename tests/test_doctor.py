@@ -134,7 +134,7 @@ def test_error_attributes(tmp_path, monkeypatch):
     playlist.write_text("#EXTM3U\nhttp://example.com/a.mp3\n")
     with pytest.raises(CouldntDecodeError) as e:
         AudioSegment.from_file(str(playlist))
-    assert str(e.value) == "cant decode this file"
+    assert str(e.value) == "cant decode this file: a playlist (hls, dash or concat) is refused"
     assert (e.value.format, e.value.reason, e.value.hint) == ("playlist", "playlist_refused", None)
     good = tone(tmp_path / "a.flac")
     monkeypatch.setattr(pydub2, "max_duration", 0.5)

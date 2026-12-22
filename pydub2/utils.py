@@ -628,7 +628,7 @@ def source(filepath, read_ahead_limit=-1, exe=None):
     except OSError:
         head = b""
     if sniff(head) == "playlist":
-        raise tagged(CouldntDecodeError("cant decode this file"), "playlist", "playlist_refused")
+        raise tagged(CouldntDecodeError("cant decode this file: a playlist (hls, dash or concat) is refused"), "playlist", "playlist_refused")
     return ["-protocol_whitelist", "file"] + allow + ["-i", path if pydub2.strict else "file:" + path], None
 
 
