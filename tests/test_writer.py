@@ -394,3 +394,32 @@ def test_an_old_file_that_is_open_elsewhere(tmp_path, monkeypatch):
     with AudioSegment.writer(path) as out:
         out.write(sound(100))
     assert AudioSegment.from_file(path) == sound(100) and os.listdir(tmp_path) == ["a.wav"]
+
+
+def test_close_from_inside_a_write_is_refused():
+    # a signal handler that closed the writer ran in the middle of the encoder, which then waited for itself for good
+    class Out(io.BytesIO):
+        def write(self, data):
+            w.close()
+
+    w = AudioSegment.writer(Out(), "flac")
+    with pytest.raises(ValueError, match="in the middle of its own write"):
+        w.write(sound(100))
+
+
+@needs_ffmpeg
+def test_a_writer_still_open_at_exit_leaves_nothing(tmp_path):
+    code = """if True:
+        import pydub2
+        w = pydub2.AudioSegment.writer("out.aac")
+        w.write(pydub2.AudioSegment.silent(100))
+        keep = [w]
+        keep.append(keep)  # a cycle is collected after sys.modules is gone
+    """
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    env = dict(os.environ, TMPDIR=str(temp), TEMP=str(temp), TMP=str(temp))
+    env["PYTHONPATH"] = os.path.dirname(os.path.dirname(pydub2.__file__))
+    p = subprocess.run([sys.executable, "-c", code], cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0 and "ImportError" not in p.stderr, p.stderr
+    assert os.listdir(temp) == [] and os.listdir(tmp_path) == ["temp"]

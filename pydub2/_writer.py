@@ -135,7 +135,8 @@ class _Pipe:
             raise tagged(FileNotFoundError(text), format, "needs_ffmpeg", hint)
         self.format, self.converter, self.chapters = format, converter, None
         self.dir = tempfile.mkdtemp()
-        self.proc = None
+        # a writer still open at exit is dropped when nothing can be imported anymore
+        self.rmtree, self.proc = shutil.rmtree, None
         try:
             self.name = os.path.join(self.dir, "out")
             if isinstance(cover, bytes):
@@ -236,7 +237,7 @@ class _Pipe:
             except OSError:
                 pass
             self.err.close()
-        shutil.rmtree(self.dir, ignore_errors=True)
+        self.rmtree(self.dir, ignore_errors=True)
 
 
 _F = TypeVar("_F", bound=Callable[..., Any])
@@ -251,6 +252,22 @@ def _locked(method: _F) -> _F:
     return run  # type: ignore[return-value]
 
 
+def _alone(method: _F) -> _F:
+    # the lock lets its own thread in again, which is a signal handler in the middle of a write or close. The encoder
+    # would wait for itself for good
+    @functools.wraps(method)
+    def run(self, *args, **kwargs):
+        if self._busy:
+            raise ValueError("cant %s a writer in the middle of its own write or close, a signal handler has to leave "
+                             "that to the code that writes" % method.__name__)
+        self._busy = True
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            self._busy = False
+    return _locked(run)  # type: ignore[arg-type,return-value]
+
+
 class Writer:
     """
     Writes a file a piece at a time, made by AudioSegment.writer. Leaving the with block finishes the file. An error
@@ -261,6 +278,7 @@ class Writer:
                  cover: Any = None, converter: Any = "ffmpeg",
                  chapters: Optional[Sequence[Tuple[float, float, str]]] = None) -> None:
         self._lock = threading.RLock()
+        self._busy = False
         self._f: Optional[IO[bytes]] = None
         self._part: Optional[str] = None
         self._sink: Any = None
@@ -338,7 +356,7 @@ class Writer:
                 pass
         return _Pipe(self._converter, rate, channels, width, format, self._bitrate, self._tags, self._cover)
 
-    @_locked
+    @_alone
     def write(self, seg: AudioSegment) -> None:
         """
         seg after what is written so far. The first one decides the frame rate, the channels and the sample width of
@@ -374,7 +392,7 @@ class Writer:
                 raise tagged(CouldntEncodeError(str(e)), self._format, "cant_encode")
             raise
 
-    @_locked
+    @_alone
     def close(self) -> None:
         """Finishes the file and puts it in place. Nothing happens the second time."""
         if self._f is None:
