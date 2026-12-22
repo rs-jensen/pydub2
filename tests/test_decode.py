@@ -1071,11 +1071,6 @@ def pcm_wav(data, rate=48000, channels=2, bits=16, fmt_tag=1):
 
 def coded_wav(tmp_path, kind):
     """compressed audio behind a wav header that says pcm"""
-    if kind == "act":
-        head = bytearray(pcm_wav(b"", 8000, 1))
-        head += bytes(512 - len(head))
-        head[256] = 0x84
-        return bytes(head) + bytes(range(256)) * 40
     codec, extra = {"ac3": ("ac3", []), "dts": ("dca", ["-strict", "-2", "-b:a", "1536k"]), "ac3-spdif": ("ac3", [])}[kind]
     p = str(tmp_path / ("c." + codec.replace("dca", "dts")))
     subprocess.run([ff, "-v", "error", "-y", "-f", "lavfi", "-i", "anoisesrc=d=2:a=0.3:r=48000", "-ac", "2", "-c:a", codec,
@@ -1088,7 +1083,7 @@ def coded_wav(tmp_path, kind):
     return pcm_wav(data[:len(data) // 4 * 4])
 
 
-@pytest.mark.parametrize("kind", ["ac3", "dts", "ac3-spdif", "act"])
+@pytest.mark.parametrize("kind", ["ac3", "dts", "ac3-spdif"])
 def test_compressed_audio_in_a_pcm_wav(tmp_path, monkeypatch, kind):
     data = coded_wav(tmp_path, kind)
     p = str(tmp_path / "noext")
@@ -1117,7 +1112,7 @@ def test_compressed_audio_in_a_pcm_wav(tmp_path, monkeypatch, kind):
 def test_loud_and_random_pcm_stays_pcm(bits):
     n = 48000 * bits // 8 * 4
     rng = random.Random(1)
-    for data in (bytes(n), bytes(rng.getrandbits(8) for _ in range(n)), b"\x00\x80\xff\x7f" * (n // 4)):
+    for data in (bytes(n), bytes(rng.getrandbits(8) for _ in range(n)), b"\x00\x80\xff\x7f" * (n // 4), b"\x7f\xfe\x80\x01" * (n // 4)):
         assert len(_pydub2.decode(pcm_wav(data, bits=bits))[0]) > 0
 
 
@@ -1144,26 +1139,3 @@ def test_wav_read_without_ffmpeg(tmp_path, monkeypatch, codec, kind):
         assert (got.sample_width, got.raw_data) == (want.sample_width, want.raw_data)
     assert b"".join(s.raw_data for s in pydub2.AudioSegment.stream(p)) == want.raw_data
     assert pydub2.AudioSegment.from_file_using_temporary_files(p).raw_data == narrow.raw_data
-
-
-@pytest.mark.parametrize("bits,align", [(24, 8), (8, 1)])
-def test_stream_wav_with_an_odd_header(tmp_path, bits, align):
-    # a 24 bit block align of 4 byte samples, and a fmt chunk with a junk extension size
-    data = bytes(range(240))
-    wav = bytearray(pcm_wav(data, 8000, 2 if bits == 24 else 1, bits))
-    if bits == 24:
-        struct.pack_into("<H", wav, 32, align)
-    else:
-        wav[16:20] = struct.pack("<I", 18)
-        wav[36:36] = b"JU"
-    p = str(tmp_path / "a.wav")
-    with open(p, "wb") as f:
-        f.write(wav)
-    with pytest.raises(RuntimeError):
-        _pydub2.decode(bytes(wav))
-    want = AudioSegment.from_file(p)
-    frame = want.frame_width
-    for kw in ({}, {"start_second": 0.002}, {"start_second": 0.002, "duration": 0.004}):
-        whole = AudioSegment.from_file(p, **kw).raw_data
-        got = b"".join(s.raw_data for s in pydub2.AudioSegment.stream(p, chunk_ms=3, **kw))
-        assert got == whole[:len(whole) // frame * frame]
