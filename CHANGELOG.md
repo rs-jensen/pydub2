@@ -45,6 +45,7 @@ What changed in each release.
 - `scipy_effects`: the three filters raised on empty audio, and `eq` with one channel raised unless the length was a whole number of ms.
 - `AudioSegment(data=...)` reads a wav with an odd sized chunk before the data. It raised `CouldntDecodeError`, like pydub.
 - `stream` reads a wav above 384 kHz.
+- `stream` with `duration` could give up to a ms more than `from_file`, when the last block was a short one.
 
 ## [0.2.1] - 2026-12-21
 
