@@ -60,6 +60,8 @@ What changed in each release.
 - `export` reads a changed `AudioSegment.DEFAULT_CODECS` like pydub. It was ignored, and ogg was always vorbis.
 - Damaged opus, flac and ogg: `start_second` gave empty audio or another place without an error. A 24 bit wav whose size was never filled in was empty.
 - Two flac files of different kinds joined could lose the second one or play it as noise.
+- An ffmpeg or ffprobe that does not start is no longer called too old, and an export through ffmpeg from snap says why it fails.
+- A `.cmd` or `.bat` file works as `converter` on Windows, like in pydub.
 - A script that ends while daemon threads use pydub2 no longer aborts on Linux with Python 3.12 and older, and nothing is printed about leaks at exit.
 - `loudness` and `normalize(target_lufs=...)` are right for audio under 3364 Hz. They gave hundreds of LUFS, and `normalize` then made it silent.
 - mp3 export with `tags={}` and a cover keeps the `id3v2_version` it was given, like pydub.
