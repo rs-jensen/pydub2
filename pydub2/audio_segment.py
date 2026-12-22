@@ -2083,6 +2083,9 @@ class AudioSegment(object):
         else:
             duration = end - start  # type: ignore[operator]
 
+        if not duration and not len(self):
+            return self  # under half a ms, pydub divides by zero frames here
+
         from_power = db_to_float(from_gain)
 
         if duration > 100:

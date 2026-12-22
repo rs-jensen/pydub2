@@ -88,3 +88,9 @@ def test_filters_take_empty_audio():
     assert effects.band_pass_filter(empty, 300, 3000).raw_data == b""
     with pytest.raises(ValueError):
         effects.low_pass_filter(empty, -1)
+
+
+@pytest.mark.parametrize("mode", ["L", "R", "M", "S"])
+def test_eq_of_one_channel_with_a_part_of_a_ms_at_the_end(mode):
+    seg = pydub2.AudioSegment(np.random.default_rng(1).bytes(4411 * 4), sample_width=2, frame_rate=44100, channels=2)
+    assert effects.eq(seg, 1000, 200, channel_mode=mode, gain_dB=3).frame_count() == (4411 if mode in "LR" else 4410)  # mid and side are made with overlay, that keeps whole ms

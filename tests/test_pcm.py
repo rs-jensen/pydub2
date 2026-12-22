@@ -66,8 +66,7 @@ def test_mul_of_a_long_buffer_like_audioop(width):
 
 @pytest.mark.parametrize("width", [1, 2])
 @pytest.mark.parametrize("factor", [float("nan"), float("inf"), float("-inf")])
-def test_mul_of_a_long_buffer_fails_where_a_product_is_not_a_number(width, factor):
-    # zero times infinity is not a number, so the buffer fails if and only if it has a zero in it
+def test_mul_of_a_long_buffer_with_a_factor_that_is_not_finite(width, factor):
     lo, hi = LIMITS[width]
     rnd = random.Random(0)
     nonzero = [v for v in range(lo, hi + 1, 3) if v]
@@ -78,8 +77,14 @@ def test_mul_of_a_long_buffer_fails_where_a_product_is_not_a_number(width, facto
     else:
         with pytest.raises(ValueError):
             core.mul(buf, width, factor)
-    with pytest.raises(ValueError):
-        core.mul(pack(width, vals[:70000] + [0] + vals[70000:]), width, factor)
+    # zero times infinity is undefined in audioop, silence stays silence here
+    zero = pack(width, vals[:70000] + [0] + vals[70000:])
+    if factor == factor:
+        out = core.mul(buf, width, factor)
+        assert core.mul(zero, width, factor) == out[:70000 * width] + bytes(width) + out[70000 * width:]
+    else:
+        with pytest.raises(ValueError):
+            core.mul(zero, width, factor)
 
 
 @pytest.mark.parametrize("width", WIDTHS)

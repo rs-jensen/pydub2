@@ -174,6 +174,11 @@ static bool gain_table(double factor, std::vector<std::conditional_t<W == 1, int
 template <size_t W>
 static bool gain_run(const char *in, char *out, size_t count, double factor) {
     bool nan = false;
+    // seg.apply_gain(-20 - seg.dBFS) asks for infinite gain when seg is silent. 0 stays 0 and the rest is clipped, 0 times
+    // infinity would be not a number
+    if (std::isinf(factor)) {
+        factor = std::copysign(1e300, factor);
+    }
     if constexpr (W < 3) {
         // one and two byte samples take few values, so each is worked out once
         std::vector<std::conditional_t<W == 1, int8_t, int16_t>> table;

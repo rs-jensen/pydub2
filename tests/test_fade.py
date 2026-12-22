@@ -214,3 +214,15 @@ def test_fade_without_a_position_takes_the_whole_segment(ms, given):
     seg = clip(AudioSegment, 2, 1, ms * 8, 8000)
     want = seg.fade(to_gain=-6, **dict(dict(start=0, end=len(seg)), **given))
     assert seg.fade(to_gain=-6, **given).raw_data == want.raw_data
+
+
+@pytest.mark.parametrize("width", [1, 2, 4])
+def test_gain_to_a_target_on_silence(width):
+    # what everybody writes to match a loudness, dBFS of silence is -inf
+    silent = AudioSegment(bytes(100 * width), sample_width=width, frame_rate=8000, channels=1)
+    assert silent.apply_gain(-20 - silent.dBFS) == silent
+
+
+def test_fade_of_audio_under_half_a_ms_keeps_it():
+    seg = AudioSegment(b"\1\2" * 20, sample_width=2, frame_rate=44100, channels=1)
+    assert seg.fade(to_gain=-3, start=0, end=101) == seg

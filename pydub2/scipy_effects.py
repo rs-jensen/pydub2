@@ -163,11 +163,11 @@ def eq(seg: _S, focus_freq: float, bandwidth: float = 100, channel_mode: str = "
     if channel_mode == "L":
         parts = seg.split_to_mono()
         left = _eq(parts[0], focus_freq, bandwidth, filter_mode, gain_dB, order)
-        return left.from_mono_audiosegments(left, parts[1])
+        return left.from_mono_audiosegments(left, parts[1], fill_up=True)  # _eq drops a last part of a ms
 
     if channel_mode == "R":
         parts = seg.split_to_mono()
-        return parts[0].from_mono_audiosegments(parts[0], _eq(parts[1], focus_freq, bandwidth, filter_mode, gain_dB, order))
+        return parts[0].from_mono_audiosegments(parts[0], _eq(parts[1], focus_freq, bandwidth, filter_mode, gain_dB, order), fill_up=True)
 
     if channel_mode == "M+S":
         return ms_to_stereo(_eq(stereo_to_ms(seg), focus_freq, bandwidth, filter_mode, gain_dB, order))
@@ -175,11 +175,11 @@ def eq(seg: _S, focus_freq: float, bandwidth: float = 100, channel_mode: str = "
     if channel_mode == "M":
         parts = stereo_to_ms(seg).split_to_mono()
         mid = _eq(parts[0], focus_freq, bandwidth, filter_mode, gain_dB, order)
-        return ms_to_stereo(mid.from_mono_audiosegments(mid, parts[1]))
+        return ms_to_stereo(mid.from_mono_audiosegments(mid, parts[1], fill_up=True))
 
     # S, the last of channel_modes
     parts = stereo_to_ms(seg).split_to_mono()
     side = _eq(parts[1], focus_freq, bandwidth, filter_mode, gain_dB, order)
-    return ms_to_stereo(parts[0].from_mono_audiosegments(parts[0], side))
+    return ms_to_stereo(parts[0].from_mono_audiosegments(parts[0], side, fill_up=True))
 
 

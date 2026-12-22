@@ -167,7 +167,7 @@ Use librosa when you want analysis, such as spectrograms, beats and pitch. Versi
 
 Use pyminiaudio when you want to play or record sound. It is a small wheel with MIT code.
 
-Use rapidub when you want pydub's own results with faster silence detection and effects, and you have ffmpeg for exports. It holds the whole file in memory. I have not timed it.
+Use rapidub when you want pydub's own results with faster silence detection, and you have ffmpeg for exports. It holds the whole file in memory. In 0.1.0 `scipy_effects` raised an error in my tests, and only the first of two mp3 or flac files joined into one was read, unless it decodes with ffmpeg. I have not timed it.
 
 Use pydub 0.25.1, or one of its forks, if your code works today, you only touch wav, and you stay on Python 3.12 or older. Nothing forces you to move. On 3.13 and newer you need `audioop-lts`, and pydub has had no release on PyPI since 2021.
 

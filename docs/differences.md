@@ -43,14 +43,14 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 
 ### Damaged files
 
-- Damaged files can have another length than with ffmpeg, a few ms of difference where the damage is.
+- Damaged files can have another length than with ffmpeg, a few ms of difference where the damage is, up to a frame for flac (see below).
 - mp3 keeps and drops frames around junk like ffmpeg does. It mixes a stream that switches between mono and stereo like ffmpeg, and it decodes a last frame cut short up to the cut.
 - mp3 with junk in front of the first frame or the id3 tag (zeros, a stray byte, a tag with a wrong size, a second tag) is decoded without ffmpeg. It finds its first frame like ffmpeg does: two headers in a row within 64k. A file that starts with junk also needs four frames in a row that start within the first 1 MiB.
 - mp3 inside mpeg ts, mpeg ps, mp4, matroska, avi, flv, zip, tar and the like goes to ffmpeg. So does a junk start whose frames are cut up more than twice.
 - Past 64k of junk, or with a long run of repeated sync words in it, the result can differ by a frame or a few samples.
 - Still decoded differently: mp3PRO and a last frame cut inside its first 36 bytes. Frames that decode junk (damaged side info, damaged main data, or a bit reservoir from the wrong frame) follow ffmpeg's rules, but not its fixed point and float arithmetic. Of 1632 damaged test files (junk of 1 byte to 64 kB, fake sync words, cut, doubled and missing frames, each header bit flipped, random main data) 39 differ by more than 1: 34 by 2 to 9 in at most 9 samples, the worst by 296 in one sample of a frame far past full scale. A seek into such a damaged stream can differ from the full read for a frame or two after the seek point.
 - A flac frame with a bad crc is kept as silence of the same length. ffmpeg keeps its damaged samples, which can be loud noise. The length is the same and that one frame differs. ffmpeg 6 drops that frame and the two after it instead.
-- A flac frame with a damaged or missing header is kept as silence too. ffmpeg drops it, so the file is one frame longer than with ffmpeg.
+- A flac frame with a damaged or missing header is kept as silence too. ffmpeg drops it, so the file is one frame (4096 samples in most files, 93 ms) longer than with ffmpeg.
 - A flac frame that dr_flac cannot decode is dropped like ffmpeg does, and decoding goes on after it. The first frame, the last frame and more than 8 damaged frames in a row are dropped, where ffmpeg may keep them. A seek into a silent frame lands on the next good one.
 - Damaged ogg vorbis keeps the audio of a page with a bad checksum, where ffmpeg drops the page (about a second).
 - opus with a bad page, and ogg vorbis with a broken page header before the end (bytes missing or overwritten), make the built in decoder give up, so `from_file` uses ffmpeg. Junk after the last page, like an id3v1 tag, is no damage.
@@ -116,7 +116,7 @@ With `pydub2.strict = True` or `PYDUB2_STRICT=1` the sections "Reading files", "
 - `remove_dc_offset` with an offset that does not fit the sample width raises `ValueError` where pydub raises `OverflowError`.
 - A negative width, channel count or rate goes the same way. `set_sample_width(-1)`, `set_frame_rate(-5)` and a wav export with width -1 are `ValueError`. `set_channels(0)` is `ValueError` in both.
 - On a new `AudioSegment` a width, channel count or rate of 0 or below raises the same class as pydub (`ZeroDivisionError`, or `ValueError` from `len`).
-- `mul` (`apply_gain`, fades) with a nan factor, or an infinite factor on a zero sample, raises `ValueError`. The result is undefined in audioop.
+- `apply_gain` and fades with a nan gain raise `ValueError`. With an infinite gain, which `seg.apply_gain(-20 - seg.dBFS)` asks for when `seg` is silent, a zero sample stays zero. Both are undefined in audioop, where 32 bit silence can become noise on x86.
 - `scipy_effects.eq` with a nan `gain_dB` raises `ValueError`. pydub returns `None`, or fails with `AttributeError` in the mid-side modes.
 - When ffmpeg is missing, a file in a format pydub2 cannot read itself raises `FileNotFoundError`. A wav, flac, mp3, ogg or opus file it cannot decode raises `CouldntDecodeError`, known by its name, its `format` or its first bytes. When ffmpeg would read it, like a-law, mu-law and ADPCM wav, chained ogg and ogg flac, the error is also a `FileNotFoundError` as in pydub, and says that the file needs ffmpeg and how to get it. A damaged file only says that it cannot be read.
 - `pydub2.max_duration`, `pydub2.max_bytes`, `pydub2.max_file_size` and `pydub2.ffmpeg_timeout` are new, all off by default. A file longer than `max_duration`, that decodes to more than `max_bytes`, or that is larger than `max_file_size`, raises `CouldntDecodeError`. `max_file_size` also applies to a file object given to `mediainfo`, `mediainfo_json` and `AudioSegment(data=file)`.
