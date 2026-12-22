@@ -157,10 +157,12 @@ else()
     # arm64 compilers fuse multiply and add, without that stretch, loudness and ogg vorbis give the same numbers as on x86_64
     set_source_files_properties(src/stretch.cpp src/loudness.cpp src/third_party/stb_vorbis.c PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
     target_compile_options(ebur128 PRIVATE -ffp-contract=off)
-    # not on 32 bit x86, where the floats of these two come out a little different at each level
+    # not on 32 bit x86, where floats come out a little different at each level. clang makes the search in stretch slower at -O3
     if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-        set_source_files_properties(src/stretch.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off")
-        # and gcc on arm64 fuses other sums in the mp3 decoder
+        if(CMAKE_CXX_COMPILER_ID STREQUAL GNU)
+            set_source_files_properties(src/stretch.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off")
+        endif()
+        # gcc on arm64 fuses other sums in the mp3 decoder at -O3
         if(APPLE OR CMAKE_SYSTEM_PROCESSOR STREQUAL x86_64)
             set_source_files_properties(src/decode.cpp PROPERTIES COMPILE_OPTIONS -O3)
         endif()
