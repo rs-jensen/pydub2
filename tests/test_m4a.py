@@ -231,6 +231,25 @@ def test_an_edit_far_into_the_file(files, tmp_path, monkeypatch, no_imageio_ffmp
     assert like_ffmpeg(path, monkeypatch, refuse=not MAC) or not MAC
 
 
+def test_an_edit_that_ends_after_the_last_packet(files, tmp_path, monkeypatch, no_imageio_ffmpeg):
+    # some versions of ffmpeg write how short the last packet is and round the edit up to a whole ms, past that. All of the
+    # packet came then, up to 23 ms too much
+    path = str(tmp_path / "a.m4a")
+    ffmpeg("-i", files["wav"], "-c:a", "aac", "-aac_pns", "0", "-movie_timescale", "44100", path)
+    data = bytearray(open(path, "rb").read())
+    at = data.index(b"stts") + 8
+    packets = sum(struct.unpack_from(">%dI" % (2 * struct.unpack_from(">I", data, at)[0]), data, at + 4)[::2])
+    end = at - 12 + struct.unpack_from(">I", data, at - 12)[0]
+    new = struct.pack(">5I", 2, packets - 1, 1024, 1, 500)
+    for box in (b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stts"):
+        i = data.index(box) - 4
+        struct.pack_into(">I", data, i, struct.unpack_from(">I", data, i)[0] + len(new) - (end - at))
+    data[at:end] = new
+    open(path, "wb").write(data)
+    edits(path, (packets * 1024, 1024))
+    assert like_ffmpeg(path, monkeypatch).frame_count() == (packets - 2) * 1024 + 500
+
+
 def test_a_part_that_starts_near_the_edit(files, tmp_path, monkeypatch, no_imageio_ffmpeg):
     # the packet the edit cuts in two has time 0 in some versions of Windows, a seek to it counted from the wrong frame
     path = str(tmp_path / "a.m4a")
@@ -251,6 +270,16 @@ def test_a_fragment_that_claims_billions_of_packets(files, tmp_path, no_ffmpeg):
     struct.pack_into(">I", data, data.index(b"trun") + 8, 1 << 25)
     with pytest.raises(FileNotFoundError, match="ffmpeg"):
         AudioSegment.from_file(BytesIO(data))
+
+
+def test_two_recordings_in_fragments_joined_go_to_ffmpeg(files, tmp_path, no_ffmpeg):
+    # AudioToolbox gave the first one and no error
+    path = str(tmp_path / "a.m4a")
+    ffmpeg("-i", files["wav"], "-c:a", "aac", "-movflags", "+frag_keyframe+empty_moov", "-frag_duration", "300000", path)
+    data = open(path, "rb").read()
+    _pydub2.Decoder(data)
+    with pytest.raises(RuntimeError):
+        _pydub2.Decoder(data * 2)
 
 
 def test_very_many_fragments_go_to_ffmpeg(files, tmp_path, no_ffmpeg):

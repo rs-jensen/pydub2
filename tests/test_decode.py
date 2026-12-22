@@ -1062,6 +1062,23 @@ def test_flac_behind_an_id3_tag(tmp_path, monkeypatch):
     assert b"".join(s.raw_data for s in pydub2.AudioSegment.stream(p)) == want.raw_data
 
 
+def test_flac_behind_a_tag_of_any_length():
+    # with some lengths dr_flac found its first frame far into the file, and what was before it was gone
+    r = random.Random(1)
+    pcm = array.array("h", [r.randrange(-9000, 9000) for _ in range(120000)])
+    data = pydub2.AudioSegment(pcm, sample_width=2, frame_rate=RATE, channels=1).export(format="flac").read()
+    for n in range(100):
+        assert _pydub2.decode(b"ID3\3" + bytes(5) + bytes([n]) + bytes(n) + data)[0] == pcm.tobytes(), n
+
+
+def test_flac_with_another_kind_joined_on_goes_to_ffmpeg():
+    # another rate and another channel count at once, only the first part came out
+    first = pydub2.AudioSegment.silent(500, 48000).export(format="flac").read()
+    noise = pydub2.AudioSegment(random.Random(1).randbytes(4 * RATE * 8), sample_width=2, frame_rate=RATE, channels=2)
+    with pytest.raises(RuntimeError):
+        _pydub2.decode(first + noise.export(format="flac").read())
+
+
 def pcm_wav(data, rate=48000, channels=2, bits=16, fmt_tag=1):
     align = channels * bits // 8
     return (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " +

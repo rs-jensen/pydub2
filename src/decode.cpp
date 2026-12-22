@@ -601,6 +601,9 @@ struct Flac : Dec {
                 owed = !lost && counted && was != UINT64_MAX && first() > was && gap <= 8ull * f->maxBlockSizeInPCMFrames ? gap : 0;
                 lost = false;
                 held = true;
+            } else if (in.pos < in.len) {
+                // 64 frames in a row that dr_flac refuses, like another file joined on. ffmpeg goes on behind them
+                fail();
             } else {
                 break;
             }
@@ -2017,6 +2020,10 @@ static bool mp4_boxes(Input *in, uint64_t at, uint64_t end, uint64_t *packets, i
         if (!memcmp(h + 4, "trun", 4) && read_at(in, at + head, n, 8) && (*packets += be32(n + 4)) > in->len) {
             return false;
         }
+        // a recording in fragments with another behind it, AudioToolbox stops at the end of the first
+        if (!level && fragments && !memcmp(h + 4, "moov", 4)) {
+            return false;
+        }
         if (!memcmp(h + 4, "moof", 4) && ++fragments > 32768) {
             return false;
         }
@@ -2190,7 +2197,8 @@ struct Mp4 {
     void range(double rate, uint32_t fpp, uint64_t *first, uint64_t *last) const {
         *first = edit ? frame((double)from, false, rate, fpp) : 0;
         *first = named ? std::max<uint64_t>(*first, 1024) : *first;
-        *last = frag ? UINT64_MAX : frame(edit && dur ? (double)from + (double)dur * scale / movie : total, true, rate, fpp);
+        // the edit is often in whole ms, rounded up past the end of the packets
+        *last = frag ? UINT64_MAX : frame(edit && dur ? std::min(total, (double)from + (double)dur * scale / movie) : total, true, rate, fpp);
     }
 
     // the tag counts, unless an edit cuts away more. One whose frames end more than a packet before those of the file is
@@ -2599,7 +2607,7 @@ static bool ogg_has(const uint8_t *buf, size_t len, const char *magic, size_t n)
     return len >= 27 && len >= 27 + buf[26] + n && !memcmp(buf, "OggS", 4) && !memcmp(buf + 27 + buf[26], magic, n);
 }
 
-// some taggers put an id3v2 tag in front of a flac, dr_flac skips it
+// some taggers put an id3v2 tag in front of a flac. dr_flac skips it but then looks for the first frame in the wrong place
 static bool flac_at(Input &in, uint64_t at) {
     uint8_t m[4];
     bool is = seek_to(&in, at) && in_read(&in, m, 4) == 4 && !memcmp(m, "fLaC", 4);
@@ -2646,7 +2654,7 @@ static std::unique_ptr<Decoder> detect(Input in) {
     size_t len = in_read(&in, h, sizeof(h));
     seek_to(&in, 0);
     uint64_t tags = len >= 10 && !memcmp(h, "ID3", 3) ? mp3_id3(in) : 0;
-    if (tags && wav_at(in, tags)) {
+    if (tags && (wav_at(in, tags) || flac_at(in, tags))) {
         in.base = tags;
         in.len -= tags;
         seek_to(&in, 0);
@@ -2659,7 +2667,7 @@ static std::unique_ptr<Decoder> detect(Input in) {
         d.reset(new Wav);
     } else if (len >= 12 && !memcmp(h, "FORM", 4) && (!memcmp(h + 8, "AIFF", 4) || !memcmp(h + 8, "AIFC", 4))) {
         d.reset(new Aiff);
-    } else if (len >= 4 && (!memcmp(h, "fLaC", 4) || (!memcmp(h, "ID3", 3) && flac_at(in, mp3_id3(in))))) {
+    } else if (len >= 4 && !memcmp(h, "fLaC", 4)) {
         d.reset(new Flac);
     } else if (len >= 4 && !memcmp(h, "\x1a\x45\xdf\xa3", 4)) {
         d.reset(new Webm);
