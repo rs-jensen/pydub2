@@ -7,6 +7,7 @@ import signal
 import struct
 import sys
 import threading
+import weakref
 from math import log, ceil, inf
 from io import BytesIO
 from warnings import warn
@@ -348,6 +349,23 @@ def timeout():
     return t
 
 
+# what only the process that opened it may write to, like the input of an ffmpeg that runs
+_own_files: weakref.WeakSet[Any] = weakref.WeakSet()
+
+
+def _forked():
+    # a forked process has them too, and ffmpeg waits for the end of its input until that process has let go of it as well
+    null = os.open(os.devnull, os.O_RDWR)
+    for f in list(_own_files):
+        if not f.closed:
+            os.dup2(null, f.fileno(), False)
+    os.close(null)
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_forked)
+
+
 def run(command, data=None, **kwargs):
     t = timeout()
     try:
@@ -357,6 +375,8 @@ def run(command, data=None, **kwargs):
         # a group of its own, so a timeout or Ctrl-C also stops what a wrapper script around ffmpeg started
         with subprocess.Popen(command, stdin=None if data is None else subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
                    **kwargs) as p:
+            if p.stdin:
+                _own_files.add(p.stdin)
             try:
                 out, err = p.communicate(data, timeout=t)
             except BaseException:

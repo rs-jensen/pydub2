@@ -402,3 +402,79 @@ def test_a_forked_process_leaves_m4a_to_ffmpeg(tmp_path):
     subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", wav, m4a], check=True)
     p = subprocess.run([sys.executable, "-c", code], cwd=str(tmp_path), capture_output=True, text=True, timeout=120)
     assert p.returncode == 0, p.stderr
+
+
+def test_first_use_in_threads_leaves_the_warnings_on():
+    # two threads that both hid the deprecation of audioop left every warning of the program off, in about half the runs
+    code = """
+import sys, threading, warnings
+import _pydub2, pydub2
+sys.setswitchinterval(1e-6)
+before = list(warnings.filters)
+go = threading.Barrier(8)
+def use(i):
+    go.wait()
+    try:
+        _pydub2.rms(b"abc", 9 if i % 2 else 1)
+    except ValueError:
+        pass
+ts = [threading.Thread(target=use, args=(i,)) for i in range(8)]
+[t.start() for t in ts]
+[t.join() for t in ts]
+assert warnings.filters == before
+"""
+    for _ in range(10):
+        subprocess.run([sys.executable, "-c", code], check=True, timeout=120)
+
+
+needs_fork = pytest.mark.skipif(not hasattr(os, "register_at_fork"), reason="no fork here")
+
+
+def ends(pid, seconds=20):
+    # the exit status of a forked child, or None for one that hangs and is stopped here
+    end = time.time() + seconds
+    while time.time() < end:
+        done, status = os.waitpid(pid, os.WNOHANG)
+        if done:
+            return status
+        time.sleep(0.01)
+    os.kill(pid, 9)
+    os.waitpid(pid, 0)
+
+
+@needs_fork
+@pytest.mark.filterwarnings("ignore:.*multi-threaded:DeprecationWarning")
+def test_mp3_in_a_process_forked_during_an_mp3_export():
+    from pydub2 import _mp3
+    if _mp3.lib() is None:
+        pytest.skip("no lame")
+    with _mp3.setup, _mp3.turns:
+        pid = os.fork()
+        if not pid:
+            try:
+                SEG[:100].export(io.BytesIO(), format="mp3")
+                os._exit(0)
+            finally:
+                os._exit(1)
+        assert ends(pid) == 0
+
+
+@needs_fork
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+@pytest.mark.filterwarnings("ignore:.*multi-threaded:DeprecationWarning")
+def test_ffmpeg_ends_while_a_process_forked_since_it_began_lives(tmp_path):
+    # the child holds the input of ffmpeg too, and ffmpeg waited for it to end
+    out = AudioSegment.writer(tmp_path / "a.ac3")
+    out.write(SEG)
+    pid = os.fork()
+    if not pid:
+        time.sleep(60)
+        os._exit(0)
+    t = threading.Thread(target=out.close, daemon=True)
+    t.start()
+    t.join(20)
+    hangs = t.is_alive()
+    os.kill(pid, 9)
+    os.waitpid(pid, 0)
+    t.join()
+    assert not hangs

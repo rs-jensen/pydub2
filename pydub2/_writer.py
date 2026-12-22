@@ -17,7 +17,7 @@ shutil, subprocess, tempfile = (Lazy(n) for n in ("shutil", "subprocess", "tempf
 from . import _ffmpeg, _mp3
 from .exceptions import CouldntEncodeError, InvalidTag, tagged
 from .logging_utils import log_conversion
-from .utils import NOWINDOW, fsdecode, timeout
+from .utils import NOWINDOW, _own_files, fsdecode, timeout
 
 if TYPE_CHECKING:
     from .audio_segment import AudioSegment
@@ -161,6 +161,7 @@ class _Pipe:
             except OSError as e:
                 self.err.close()
                 raise tagged(CouldntEncodeError(_ffmpeg.cant_start(e)), format, "cant_start")
+            _own_files.add(self.proc.stdin)
         except BaseException:
             self.abort()
             raise
