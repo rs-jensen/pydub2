@@ -6,10 +6,10 @@ strict = _env in ("1", "true", "yes", "y", "on", "t")
 if _env not in ("", "0", "false", "no", "n", "off", "f") and not strict:
     warnings.warn("PYDUB2_STRICT=%r is not a yes or a no, strict mode stays off. Use 1 or 0." % _env, RuntimeWarning)
 del _env
-max_duration = None
-max_bytes = None
-max_file_size = None
-ffmpeg_timeout = None
+max_duration: "float | None" = None
+max_bytes: "float | None" = None
+max_file_size: "float | None" = None
+ffmpeg_timeout: "float | None" = None
 
 from .audio_segment import AudioSegment as AudioSegment
 from .utils import read_chapters as read_chapters

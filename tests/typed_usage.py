@@ -1,6 +1,7 @@
 # not run by pytest, mypy and pyright check that the usual calls give the types a user expects
 from typing import Dict, Iterator, List, Optional, Tuple, assert_type
 
+import pydub2
 from pydub2 import AudioSegment, read_chapters, read_cover, read_tags
 from pydub2 import effects
 from pydub2.utils import make_chunks, stereo_to_ms
@@ -28,6 +29,11 @@ chapters = read_chapters("a.mp3")
 assert_type(chapters, List[Tuple[int, int, str]])
 a.export("a.m4b", chapters=chapters)
 AudioSegment.writer("a.m4b", chapters=chapters)
+a.export("a.mp3", bitrate=64000)
+AudioSegment.writer("a.mp3", bitrate=64000)
+pydub2.max_duration = 3600
+pydub2.max_file_size = pydub2.max_bytes = 10 ** 9
+pydub2.ffmpeg_timeout = 1.5
 assert_type(a.bass(3).treble(-3), AudioSegment)
 assert_type(a.append(a, 10, equal_power=True), AudioSegment)
 with AudioSegment.writer("a.mp3", bitrate="64k") as out:

@@ -1548,7 +1548,7 @@ class AudioSegment(object):
         return obj
 
     def export(self, out_f: Optional[AudioFile] = None, format: Optional[str] = None, codec: Optional[str] = None,
-               bitrate: Optional[str] = None, parameters: Optional[List[str]] = None,
+               bitrate: Union[str, int, None] = None, parameters: Optional[List[str]] = None,
                tags: Optional[Dict[str, Any]] = None, id3v2_version: str = '4',
                cover: Union[str, "os.PathLike[str]", bytes, None] = None,
                chapters: Optional[Iterable[Tuple[float, float, str]]] = None) -> IO[bytes]:
@@ -1741,7 +1741,7 @@ class AudioSegment(object):
                                                   id3v2_version, cover, why, chapters=chapters))
 
     @classmethod
-    def writer(cls, out_f: AudioFile, format: Optional[str] = None, bitrate: Optional[str] = None,
+    def writer(cls, out_f: AudioFile, format: Optional[str] = None, bitrate: Union[str, int, None] = None,
                tags: Optional[Dict[str, Any]] = None, cover: Union[str, "os.PathLike[str]", bytes, None] = None,
                chapters: Optional[Iterable[Tuple[float, float, str]]] = None) -> Writer:
         """
