@@ -85,6 +85,16 @@ def test_alac_is_the_samples_that_went_in(files, no_ffmpeg):
         assert AudioSegment.from_file(files[name]).raw_data == AudioSegment.from_file(files["wav"]).raw_data
 
 
+@pytest.mark.skipif(not MAC, reason="ALAC goes to ffmpeg on Windows")
+def test_alac_packet_that_audiotoolbox_leaves_out(no_ffmpeg):
+    # made by ffmpeg: 800 frames of clipped noise and silence, which went missing without an error, then 500 frames more
+    path = os.path.join(os.path.dirname(__file__), "data", "alac_lost_packet.m4a")
+    with pytest.raises(FileNotFoundError, match="ffmpeg"):
+        AudioSegment.from_file(path)
+    with pytest.raises(pydub2.exceptions.CouldntDecodeError):
+        list(AudioSegment.stream(path))
+
+
 def test_aac_is_within_a_step_of_ffmpeg_without_it(files, monkeypatch, no_imageio_ffmpeg):
     want = {n: ffmpeg_reads(files[n]) for n in ("aac", "adts")}
     monkeypatch.setattr(AudioSegment, "converter", "/nonexistent/ffmpeg")

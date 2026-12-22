@@ -2293,6 +2293,7 @@ struct Apple : Dec {
     bool joined = false; // ALAC packets of different lengths, AudioToolbox seeks as if they were all the same
     // the cut where AudioToolbox does not take one: frames before the start and frames left to read
     uint64_t lead = 0, left = UINT64_MAX;
+    uint64_t pos = 0; // frames before the next read
 
     ~Apple() {
         if (forked) {
@@ -2506,6 +2507,11 @@ struct Apple : Dec {
                 fail();
             }
             if (!k) {
+                // it leaves out an ALAC packet it cannot decode without an error, ffmpeg writes some when loud noise
+                // stops inside one
+                if (!aac && pos + done < frames) {
+                    fail();
+                }
                 break;
             }
             char *o = out + done * channels * width;
@@ -2522,6 +2528,7 @@ struct Apple : Dec {
             done += k;
         }
         left -= left == UINT64_MAX ? 0 : done;
+        pos += done;
         return done * channels * width;
     }
 
@@ -2533,6 +2540,7 @@ struct Apple : Dec {
             fail();
         }
         left = left == UINT64_MAX ? left : frames - from;
+        pos = from;
         std::vector<char> skip(4096 * channels * width);
         while (from < to) {
             size_t n = (size_t)std::min<uint64_t>(to - from, 4096);
