@@ -175,6 +175,7 @@ The bundled build is the tested one. The wheels use the versions in [THIRD_PARTY
 
 - [Long files and MemoryError](https://github.com/rs-jensen/pydub2/blob/main/docs/long-files.md)
 - [AudioSegment to numpy and back](https://github.com/rs-jensen/pydub2/blob/main/docs/numpy.md)
+- [split_on_silence is slow, or does not split](https://github.com/rs-jensen/pydub2/blob/main/docs/split-on-silence.md)
 - [Couldn't find ffmpeg or avconv, ffprobe not found, WinError 2](https://github.com/rs-jensen/pydub2/blob/main/docs/ffmpeg-errors.md)
 - [Is pydub still maintained?](https://github.com/rs-jensen/pydub2/blob/main/docs/maintained.md)
 - [Contributing and reporting differences](https://github.com/rs-jensen/pydub2/issues)

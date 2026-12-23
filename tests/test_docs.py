@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 # pages whose python blocks are run, the README first
 PAGES = [README, ROOT / "docs" / "features.md", ROOT / "docs" / "untrusted-files.md"]
-PAGES += [ROOT / "docs" / (n + ".md") for n in ("long-files", "numpy", "ffmpeg-errors")]
+PAGES += [ROOT / "docs" / (n + ".md") for n in ("index", "long-files", "numpy", "ffmpeg-errors", "split-on-silence")]
 
 # what the snippets in the README take for granted, they are pieces of one session
 PRELUDE = """\
@@ -51,6 +51,16 @@ def free_names(code):
         elif isinstance(node, ast.arg):
             bound.add(node.arg)
     return used - bound
+
+
+def test_links_between_the_pages():
+    # the folder is also a site, where a link out of it leads nowhere
+    pages = {p.name: p.read_text(encoding="utf-8") for p in (ROOT / "docs").glob("*.md")}
+    for name, text in pages.items():
+        for to, anchor in re.findall(r"\]\((?!https?:)([^)#]*)#?([^)]*)\)", re.sub(r"`[^`]*`", "", text)):
+            assert (to or name) in pages, (name, to)
+            heads = [re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in re.findall(r"^#+ (.+)", pages[to or name], re.M)]
+            assert not anchor or anchor in heads, (name, to, anchor)
 
 
 def has_mp3_writer():

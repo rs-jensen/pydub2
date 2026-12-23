@@ -4,7 +4,7 @@ pydub2 is MIT. The Python layer is a port of pydub (MIT, licenses/pydub.txt). Th
 
 ## What is bundled
 
-The C++ extension has the libraries listed in [THIRD_PARTY.md](../THIRD_PARTY.md) built in. All of them are MIT, BSD, public domain or MIT-0. The text of each license is in `licenses/` in the source tree and in `*.dist-info/licenses/licenses` of an installed wheel.
+The C++ extension has the libraries listed in [THIRD_PARTY.md](https://github.com/rs-jensen/pydub2/blob/main/THIRD_PARTY.md) built in. All of them are MIT, BSD, public domain or MIT-0. The text of each license is in `licenses/` in the source tree and in `*.dist-info/licenses/licenses` of an installed wheel.
 
 Only the libFLAC library is built from the FLAC source. The flac and metaflac programs and the replaygain code, which are GPL or LGPL, are not built and not in the wheel.
 

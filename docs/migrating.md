@@ -54,7 +54,7 @@ This prints `True` with the compat package installed. The same goes for `pydub.u
 
 To turn it off for one run, set `PYDUB2_COMPAT=0` in the environment. The snippet above then prints `False` and the real pydub loads. To turn it off for good, run `pip uninstall pydub2-compat`. If pydub2 cannot be imported, the hook prints one line to stderr and the real pydub is used.
 
-Things to know. `pip list` and `importlib.metadata.version("pydub")` still report the real pydub. `pydub.pyaudioop` and `pydub.audioop` do not exist, because pydub2 does not need audioop. The hook needs the `.pth` file to be read, so it does nothing under `python -S`. The full list is in [compat/README.md](../compat/README.md).
+Things to know. `pip list` and `importlib.metadata.version("pydub")` still report the real pydub. `pydub.pyaudioop` and `pydub.audioop` do not exist, because pydub2 does not need audioop. The hook needs the `.pth` file to be read, so it does nothing under `python -S`. The full list is in [compat/README.md](https://github.com/rs-jensen/pydub2/blob/main/compat/README.md).
 
 ## mp3
 

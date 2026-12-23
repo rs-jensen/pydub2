@@ -34,4 +34,4 @@ go to ffmpeg as they are. Do not show exception text to end users, ffmpeg errors
 server. Numbers such as `silent(duration)`, `seg * n` and `set_frame_rate(n)` use memory in proportion to
 the number, so keep them in bounds. For the rest, run decoding in a worker with a memory and time limit.
 
-To report a security problem, see [SECURITY.md](../SECURITY.md).
+To report a security problem, see [SECURITY.md](https://github.com/rs-jensen/pydub2/blob/main/SECURITY.md).
