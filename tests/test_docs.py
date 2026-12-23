@@ -15,6 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 # pages whose python blocks are run, the README first
 PAGES = [README, ROOT / "docs" / "features.md", ROOT / "docs" / "untrusted-files.md"]
+PAGES += [ROOT / "docs" / (n + ".md") for n in ("index", "long-files", "numpy", "ffmpeg-errors", "split-on-silence")]
 
 # what the snippets in the README take for granted, they are pieces of one session
 PRELUDE = """\
@@ -52,6 +53,16 @@ def free_names(code):
     return used - bound
 
 
+def test_links_between_the_pages():
+    # the folder is also a site, where a link out of it leads nowhere
+    pages = {p.name: p.read_text(encoding="utf-8") for p in (ROOT / "docs").glob("*.md")}
+    for name, text in pages.items():
+        for to, anchor in re.findall(r"\]\((?!https?:)([^)#]*)#?([^)]*)\)", re.sub(r"`[^`]*`", "", text)):
+            assert (to or name) in pages, (name, to)
+            heads = [re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in re.findall(r"^#+ (.+)", pages[to or name], re.M)]
+            assert not anchor or anchor in heads, (name, to, anchor)
+
+
 def has_mp3_writer():
     return _mp3.available() or shutil.which("ffmpeg") is not None
 
@@ -79,6 +90,8 @@ def test_readme_block_runs(page, line, code, tmp_path):
         pytest.importorskip("numpy")
     if '"mp3"' in code and not has_mp3_writer():
         pytest.skip("needs pydub2-mp3 or ffmpeg to write mp3")
+    if ".m4b" in code and shutil.which("ffmpeg") is None:
+        pytest.skip("needs ffmpeg to write m4b")
 
     # real files for the names the snippets open, made by pydub2 itself, so no ffmpeg is needed
     from pydub2.generators import Sine

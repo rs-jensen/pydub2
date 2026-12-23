@@ -1,18 +1,14 @@
 from __future__ import annotations, division
 
 import array
+import functools
 import numbers
 import operator
 import os
-from tempfile import TemporaryFile, NamedTemporaryFile
-import subprocess
 import sys
 import struct
-import wave
-from .utils import FLOAT_TAGS, dict_set, fsdecode, get_encoder_name, mediainfo_json, needs_ffmpeg, sniff, aifc_tag
+from .utils import behind_id3, native_format, FLOAT_TAGS, dict_set, fsdecode, get_encoder_name, mediainfo_json, needs_ffmpeg, sniff, aifc_tag
 from .logging_utils import log_conversion, log_subprocess_output
-import base64
-from decimal import Decimal
 from collections import namedtuple
 
 try:
@@ -21,7 +17,7 @@ except:
     from io import StringIO
 
 from io import BytesIO
-from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional, Tuple, Type, TypeVar, Union, cast, overload
+from typing import IO, TYPE_CHECKING, Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple, Type, TypeVar, Union, cast, overload
 
 if TYPE_CHECKING:
     import numpy
@@ -60,8 +56,14 @@ from .exceptions import (
 )
 from . import _ffmpeg
 from . import _mp3
+from ._writer import Writer
 import _pydub2
 import pydub2
+from ._lazy import Lazy
+
+# imported on first use, pydub has them here
+base64, subprocess, tempfile, wave = (Lazy(n) for n in ("base64", "subprocess", "tempfile", "wave"))
+
 
 if sys.version_info >= (3, 0):
     basestring = str
@@ -69,8 +71,14 @@ if sys.version_info >= (3, 0):
     StringIO = BytesIO
 
 
+# the formats AudioToolbox reads on macOS, by what native_format says, and the format names that fit each
+APPLE_FORMATS = {"m4a": ("m4a", "mp4", "m4b", "m4v", "mov", "3gp", "3g2", "ipod", "alac"), "caf": ("caf",), "aac": ("aac", "adts")}
+
+
 # a subclass that has its own version of one of these builds its sums like pydub, through _spawn
 _SPAWN_HOOKS = ("__new__", "__init__", "__setattr__", "_data", "_spawn")
+# and with its own version of one of these it is sliced through __getitem__
+_SLICE_HOOKS = ("__getitem__", "_parse_position", "frame_count", "__len__", "_piece")
 
 
 def _hooked(cls, names=_SPAWN_HOOKS):
@@ -127,6 +135,11 @@ def _wav_high_rate(data, rate, channels, width):
 
 # the encoders ffmpeg picks for these formats when no codec is given, which the built in ones stand in for
 _OWN_CODECS = {"flac": "flac", "ogg": "libvorbis", "opus": "libopus", "mp3": "libmp3lame"}
+
+
+def _nothing(filename):
+    # what to add to the error for a file with no bytes in it
+    return ". there is nothing in it" + ("" if filename else ", or the file object is at its end and needs seek(0) first")
 
 
 def _bits_per_second(bitrate, format, channels, converter):
@@ -190,6 +203,13 @@ def _write_out(out_f, *parts):
         out_f.write(part)
     out_f.seek(0)
     return out_f
+
+
+def _write_mp3(out_f, mp3, chapters):
+    if not chapters:
+        return _write_out(out_f, mp3)
+    f = BytesIO(mp3)
+    return _write_out(out_f, _mp3.chapter_tag(f, chapters), f.read())
 
 
 def _export_pcm(seg, format, codec, parameters):
@@ -281,6 +301,7 @@ def classproperty(func):
     return ClassPropertyDescriptor(func)
 
 
+@functools.lru_cache(None)
 def wave_pads_odd_data():
     buf = BytesIO()
     w = wave.open(buf, "wb")
@@ -292,8 +313,6 @@ def wave_pads_odd_data():
     return len(buf.getvalue()) % 2 == 0
 
 
-# the wave module pydub writes with counts the pad byte of odd data from python 3.15 on, the core always does
-WAVE_PADS = wave_pads_odd_data()
 
 
 def riff_without_pad(wav):
@@ -375,9 +394,9 @@ def _aiff_head(pcm, rate, channels):
 
 
 def _aiff_big_endian(pcm):
-    out = bytearray(pcm)
-    out[0::2], out[1::2] = pcm[1::2], pcm[0::2]
-    return out
+    out = array.array("h", pcm)
+    out.byteswap()
+    return memoryview(out).cast("B")
 
 
 AUDIO_FILE_EXT_ALIASES = {
@@ -390,7 +409,7 @@ WavData = namedtuple('WavData', ['audio_format', 'channels', 'sample_rate',
                                  'bits_per_sample', 'raw_data'])
 
 
-def extract_wav_headers(data):
+def extract_wav_headers(data, padded=False):
     # def search_subchunk(data, subchunk_id):
     pos = 12  # The size of the RIFF chunk descriptor
     subchunks = []
@@ -402,6 +421,8 @@ def extract_wav_headers(data):
             # 'data' is the last subchunk
             break
         pos += subchunk_size + 8
+        if padded and subchunk_size % 2 and data[pos:pos + 1] == b"\0":
+            pos += 1
 
     return subchunks
 
@@ -486,6 +507,7 @@ def _float_aiff(filename, data, head):
 
 
 def _float_wav(head):
+    head = behind_id3(BytesIO(head), head)[1]
     try:
         fmt = [x for x in extract_wav_headers(head) if x.id == b"fmt "][0]
         tag = struct.unpack_from("<H", head, fmt.position + 8)[0]
@@ -502,7 +524,8 @@ def _own_wav(head, flen, read_at):
     fmt = [x for x in h if x.id == b"fmt "][0]
     align, bits = struct.unpack_from("<HH", head, fmt.position + 20)
     pos, size = h[-1].position + 8, h[-1].size
-    if size == 0xffffffff or head[:4] == b"RF64":
+    # pydub fails on 24 bit without data, so ffmpeg reads a recording that never got its size
+    if size == 0xffffffff or head[:4] == b"RF64" or size == 0 and bits == 24:
         return None, b""
     n = max(0, min(size, flen - pos))
     cut = pos if size == 0 else None
@@ -526,6 +549,7 @@ def _own_wav(head, flen, read_at):
 def _ffmpeg_frames(x, rate):
     # ffmpeg reads str(x) to the microsecond and rounds to the nearest frame
     try:
+        from decimal import Decimal
         us = int(Decimal(_ffmpeg.seconds(x)) * 1000000)
     except (ArithmeticError, ValueError):
         return None
@@ -638,13 +662,11 @@ class AudioSegment(object):
 
         audio_params = (self.sample_width, self.frame_rate, self.channels)
 
-        if isinstance(data, array.array):
-            try:
-                data = data.tobytes()
-            except:
-                data = data.tostring()
-
-        if isinstance(data, (bytearray, memoryview)):
+        if type(data) is bytes:
+            pass
+        elif isinstance(data, array.array):
+            data = data.tobytes()
+        elif isinstance(data, (bytearray, memoryview)):
             data = bytes(data)
         elif not isinstance(data, (basestring, bytes)) and (any(audio_params) or not hasattr(data, "read")):
             data = _as_bytes(data)
@@ -682,7 +704,13 @@ class AudioSegment(object):
                     reader = data.read(2 ** 31 - 1)
                 data = d
 
-            wav_data = read_wav_audio(data)
+            try:
+                wav_data = read_wav_audio(data)
+            except CouldntDecodeError:
+                if pydub2.strict:
+                    raise
+                # a chunk of odd size has a pad byte after it, which pydub does not skip
+                wav_data = read_wav_audio(data, extract_wav_headers(data, padded=True))
             if not wav_data:
                 raise CouldntDecodeError("Couldn't read wav audio from data")
 
@@ -706,20 +734,21 @@ class AudioSegment(object):
 
         super(AudioSegment, self).__init__(*args, **kwargs)
 
-    @property
-    def _data(self) -> Any:
+    # the bytes, kept in the instance dict. A C descriptor, faster to read than a property
+    _data: Any = getattr(_pydub2, "_data_slot")
+
+    def _missing_data(self):
+        # _data is not in the dict yet: the parts of an append, joined now
         d = self.__dict__
-        if "_data" in d:
-            return d["_data"]
-        # another thread can have joined since the line above
+        # another thread can have joined since the descriptor looked
         if "_parts" in d or "_data" in d:
             return self._join()
         raise AttributeError("'%s' object has no attribute '_data'" % type(self).__name__)
 
-    @_data.setter
-    def _data(self, data: Any) -> None:
+    @staticmethod
+    def _as_bytes(data):
         # code written for pydub puts numpy arrays here
-        self.__dict__["_data"] = _as_bytes(data)
+        return _as_bytes(data)
 
     def _join(self):
         # no lock: a second thread or a signal handler may join too, and gets equal bytes
@@ -729,15 +758,58 @@ class AudioSegment(object):
             return d["_data"]
         datas = []
         while parts:
-            parts, data = parts
-            datas.append(data)
-        d["_data"] = data = b"".join(reversed(datas))
+            parts, data, _ = parts
+            if len(data):
+                # join gives a lone bytes object back as it is, so audio added to an empty segment is not copied
+                datas.append(data)
+        # the first one stays, without the gil a pickle in another thread reads it from the dict and does not hold it
+        data = d.setdefault("_data", b"".join(reversed(datas)))
         d.pop("_parts", None)
         return data
+
+    def _size(self):
+        """len(self._data), known without joining the parts of an append."""
+        d = self.__dict__
+        parts = None if "_data" in d else d.get("_parts")
+        return parts[2] if parts else len(self._data)
+
+    def _plus(self, parts, *more):
+        """A segment like this one from parts and then more, joined when _data is first read."""
+        for data in more:
+            parts = (parts, data, len(data) + (parts[2] if parts else 0))
+        cls = type(self)
+        out = cls.__new__(cls)  # type: ignore[call-overload]
+        out.__dict__.update(sample_width=self.sample_width, frame_rate=self.frame_rate, channels=self.channels,
+                            _parts=parts, frame_width=self.frame_width)
+        return out
+
+    def _cut_end(self, ms):
+        """(the parts of self[:-ms], self[-ms:]), or None when the parts have to be joined for it."""
+        if self.frame_rate < 2000 or _hooked(type(self), _SLICE_HOOKS + _SPAWN_HOOKS):
+            return None
+        fw, size = self.frame_width, self._size()
+        start, end = self._parse_position(-ms) * fw, self._parse_position(len(self)) * fw
+        if size % fw or not 0 <= start < min(size, end):
+            return None
+        d = self.__dict__
+        parts, tail = None if "_data" in d else d.get("_parts"), []
+        parts = parts or (None, self._data, size)
+        while parts and parts[2] > start:
+            before, data, stop = parts
+            keep = start - (stop - len(data))
+            if keep > 0:
+                before = (before, memoryview(data)[:keep], start)
+                data = memoryview(data)[keep:]
+            tail.append(data)
+            parts = before
+        # len is rounded to whole ms, a slice to the end is cut or filled up to that
+        return parts, self._spawn(b"".join(reversed(tail))[:end - start] + bytes(max(0, end - size)))
 
     def __reduce_ex__(self, protocol):
         # a copy or a pickle holds the bytes like in pydub, not the parts
         self._data
+        # a thread in the middle of joining may not have dropped them yet
+        self.__dict__.pop("_parts", None)
         return super(AudioSegment, self).__reduce_ex__(protocol)
 
     @property
@@ -923,6 +995,13 @@ class AudioSegment(object):
         being returned by an operation that would alters the current one,
         since AudioSegment objects are immutable.
         """
+        if type(self) is AudioSegment and type(data) is bytes and not overrides and self.sample_width != 3:
+            # what the rest of this and __init__ come to, slicing in a loop spends most of its time there
+            out = AudioSegment.__new__(AudioSegment)
+            out.__dict__.update(sample_width=self.sample_width, frame_rate=self.frame_rate, channels=self.channels,
+                                frame_width=self.frame_width, _data=data)
+            return out
+
         # accept lists of data chunks
         if isinstance(data, list):
             data = b''.join(data)
@@ -1031,8 +1110,8 @@ class AudioSegment(object):
                                         parameters: Optional[List[str]] = None, start_second: Optional[float] = None,
                                         duration: Optional[float] = None, **kwargs: Any) -> _S:
         """
-        Like from_file, but hands the file to ffmpeg through temporary files, as pydub's function of the same name
-        does.
+        Like from_file, but gives 16 bit for everything except a path to a pcm wav, as pydub's function of the same
+        name does.
         """
         # pydub gives 16 bit for what it hands to ffmpeg here, as it does not ask ffprobe for the width
         return cls._load(True, file, format, codec, parameters, start_second, duration, **kwargs)
@@ -1043,8 +1122,8 @@ class AudioSegment(object):
                   duration: Optional[float] = None, **kwargs: Any) -> _S:
         """
         Loads a path or a binary file object. wav, flac, ogg, opus, mp3, aiff and opus in webm load without ffmpeg,
-        the other formats need it. start_second and duration load only that part. Raises CouldntDecodeError when the
-        file cannot be read.
+        and on macOS and Windows most m4a and aac files. The other formats need it. start_second and duration load only
+        that part. Raises CouldntDecodeError when the file cannot be read.
         """
         return cls._load(False, file, format, codec, parameters, start_second, duration, **kwargs)
 
@@ -1181,6 +1260,8 @@ class AudioSegment(object):
             raise
         # pydub reads pcm wav itself, without codec or parameters, and cuts it in python
         head = file.read(65536) if data is None else data[:65536]
+        # aac can have an id3 tag in front too
+        behind = behind_id3(BytesIO(data) if data is not None else file, head)[1] if head[:3] == b"ID3" else head
         own = wav and _pydub_wav(head)
         # the native decoders give 32 bit for what ffmpeg converts to 16 bit, rounded from float and cut from integers
         narrow = None if not tmp or own else "round" if sniff(head) in ("ogg", "opus", "webm") or _float_wav(head) or _float_aiff(filename, data, head) else "cut"
@@ -1196,23 +1277,31 @@ class AudioSegment(object):
         plain = all(v is None or isinstance(v, numbers.Real) for v in (start_second, duration)) if own else \
             _ffmpeg_time(start_second) and _ffmpeg_time(duration)
         tried = False
-        if not pydub2.strict and (own or (codec is None and parameters is None)) and not cut and plain:
+        # what macOS reads goes to ffmpeg when there is one: its AAC decoder gives the same bytes on every load, Apple's
+        # can differ by 1 in a few samples from one load to the next. Given as another format it goes there too, and
+        # ffmpeg refuses it like in pydub
+        kind = native_format(behind)
+        apple = kind in APPLE_FORMATS and (format is not None and format not in APPLE_FORMATS[kind] or
+                                           _ffmpeg.find(cls.converter) is not None)
+        if not pydub2.strict and (own or (codec is None and parameters is None)) and not cut and plain and not apple:
             tried = True
             try:
-                d = _pydub2.Decoder(filename if data is None else data)
+                # a short wav is all in head, opening the file twice more takes longer than the rest
+                src = head if own and data is None and len(head) < 65536 else data
+                d = _pydub2.Decoder(filename if src is None else src)
                 if d.chained and _ffmpeg.find(cls.converter):
                     raise RuntimeError("ffmpeg joins the links")
                 stray = b""
                 if own:
-                    fh = open(filename, "rb") if data is None else None
+                    fh = open(filename, "rb") if src is None else None
 
                     def read_at(at, n):
                         if fh is None:
-                            return data[at:at + n]
+                            return src[at:at + n]
                         fh.seek(at)
                         return fh.read(n)
                     try:
-                        cut_at, stray = _own_wav(head, len(data) if data is not None else os.path.getsize(filename), read_at)
+                        cut_at, stray = _own_wav(head, len(src) if src is not None else os.path.getsize(filename), read_at)
                         if cut_at is not None:
                             d = _pydub2.Decoder(read_at(0, cut_at))
                     finally:
@@ -1260,10 +1349,10 @@ class AudioSegment(object):
                             pass
 
         own_formats = ("wav", "flac", "mp3", "ogg", "opus", "aiff", "aif", "aifc")
-        if tried and _ffmpeg.find(cls.converter) is None and (sniff(head) in own_formats or any(is_format(f) for f in own_formats)):
+        if tried and _ffmpeg.find(cls.converter) is None and (not head or sniff(head) in own_formats or any(is_format(f) for f in own_formats)):
             with open(filename, "rb") if data is None else BytesIO(data) as f:
                 if not needs_ffmpeg(f, head):
-                    raise tagged(CouldntDecodeError("cant read this file"), sniff(head), "cant_decode")
+                    raise tagged(CouldntDecodeError("cant read this file" + ("" if head else _nothing(filename))), sniff(head), "cant_decode")
             text, hint = _ffmpeg.missing(cls.converter, "this file")
             raise tagged(FFmpegNeeded("cant read this file: " + text), sniff(head), "needs_ffmpeg", hint)
         bits = None
@@ -1279,6 +1368,8 @@ class AudioSegment(object):
                                  not tmp, bits)
         except (CouldntDecodeError, FileNotFoundError) as e:
             e.format = sniff(head) or getattr(e, "format", None)
+            if not head and isinstance(e, CouldntDecodeError):
+                e.args = (str(e) + _nothing(filename),)
             raise
         obj = decoded(wav)
 
@@ -1325,7 +1416,8 @@ class AudioSegment(object):
     @classmethod
     def stream(cls: Type[_S], file: AudioFile, chunk_ms: float = 10000, start_second: Optional[float] = None,
                duration: Optional[float] = None) -> Iterator[_S]:
-        """Yields the file in chunk_ms pieces. wav, flac, mp3, ogg, opus, aiff and opus in webm only. A path is not loaded whole, a file object or a fifo is."""
+        """Yields the file in chunk_ms pieces. It reads wav, flac, mp3, ogg, opus, aiff and opus in webm, and m4a and aac
+        on macOS and Windows, caf on macOS. A path is not loaded whole, a file object or a fifo is."""
         lim = limits()
         filename = None if hasattr(file, "read") else fsdecode(file)
         data = read_file(file, lim) if filename is None else None
@@ -1338,15 +1430,28 @@ class AudioSegment(object):
             check_size(os.path.getsize(filename), lim)
         try:
             d = _pydub2.Decoder(cast(bytes, data) if filename is None else filename)
-        except RuntimeError:
+        except RuntimeError as e:
+            if "compressed audio" in str(e):
+                # only ffmpeg reads it, so this one is loaded whole
+                seg = cls.from_file(BytesIO(cast(bytes, data)) if filename is None else filename,
+                                    start_second=start_second, duration=duration)
+                step = int(chunk_ms * (seg.frame_rate / 1000.0)) * seg.frame_width
+                if step < 1:
+                    raise ValueError("chunk_ms is too small")
+                return (seg._spawn(seg.raw_data[i:i + step]) for i in range(0, len(seg.raw_data), step))
             if filename is not None:
                 # a missing file or a folder raises its own OSError here
                 with open(filename, "rb") as f:
                     data = f.read(4096)
+            if not data:
+                raise CouldntDecodeError("cant read this file" + _nothing(named))
             if (sniff(data[:4096]) in ("wav", "flac", "mp3", "ogg", "opus", "aiff")  # type: ignore[index]
                     or (named or "").lower().endswith((".wav", ".flac", ".mp3", ".ogg", ".opus", ".aiff", ".aif", ".aifc"))):
-                raise CouldntDecodeError("cant read this file")
-            raise CouldntDecodeError("stream only reads wav, flac, mp3, ogg, opus, aiff and opus in webm")
+                with open(filename, "rb") if filename is not None else BytesIO(cast(bytes, data)) as whole:
+                    more = needs_ffmpeg(whole, data[:4096])  # type: ignore[index]
+                raise CouldntDecodeError("cant read this file" + (", from_file can with ffmpeg" if more else ""))
+            raise CouldntDecodeError("stream only reads wav, flac, mp3, ogg, opus, aiff, opus in webm, "
+                                     "and most mono or stereo m4a and aac on macOS and Windows. from_file reads the rest with ffmpeg")
 
         def run(f, *args):
             try:
@@ -1360,7 +1465,9 @@ class AudioSegment(object):
             else:
                 with open(filename, "rb") as f:
                     own = _pydub_wav(f.read(65536))
-        start_second, duration = [float(v) if isinstance(v, Decimal) else v for v in (start_second, duration)]
+        # a Decimal can only exist once decimal is imported, so it is not imported here
+        dec = sys.modules.get("decimal")
+        start_second, duration = [float(v) if dec and isinstance(v, dec.Decimal) else v for v in (start_second, duration)]
         span = _span(d, own, start_second, duration) if _ffmpeg_time(start_second) and _ffmpeg_time(duration) else None
         if not span:
             raise ValueError("start_second and duration have to be plain numbers, 0 or more and under 1e12")
@@ -1398,7 +1505,8 @@ class AudioSegment(object):
                     except CouldntDecodeError:
                         yield from split(d, prev)
                         raise
-                    if k <= 0 or len(cur) < k * fw:
+                    # at the end of duration too, what comes last can be shorter than the cut below
+                    if k <= 0 or len(cur) < k * fw or got == n:
                         break
                     yield from split(d, prev)
                     prev = cur
@@ -1449,8 +1557,10 @@ class AudioSegment(object):
         return obj
 
     def export(self, out_f: Optional[AudioFile] = None, format: Optional[str] = None, codec: Optional[str] = None,
-               bitrate: Optional[str] = None, parameters: Optional[List[str]] = None,
-               tags: Optional[Dict[str, Any]] = None, id3v2_version: str = '4', cover: Optional[str] = None) -> IO[bytes]:
+               bitrate: Union[str, int, None] = None, parameters: Optional[List[str]] = None,
+               tags: Optional[Dict[str, Any]] = None, id3v2_version: str = '4',
+               cover: Union[str, "os.PathLike[str]", bytes, None] = None,
+               chapters: Optional[Iterable[Tuple[float, float, str]]] = None) -> IO[bytes]:
         """
         Export an AudioSegment to a file with given options
 
@@ -1482,7 +1592,11 @@ class AudioSegment(object):
             Set ID3v2 version for tags. (default: '4')
 
         cover (file)
-            Set cover for audio file from image file. (png or jpg)
+            Set cover for audio file from image file. (png or jpg) Also takes the bytes read_cover gives.
+
+        chapters (list of (start_ms, end_ms, title))
+            Set the chapters of an mp3, m4a, m4b or mp4 file, like the list read_chapters gives. Other formats
+            only take an empty one.
         """
         id3v2_allowed_versions = ['3', '4']
 
@@ -1491,7 +1605,13 @@ class AudioSegment(object):
             if isinstance(out_f, (basestring, os.PathLike)):
                 ext = os.path.splitext(fsdecode(out_f))[1][1:].lower()
             ext = "aiff" if ext == "aif" else ext
-            format = ext if ext in ("wav", "flac", "ogg", "opus", "mp3", "m4a", "aac", "webm", "aiff") and not pydub2.strict else "mp3"
+            format = ext if ext in ("wav", "flac", "ogg", "opus", "mp3", "m4a", "m4b", "mp4", "aac", "webm", "aiff") and not pydub2.strict else "mp3"
+
+        if chapters is not None:
+            # what read_chapters gives for a file without chapters is fine for every format
+            chapters = list(chapters)
+            _ffmpeg.check_format(chapters or None, format)
+            chapters = _ffmpeg.chapter_list(chapters, len(self))
 
         if format in ("raw", "pcm") and (codec is not None or parameters is not None):
             raise AttributeError(
@@ -1503,6 +1623,10 @@ class AudioSegment(object):
             return _write_out(out_f, self._data)
 
         int(self.frame_count())  # pydub calls it for the wav header and a subclass can override it
+
+        # a program or a subclass can put its own codec here
+        if codec is None and (format != "wav" or parameters is not None):
+            codec = self.DEFAULT_CODECS.get(format)
 
         if codec is not None or parameters is not None or format != "wav":
             args = [] if parameters is None else list(parameters)
@@ -1518,6 +1642,8 @@ class AudioSegment(object):
         fw = self.channels * self.sample_width
         pcm = self._data[:len(self._data) // fw * fw]
 
+        if format == "ogg" and codec == "libopus" and parameters is None and cover is None and not pydub2.strict:
+            format = "opus"  # the same file, what voice messages in Telegram and Discord want
         own = codec is None or codec == _OWN_CODECS.get(format)
         # wav ignores tags and bitrate in pydub too
         native = own and parameters is None and (
@@ -1566,7 +1692,7 @@ class AudioSegment(object):
                 raise
             if parts:
                 return _write_out(out_f, *out)
-            if format == "wav" and out[40] & 1 and not WAVE_PADS:
+            if format == "wav" and out[40] & 1 and not wave_pads_odd_data():
                 out = riff_without_pad(out[:-1])
             return _write_out(out_f, out)
 
@@ -1590,7 +1716,7 @@ class AudioSegment(object):
                 mp3 = _mp3.encode(pcm, self.frame_rate, self.channels, self.sample_width,
                                   bitrate, tags, id3v2_version, parameters, self.converter, cover)
                 if mp3 is not None:
-                    return _write_out(out_f, mp3)
+                    return _write_mp3(out_f, mp3, chapters)
             elif _ffmpeg.find(self.converter) is None and cover is None:
                 # with a cover, below raises pydub's error for a bad one or says ffmpeg is needed for it
                 raise tagged(FileNotFoundError("ffmpeg not found, pip install pydub2-mp3 to write mp3 without it"),
@@ -1609,19 +1735,56 @@ class AudioSegment(object):
                 why = "opus below 100 Hz"
             elif format == "opus" and self.frame_rate > 768000:
                 why = "opus above 768 kHz"
-        wav = _encode(pcm, self.frame_rate, self.channels, self.sample_width, "wav")
+        if self.sample_width in (2, 4) and round(self.frame_rate) < 2 ** 31:
+            # head and samples go to ffmpeg in a file as they are, without a copy of the samples in a wav
+            try:
+                wav = (_pydub2.wav_head(pcm, round(self.frame_rate), self.channels, self.sample_width), pcm)
+            except RuntimeError as e:
+                text = "ffmpeg gets the audio as a wav, which holds 4 GB at most. AudioSegment.writer writes longer audio" \
+                    if len(pcm) >= 2 ** 32 - 36 else str(e)
+                raise tagged(CouldntEncodeError(text), "wav", "cant_encode")
+        else:
+            wav = _encode(pcm, self.frame_rate, self.channels, self.sample_width, "wav")
+        if format == "mp3":
+            return _write_mp3(out_f, _ffmpeg.from_wav(self.converter, wav, format, codec, bitrate, parameters, tags,
+                                                      id3v2_version, cover, why), chapters)
         return _write_out(out_f, _ffmpeg.from_wav(self.converter, wav, format, codec, bitrate, parameters, tags,
-                                                  id3v2_version, cover, why))
+                                                  id3v2_version, cover, why, chapters=chapters))
+
+    @classmethod
+    def writer(cls, out_f: AudioFile, format: Optional[str] = None, bitrate: Union[str, int, None] = None,
+               tags: Optional[Dict[str, Any]] = None, cover: Union[str, "os.PathLike[str]", bytes, None] = None,
+               chapters: Optional[Iterable[Tuple[float, float, str]]] = None) -> Writer:
+        """
+        A file to write a segment at a time, for audio too long to hold in memory. Use it in a with block:
+
+            with AudioSegment.writer("book.mp3") as out:
+                for chunk in AudioSegment.stream("book.wav"):
+                    out.write(chunk + 3)
+
+        format is taken from the extension when left out. wav, flac, ogg, opus and mp3 are built in like in export,
+        the rest goes to ffmpeg. bitrate and tags are those of export. cover is an image for mp3, m4a, m4b and mp4, a
+        path or the bytes read_cover gives. chapters is a list of (start_ms, end_ms, title) for the same formats. It is
+        read when the file is closed, so give an empty list and append to it while you write.
+
+        The first segment sets the rate, channels and sample width, later ones are converted to it one at a time. A lower
+        rate loses up to a few frames for each segment, so with very short ones join them before you write.
+        """
+        return Writer(out_f, format, bitrate, tags, cover, cls.converter, chapters)
 
     @classmethod
     def from_numpy(cls: Type[_S], array: numpy.ndarray, frame_rate: int) -> _S:
         """array is (n,) or (n, channels), int8/16/32 as is, float32/64 in -1..1 becomes 16 bit"""
         import numpy as np
         array = np.asarray(array)
-        if array.dtype.kind == "f":
+        if array.dtype.kind == "f" and array.ndim in (1, 2):
             # float16 has no 32767, it rounds it to 32768 and that wraps around
-            array = array.astype(np.promote_types(array.dtype, np.float32), copy=False)
-            array = np.rint(np.clip(array, -1, 1) * 32767).astype(np.int16)
+            kind = np.promote_types(array.dtype, np.float32)
+            # a block at a time, the steps on a long array would each hold a copy of it
+            out = np.empty(array.shape, np.int16)
+            for i in range(0, len(array), 65536):
+                out[i:i + 65536] = np.rint(np.clip(array[i:i + 65536].astype(kind, copy=False), -1, 1) * 32767)
+            array = out
         if array.dtype not in (np.int8, np.int16, np.int32) or array.ndim not in (1, 2):
             raise ValueError("need a 1d or 2d array of int8, int16, int32, float32 or float64")
         return cls(np.ascontiguousarray(array).tobytes(), sample_width=array.dtype.itemsize,
@@ -1649,7 +1812,11 @@ class AudioSegment(object):
         if ms is not None:
             return ms * (self.frame_rate / 1000.0)
         else:
-            return float(len(self._data) // self.frame_width)
+            try:
+                size = len(self.__dict__["_data"])
+            except KeyError:
+                size = self._size()
+            return float(size // self.frame_width)
 
     def set_sample_width(self: _S, sample_width: int) -> _S:
         """The same audio with 1, 2, 3 or 4 bytes per sample. 3 is kept as 4, as in pydub."""
@@ -1778,7 +1945,9 @@ class AudioSegment(object):
         return ratio_to_db(self.max, self.max_possible_amplitude)
 
     def loudness(self) -> float:
-        """integrated loudness in LUFS (EBU R128)"""
+        """integrated loudness in LUFS (EBU R128), -inf for silence"""
+        if not self._data:
+            return -float("inf")
         rate = check_rate(self.frame_rate, "measure loudness")
         return _pydub2.loudness(self._data, rate, self.channels, self.sample_width)
 
@@ -1866,7 +2035,7 @@ class AudioSegment(object):
 
         loop (optional bool):
             Loop seg as many times as necessary to match this segment's length.
-            Overrides loops param.
+            Overrides times.
 
         times (optional int):
             Loop seg the specified number of times or until it matches this
@@ -1919,10 +2088,11 @@ class AudioSegment(object):
 
         return spawn(data=_pydub2.mix(head, seg1, seg2, sample_width, pos, gain))
 
-    def append(self: _S, seg: AudioSegment, crossfade: float = 100) -> _S:
+    def append(self: _S, seg: AudioSegment, crossfade: float = 100, equal_power: bool = False) -> _S:
         """
         seg after this segment, with crossfade ms (100 by default) where the end of this one fades into the start of
-        seg. seg + other appends without a crossfade.
+        seg. seg + other appends without a crossfade. The middle of the crossfade is quieter than the rest, also in
+        pydub. equal_power=True keeps the loudness even, for two different sounds like two songs.
         """
         seg1, seg2 = AudioSegment._sync(self, seg)
 
@@ -1930,15 +2100,11 @@ class AudioSegment(object):
             cls = type(seg1)
             if _hooked(cls):
                 return seg1._spawn(seg1._data + seg2._data)
-            # joined on first read of _data, so seg += chunk in a loop stays linear. _parts is (the parts before, the last one)
+            # joined on first read of _data, so seg += chunk in a loop stays linear. _parts is (the parts before, the last
+            # one, the size of it all)
             d = seg1.__dict__
             parts = None if "_data" in d else d.get("_parts")
-            if not parts:
-                parts = (None, seg1._data)
-            out = cls.__new__(cls)  # type: ignore[call-overload]
-            out.__dict__.update(sample_width=seg1.sample_width, frame_rate=seg1.frame_rate, channels=seg1.channels,
-                                _parts=(parts, seg2._data), frame_width=seg1.frame_width)
-            return out
+            return seg1._plus(parts, seg2._data) if parts else seg1._plus(None, seg1._data, seg2._data)
         elif crossfade > len(self):
             raise ValueError("Crossfade is longer than the original AudioSegment ({}ms > {}ms)".format(
                 crossfade, len(self)
@@ -1948,11 +2114,23 @@ class AudioSegment(object):
                 crossfade, len(seg)
             ))
 
-        xf = seg1[-crossfade:].fade(to_gain=-120, start=0, end=float('inf'))
-        xf *= seg2[:crossfade].fade(from_gain=-120, start=0, end=float('inf'))
+        cut = seg1._cut_end(crossfade)
+        if equal_power:
+            a, b = bytes(cut[1]._data if cut else seg1._piece(-crossfade, None)), bytes(seg2._piece(None, crossfade))
+            # the two can differ by a frame, and the last one of a raw segment can be cut short
+            n = min(len(a), len(b)) // seg1.frame_width * seg1.frame_width
+            mix = a[:len(a) - n] + _pydub2.crossfade(a[len(a) - n:], b[:n], seg1.sample_width, seg1.channels) + b[n:]
+        else:
+            xf = (cut[1] if cut else seg1[-crossfade:]).fade(to_gain=-120, start=0, end=float('inf'))
+            xf *= seg2[:crossfade].fade(from_gain=-120, start=0, end=float('inf'))
+            mix = xf._data
 
-        parts = [seg1._piece(None, -crossfade), xf._data, seg2._piece(crossfade, None)]
+        rest = seg2._piece(crossfade, None)
         # max_file_size held the result when it was read back from a temporary file, so it still does
+        if cut:
+            check_size((cut[0][2] if cut[0] else 0) + len(mix) + len(rest), limits())
+            return seg1._plus(cut[0], mix, rest)
+        parts = [seg1._piece(None, -crossfade), mix, rest]
         check_size(sum(map(len, parts)), limits())
         return seg1._spawn(data=parts)
 
@@ -1962,7 +2140,7 @@ class AudioSegment(object):
         if (type(start) is not int or type(duration) is not int or start < 0 or self.frame_rate < 500
                 or type(self.sample_width) is not int or type(self.channels) is not int
                 or self.frame_width != self.sample_width * self.channels or len(self._data) % self.frame_width
-                or _hooked(cls, ("__getitem__", "_parse_position", "frame_count", "__len__", "_piece") + _SPAWN_HOOKS)):
+                or _hooked(cls, _SLICE_HOOKS + _SPAWN_HOOKS)):
             return None
         try:
             to_power = db_to_float(to_gain)
@@ -1989,7 +2167,7 @@ class AudioSegment(object):
 
         end (int):
             default = end of the segment
-            when in this segment to start fading in milliseconds
+            when in this segment to stop fading in milliseconds
 
         duration (int):
             default = until the end of the audio segment
@@ -2014,6 +2192,12 @@ class AudioSegment(object):
         if duration is not None and duration < 0:
             raise InvalidDuration("duration must be a positive integer")
 
+        if duration is None and (start is None or end is None):
+            # the documented defaults, pydub raises TypeError when one of the two is left out. the one that is given stays
+            # inside the audio, or start=-10**9 is a fade of 10**9 ms
+            start = 0 if start is None else max(start, 0)
+            end = len(self) if end is None else max(end, 0)
+
         if duration:
             if start is not None:
                 end = start + duration
@@ -2026,6 +2210,9 @@ class AudioSegment(object):
             duration = end - start  # type: ignore[operator]
 
         from_power = db_to_float(from_gain)
+
+        if not duration and not len(self):
+            return self  # under half a ms, pydub divides by zero frames here
 
         if duration > 100:
             data = self._coarse_fade(from_gain, to_gain, start, end, duration, from_power)
@@ -2064,7 +2251,16 @@ class AudioSegment(object):
             fade_frames = end_frame - start_frame
             scale_step = gain_delta / (fade_frames or 1)
 
-            for i in range(int(fade_frames)):
+            frames = int(fade_frames)
+            # a numpy.float32 position is counted in its own precision, which only the loop below does like pydub
+            fast = isinstance(start_frame, float) and isinstance(scale_step, float) and \
+                not _hooked(type(self), ("get_frame", "frame_count") + _SPAWN_HOOKS) and 0 <= start_frame < 2 ** 53 and \
+                frames < 2 ** 53 and type(self.sample_width) is type(self.channels) is int and \
+                self.frame_width == self.sample_width * self.channels and not len(self._data) % self.frame_width
+            if fast:
+                output.append(_pydub2.fade_frames(self._data, self.sample_width, self.channels, start_frame, frames,
+                                                  from_power, scale_step))
+            for i in range(0 if fast else frames):
                 volume_change = from_power + (scale_step * i)
                 sample = self.get_frame(int(start_frame + i))
                 sample = _pydub2.mul(sample, self.sample_width, volume_change)
@@ -2101,6 +2297,8 @@ class AudioSegment(object):
         def apply_gain_stereo(self: _S, left_gain: float = 0.0, right_gain: float = 0.0) -> _S: ...
         def apply_mono_filter_to_each_channel(self: _S, filter_fn: Callable[[AudioSegment], AudioSegment]
                                               ) -> _S: ...
+        def bass(self: _S, gain_db: float, freq: float = 100) -> _S: ...
+        def treble(self: _S, gain_db: float, freq: float = 3000) -> _S: ...
         def compress_dynamic_range(self: _S, threshold: float = -20.0, ratio: float = 4.0, attack: float = 5.0,
                                    release: float = 50.0) -> _S: ...
         def invert_phase(self: _S, channels: Tuple[int, int] = (1, 1)) -> _S: ...
@@ -2133,4 +2331,14 @@ from . import effects
 
 
 if not TYPE_CHECKING:
-    __getattr__ = _audioop_for(__name__)
+    _audioop = _audioop_for(__name__, [("tempfile", ("TemporaryFile", "NamedTemporaryFile"))])
+
+    def __getattr__(name):
+        if name == "WAVE_PADS":
+            # the wave module pydub writes with counts the pad byte of odd data from python 3.15 on, the core always does
+            return wave_pads_odd_data()
+        return _audioop(name)
+
+
+# import * gives the names __getattr__ makes too, as in pydub
+__all__ = [n for n in dir() if not n.startswith("_")] + ["TemporaryFile", "NamedTemporaryFile"]

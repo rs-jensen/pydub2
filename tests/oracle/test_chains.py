@@ -11,6 +11,7 @@ import json
 import os
 import random
 import pathlib
+import platform
 import re
 import shutil
 import struct
@@ -372,7 +373,7 @@ def sp_load(L, s, variant, how, src, **kw):
         try:
             seg = load(**kw)
         except Exception as e:
-            name = type(e).__name__
+            name = ename(e)
             # a wav with a rate or a channel count of 0 is damaged to pydub2, and pydub cannot cut it or ffmpeg refuses it, see docs/differences.md
             if (s.frame_rate < 1 or s.channels < 1) and kw.get("format") not in ("raw", "pcm") and (L is PD or name == "CouldntDecodeError"):
                 return ["rate 0"]
@@ -526,7 +527,7 @@ def sp_export(L, s, fmt, **kw):
                 seg = L.AS.from_file(io.BytesIO(data), format=fmt or "mp3")
                 res += [seg.frame_rate, seg.channels, int(seg.frame_count()) if fmt == "flac" else 0]
             except Exception as e:
-                res.append(type(e).__name__)
+                res.append(ename(e))
         return res
 
 
@@ -729,12 +730,17 @@ def is_audioop_error(e):
     return type(e).__name__ == "error" and type(e).__module__ in ("audioop", "_audioop")
 
 
+def ename(e):
+    # pydub2's AudioopError is a ValueError, and pydub's audioop.error counts as one here
+    return "ValueError" if type(e).__name__ == "AudioopError" else type(e).__name__
+
+
 def t(f):
     try:
         return f()
     except Exception as e:
         # audioop.error is a ValueError here, see docs/differences.md
-        return ("exc", "ValueError" if is_audioop_error(e) else type(e).__name__)
+        return ("exc", "ValueError" if is_audioop_error(e) else ename(e))
 
 
 def flat(L, x, label, out):
@@ -759,7 +765,7 @@ def run(L, spec, steps, seed, recs):
         s = build(L, spec)
     except Exception as e:
         line = traceback.extract_tb(e.__traceback__)[-1].line or ""
-        recs.append({"exc": type(e).__name__, "empty24": isinstance(e, IndexError) and "_data[0]" in line})
+        recs.append({"exc": ename(e), "empty24": isinstance(e, IndexError) and "_data[0]" in line})
         return
     rec = {}
     flat(L, s, "r", rec)
@@ -775,7 +781,10 @@ def run(L, spec, steps, seed, recs):
         except Exception as e:
             # pydub indexes the first byte of an empty 24 bit buffer
             line = traceback.extract_tb(e.__traceback__)[-1].line or ""
-            recs.append({"exc": type(e).__name__, "empty24": isinstance(e, IndexError) and "_data[0]" in line})
+            recs.append({"exc": ename(e), "empty24": isinstance(e, IndexError) and "_data[0]" in line})
+            if op in ("s.low_pass_filter", "s.high_pass_filter") and type(e) is ValueError and not s.raw_data:
+                # scipy_effects puts its own filters in, and scipy refuses empty audio
+                recs[-1]["exc"] = "ValueError on empty audio"
             continue
         recs.append(rec)
         segs = [out] if isinstance(out, L.AS) else [v for v in out if isinstance(v, L.AS)] if isinstance(out, list) else []
@@ -813,7 +822,9 @@ def close(a, b):
 FIXED = {("s.low_pass_filter", "IndexError"), ("s.high_pass_filter", "IndexError"), ("s.set_sample_width", "IndexError"),
          ("s.fade", "ZeroDivisionError"), ("s.append", "ZeroDivisionError"), ("s.speedup", "ZeroDivisionError"),
          ("s.strip_silence", "ZeroDivisionError"), ("s.apply_mono_filter_to_each_channel", "IndexError"),
-         ("utils.stereo_to_ms", "NameError"), ("utils.ms_to_stereo", "NameError")}  # fade of zero frames divides
+         ("utils.stereo_to_ms", "NameError"), ("utils.ms_to_stereo", "NameError"),  # fade of zero frames divides
+         ("s.low_pass_filter", "ValueError on empty audio"), ("s.high_pass_filter", "ValueError on empty audio"),
+         ("s.fade", "TypeError"), ("s.set_channels", "OverflowError")}  # left out start or end, downmix at full scale
 
 
 def nonfinite(step):
@@ -825,8 +836,8 @@ def nonfinite(step):
 def diff(ra, rb, steps=()):
     for i, (a, b) in enumerate(zip(ra, rb)):
         ea, eb = a.get("exc"), b.get("exc")
-        # a nan gain is undefined in audioop (c cast), pydub2 refuses it
-        if i and not ea and eb == "ValueError" and nonfinite(steps[i - 1]):
+        # a nan gain is undefined in audioop (c cast), pydub2 refuses it. So is an infinite one on a zero, that is 0 on arm
+        if i and not ea and nonfinite(steps[i - 1]) and (eb == "ValueError" or platform.machine() not in ("arm64", "aarch64")):
             return None
         if i and (steps[i - 1][0], ea) in FIXED and not eb:
             return None

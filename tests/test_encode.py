@@ -14,9 +14,7 @@ import _pydub2
 import pydub2
 from pydub2.audio_segment import WAVE_PADS, riff_without_pad
 
-ff = "/opt/homebrew/bin/ffmpeg"
-if not os.path.exists(ff):
-    ff = shutil.which("ffmpeg")
+ff = shutil.which("ffmpeg")
 needs_ff = pytest.mark.skipif(ff is None, reason="no ffmpeg")
 
 codes = {1: "b", 2: "h", 4: "i"}
@@ -70,6 +68,16 @@ def test_flac_roundtrip(channels):
     assert out[:4] == b"fLaC"
     p = subprocess.run([ff, "-v", "error", "-i", "-", "-f", "s16le", "-"], input=out, capture_output=True, check=True)
     assert p.stdout == data
+
+
+@pytest.mark.parametrize("tags", [None, {"title": "x"}])
+def test_flac_over_one_block(tmp_path, tags):
+    # the encoded file is kept in blocks of 1 MiB, noise makes it fill three
+    data = np.random.default_rng(5).integers(-32768, 32768, 1300000, "<i2").tobytes()
+    seg = pydub2.AudioSegment(data, frame_rate=44100, channels=2, sample_width=2)
+    out = seg.export(tmp_path / "a.flac", format="flac", tags=tags).read()
+    assert len(out) > 2 << 20 and pydub2.AudioSegment.from_file(tmp_path / "a.flac").raw_data == data
+    assert seg.export(io.BytesIO(), format="flac", tags=tags).read() == out
 
 
 @needs_ff
@@ -539,6 +547,7 @@ def test_ffmpeg_missing_names_the_cause(fmt, kwargs, cause, monkeypatch, tmp_pat
     monkeypatch.setitem(sys.modules, "imageio_ffmpeg", None)
     if "cover" in kwargs:
         kwargs = dict(kwargs, cover=str(tmp_path / kwargs["cover"]))
+        (tmp_path / "cover.png").write_bytes(b"no png, so lame leaves it to ffmpeg")
     with pytest.raises(FileNotFoundError, match="^ffmpeg not found, pydub2 needs it for %s. install ffmpeg" % cause) as e:
         pydub2.AudioSegment.silent(100).export(io.BytesIO(), format=fmt, **kwargs)
     assert e.value.format == fmt
@@ -550,3 +559,23 @@ def test_ogg_of_loud_audio_with_many_channels():
     seg = pydub2.AudioSegment(data, sample_width=4, channels=6, frame_rate=44100)
     back = pydub2.AudioSegment.from_file(io.BytesIO(seg.export(format="ogg").read()))
     assert back.channels == 6 and len(back) > 0
+
+
+@needs_ff
+def test_default_codecs_of_the_class_is_used(monkeypatch):
+    # pydub reads DEFAULT_CODECS on every export, so changing it picks the codec
+    monkeypatch.setitem(pydub2.AudioSegment.DEFAULT_CODECS, "ogg", "libopus")
+    seg = pydub2.AudioSegment.silent(100)
+    assert b"OpusHead" in seg.export(format="ogg").read()
+    assert b"vorbis" in seg.export(format="ogg", codec="libvorbis").read()
+
+
+def test_opus_in_ogg_without_ffmpeg(monkeypatch):
+    monkeypatch.setattr(pydub2.AudioSegment, "converter", "/nonexistent/ffmpeg")
+    seg = pydub2.AudioSegment.silent(500, 48000)
+    kw = dict(bitrate="32k", tags={"title": "a"})
+    got = seg.export(format="ogg", codec="libopus", **kw).read()
+    assert got[28:36] == b"OpusHead" and len(pydub2.AudioSegment.from_file(io.BytesIO(got))) == 500
+    assert b"title=a" in got
+    with pytest.raises(FileNotFoundError):
+        seg.export(format="ogg", codec="libopus", parameters=["-application", "voip"])

@@ -32,6 +32,10 @@ The timed part of each case is only the call named in the row. Reading the input
 
 ## Rerun it
 
+For the tables in the README, pydub 0.25.1 against the current code only: close everything else and run `bench/night.sh` from the top folder. It works on macOS and Linux (on Linux it needs a C++ compiler; without python3.13 it takes python3), keeps the machine awake, takes one to two hours and writes `bench/night-<date>.md`. The `bench` workflow does the same on GitHub's Linux and macOS runners.
+
+The full run with every library:
+
     pip wheel --no-deps -w wheels .
     pip wheel --no-deps -w wheels mp3
     cd bench

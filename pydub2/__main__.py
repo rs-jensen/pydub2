@@ -17,7 +17,7 @@ import _pydub2
 import pydub2
 from . import _ffmpeg, _mp3, utils
 from .utils import behind_id3, chunks, damaged, native_format, what
-from .audio_segment import AudioSegment
+from .audio_segment import AudioSegment, _OWN_CODECS
 
 MIN_FFMPEG = (3, 3)
 FFMPEG_FIX = 'pip install "pydub2[ffmpeg]"'
@@ -33,9 +33,13 @@ def tool(exe):
     if exe is None:
         return None
     try:
-        line = utils.run([exe, "-version"]).stdout.decode("utf-8", "ignore").splitlines()[0]
-    except (OSError, TimeoutError, IndexError):
-        return {"path": exe, "version": None, "ok": False}
+        p = utils.run([exe, "-version"])
+        line = p.stdout.decode("utf-8", "ignore").partition("\n")[0]
+        error = None if line else utils.last_line(p.stderr)
+    except (OSError, TimeoutError) as e:
+        error = str(e)
+    if error:
+        return {"path": exe, "version": None, "ok": False, "error": error}
     version = (re.search(r"version (\S+)", line) or [0, None])[1]
     num = re.match(r"n?(\d+)\.(\d+)", version or "")
     # a git build has no number, call it fine
@@ -84,10 +88,14 @@ def report():
         mp3, broken = False, str(e) or type(e).__name__
     fixes = []
     if ffmpeg is None:
-        fixes.append({"for": "m4a, aac, wma and video files" + (", and strict mode" if pydub2.strict else ""),
+        # macOS reads m4a and aac itself
+        fixes.append({"for": ("HE-AAC, wma" if sys.platform in ("darwin", "win32") else "m4a, aac, wma") + " and video files" + (", and strict mode" if pydub2.strict else ""),
                       "run": FFMPEG_FIX if conv == "ffmpeg" else "put ffmpeg at " + conv + " or fix AudioSegment.converter"})
-    elif not ffmpeg["ok"]:
-        fixes.append({"for": "ffmpeg is older than %d.%d" % MIN_FFMPEG, "run": "install a newer ffmpeg"})
+    for name, t in ("ffmpeg", ffmpeg), ("ffprobe", ffprobe):
+        if t and t.get("error"):
+            fixes.append({"for": "%s does not run (%s)" % (name, t["error"]), "run": "install ffmpeg again"})
+        elif t and not t["ok"]:
+            fixes.append({"for": "%s is older than %d.%d" % ((name,) + MIN_FFMPEG), "run": "install a newer ffmpeg"})
     if pydub2.strict and ffprobe is None:
         fixes.append({"for": "strict mode needs ffprobe", "run": "install ffmpeg with ffprobe"})
     if broken:
@@ -100,7 +108,8 @@ def report():
         "python": platform.python_version(),
         "platform": platform.platform(),
         # strict mode reads and writes all but wav through ffmpeg
-        "read_natively": ["wav"] if pydub2.strict else ["wav", "flac", "ogg", "opus", "mp3", "aiff", "webm"],
+        "read_natively": ["wav"] if pydub2.strict else ["wav", "flac", "ogg", "opus", "mp3", "aiff", "webm"]
+        + {"darwin": ["m4a", "aac", "caf"], "win32": ["m4a", "aac"]}.get(sys.platform, []),
         "write_natively": ["wav"] if pydub2.strict else ["wav", "flac", "ogg", "opus", "aiff", "webm"] + (["mp3"] if mp3 else []),
         "pydub2_mp3": mp3,
         "ffmpeg": ffmpeg,
@@ -109,7 +118,7 @@ def report():
         "pydub": pydub,
         "audioop": importlib.util.find_spec("audioop") is not None,
         "fixes": fixes,
-        "ok": selftest() and not broken and not (ffmpeg and not ffmpeg["ok"]) and not (pydub2.strict and (ffmpeg is None or ffprobe is None)),
+        "ok": selftest() and not broken and all(t["ok"] for t in (ffmpeg, ffprobe) if t) and not (pydub2.strict and (ffmpeg is None or ffprobe is None)),
     }
 
 
@@ -117,7 +126,7 @@ def show_tool(name, t):
     if t is None:
         return name + ": none found"
     return "%s: %s, %s, from %s%s" % (name, t["path"], t["version"] or "version unknown", t["from"],
-                                       "" if t["ok"] else ", too old, needs %d.%d" % MIN_FFMPEG)
+                                       "" if t["ok"] else ", does not run" if t.get("error") else ", too old, needs %d.%d" % MIN_FFMPEG)
 
 
 def print_report(r):
@@ -268,7 +277,7 @@ def check_file(path):
             _ffmpeg._seen.reset(token)
         native = not used
         if native:
-            r["format"] = fmt = native_format(head)
+            r["format"] = fmt = native_format(behind_id3(f, head)[1])
         r.update(loads=True, how="natively" if native else "through ffmpeg", duration=seg.duration_seconds,
                  rate=seg.frame_rate, channels=seg.channels, sample_width=seg.sample_width)
         notes = []
@@ -374,10 +383,6 @@ def look(tree):
                     add(node, "change", "AudioSegment.%s does nothing, in pydub too, set AudioSegment.converter" % t.attr)
                 elif t.attr in ("get_prober_name", "get_encoder_name", "get_player_name") and base.endswith("utils"):
                     add(node, "note", "pydub2 asks %s only for mediainfo and in strict mode, the patch works on pydub2.utils" % t.attr)
-        elif isinstance(node, ast.ExceptHandler) and node.type is not None:
-            for t in ast.walk(node.type):
-                if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and dotted(t) in ("audioop.error", "wave.Error"):
-                    add(node, "change", "pydub2 raises ValueError where pydub raised " + dotted(t))
         elif isinstance(node, ast.Call):
             name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
             if name in ("from_file", "from_mp3", "from_ogg", "from_wav", "from_flv", "export"):
@@ -412,7 +417,11 @@ def call(node, name, add):
     elif fmt == "mp3" and out:
         add(node, "note", "mp3 export needs ffmpeg or pip install \"pydub2[mp3]\"")
     for key in ("parameters", "codec"):
-        if arg(node, None, key) is not None:
+        value = arg(node, None, key)
+        # a codec that export handles itself does not reach ffmpeg
+        own = key == "codec" and out and text(value) is not None and (
+            text(value) == _OWN_CODECS.get(fmt) or fmt == "wav" and text(value) in ("pcm_s16le", "pcm_s24le", "pcm_s32le"))
+        if value is not None and not own:
             goes = "goes to ffmpeg" + ("" if fmt in ("wav", "flac") else ", so ffmpeg must be installed")
             if key == "parameters":
                 add(node, "strict", "parameters " + goes + ", here before the output file where they take effect, pydub puts them after it and strict mode does too")
@@ -583,9 +592,9 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m pydub2")
     sub = p.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("doctor", help="check this install, some files, or a project")
-    d.add_argument("files", nargs="*")
+    d.add_argument("files", nargs="*", help="audio files to check: what each one is and how it loads")
     d.add_argument("--scan", metavar="DIR", help="list what in the python files under DIR behaves differently in pydub2")
-    d.add_argument("--json", action="store_true")
+    d.add_argument("--json", action="store_true", help="print the result as JSON")
     a = p.parse_args(argv)
     if a.scan and a.files:
         p.error("use --scan or files, not both")

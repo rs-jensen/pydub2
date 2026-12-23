@@ -6,6 +6,7 @@ import os
 import platform
 import random
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -16,9 +17,7 @@ import pytest
 import _pydub2
 import pydub2
 
-ff = "/opt/homebrew/bin/ffmpeg"
-if not os.path.exists(ff):
-    ff = "ffmpeg"
+ff = shutil.which("ffmpeg") or "ffmpeg"
 try:
     subprocess.run([ff, "-version"], capture_output=True, check=True)
 except (OSError, subprocess.CalledProcessError):
@@ -271,6 +270,19 @@ def test_wav_odd_headers_like_pydub(tmp_path):
                     continue
                 got = pydub2.AudioSegment.from_file(src(), **kw)
                 assert (got.sample_width, got.raw_data) == (want.sample_width, want.raw_data)
+
+
+# up to 64 KB is read once and decoded from memory
+@pytest.mark.parametrize("size", [48, 1001, 65535, 65536, 65537, 70000])
+@pytest.mark.parametrize("bits", [16, 24])
+def test_short_wav_by_name_like_pydub(tmp_path, size, bits):
+    path = str(tmp_path / "a.wav")
+    with open(path, "wb") as f:
+        f.write(wav_file(struct.pack("<HHIIHH", 1, 1, RATE, RATE * bits // 8, bits // 8, bits),
+                         data_chunk(random.Random(1).randbytes(size)))[:size])
+    for kw in ({}, {"start_second": 0.01, "duration": 0.02}):
+        want, got = AudioSegment.from_file(path, **kw), pydub2.AudioSegment.from_file(path, **kw)
+        assert (got.sample_width, got.raw_data) == (want.sample_width, want.raw_data)
 
 
 def test_wav_lies_about_size():
@@ -559,6 +571,27 @@ def test_flac_damaged_keeps_the_length(tmp_path):
         assert abs(len(_pydub2.decode(bytes(d))[0]) - len(AudioSegment.from_file(p).raw_data)) <= ff_lost + one
 
 
+# dr_flac steps over a frame it cannot decode without counting it, and a seek behind one landed a frame late
+@pytest.mark.parametrize("length", [True, False])
+def test_flac_seek_behind_a_damaged_frame(length):
+    pcm = array.array("h", random.Random(5).choices(range(-9000, 9000), k=120000)).tobytes()
+    m = bytearray(_pydub2.encode(pcm, RATE, 1, 2, "flac"))
+    if not length:
+        m[21] &= 0xf0
+        m[22:26] = bytes(4)
+    starts = flac_frames(m)
+    for k in range(2, len(starts) - 2):
+        d = bytearray(m)
+        d[(starts[k] + starts[k + 1]) // 2] ^= 0x55
+        whole = _pydub2.decode(bytes(d))[0]
+        assert len(whole) == len(pcm)
+        for at in [k * 4608, *range(5000, 120000, 7001)]:
+            s = _pydub2.Decoder(bytes(d))
+            s.seek(at)
+            # a read from the start can lose the frame after the damaged one too, a seek finds it
+            assert s.read(500) in (whole[at * 2:at * 2 + 1000], pcm[at * 2:at * 2 + 1000]), (k, at)
+
+
 
 # a flac cut inside its first frame: ffmpeg fails as no frame decodes, and it skips a piece under 10 bytes
 def test_flac_cut_in_the_first_frame(tmp_path):
@@ -576,6 +609,8 @@ def test_flac_cut_in_the_first_frame(tmp_path):
         except Exception:
             with pytest.raises(pydub2.exceptions.CouldntDecodeError):
                 pydub2.AudioSegment.from_file(path)
+            with pytest.raises(pydub2.exceptions.CouldntDecodeError):
+                pydub2.AudioSegment.from_file(path, start_second=1)
             with pytest.raises(RuntimeError):
                 _pydub2.decode(data)
             assert name in ("10 bytes", "half", "one short"), name
@@ -630,6 +665,15 @@ def test_mp3_seek_after_a_dropped_frame(tmp_path):
     for at in range(18 * 1152, 26 * 1152, 300):
         d.seek(at)
         assert d.read(1500) == whole[at * 4:(at + 1500) * 4]
+
+
+# a frame of MPEG-2 is one granule. where one frame was enough for the reservoir the first 25 ms after a seek were off
+def test_mp3_seek_in_large_mpeg2_frames(tmp_path):
+    d = _pydub2.Decoder(make(tmp_path, "a.mp3", 1, "-ar", "8000", "-c:a", "libmp3lame", "-b:a", "64k", samples=CLICKS))
+    whole = d.read()
+    for at in range(0, len(whole) // 2 - 700, 191):
+        d.seek(at)
+        assert d.read(700) == whole[at * 2:(at + 700) * 2], at
 
 
 # the last n bytes of main data in the frames before frame i, which is the bit reservoir frame i can reach back into
@@ -714,7 +758,7 @@ def test_mp3_far_too_loud(tmp_path):
     s = open(make(tmp_path, "b.mp3", 2, "-c:a", "libmp3lame", "-b:a", "128k", samples=CLICKS), "rb").read()
     k = mp3_frames(s)[-3]
     end = s[:k] + s[k:k + 4] + b"\xff" + s[k:]
-    if platform.machine().lower() in ("x86_64", "amd64"):
+    if platform.machine().lower() in ("x86_64", "amd64") and sys.maxsize > 2 ** 32:
         close(*both(p), 1)
         # one sample is 2 off there, float noise in a frame far past full scale. A wrong conversion is 65535 off. The
         # fake frame ends in the encoder's data, which can send the file to ffmpeg
@@ -989,3 +1033,273 @@ def test_ogg_same_samples_on_every_platform():
     # arm64 compilers fuse multiply and add in stb_vorbis unless told not to, and msvc needs _USE_MATH_DEFINES for a double M_PI
     seg = pydub2.AudioSegment.from_file(os.path.join(os.path.dirname(__file__), "data", "noise.ogg"))
     assert hashlib.md5(seg.raw_data).hexdigest() == "a2c849bb853529c2e047469014df0fb9"
+
+
+def smpb_tag(version, priming, remainder, samples):
+    text = b" 00000000 %08X %08X %016X 00000000" % (priming, remainder, samples)
+    if version == 2:
+        body = b"\x00engiTunSMPB\x00" + text
+        frame = b"COM" + len(body).to_bytes(3, "big") + body
+    else:
+        body = b"\x01eng" + "iTunSMPB\0".encode("utf-16") + text.decode().encode("utf-16")
+        frame = b"COMM" + len(body).to_bytes(4, "big") + b"\x00\x00" + body
+    n = len(frame)
+    return b"ID3" + bytes([version, 0, 0, n >> 21 & 127, n >> 14 & 127, n >> 7 & 127, n & 127]) + frame
+
+
+@pytest.mark.parametrize("version", [2, 3])
+def test_mp3_itunsmpb(tmp_path, version):
+    # iTunes writes no LAME tag, the padding is in an id3 comment. ffmpeg 9 cuts it off
+    p = str(tmp_path / "a.mp3")
+    subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "sine=d=1", "-write_xing", "0", "-id3v2_version", "0", p],
+                   check=True)
+    plain = pydub2.AudioSegment.from_file(p)
+    total = int(plain.frame_count())
+    priming, samples = 528, total - 528 - 2000
+    with open(p, "rb") as f:
+        data = f.read()
+    with open(p, "wb") as f:
+        f.write(smpb_tag(version, priming, 2000, samples) + data)
+    got = pydub2.AudioSegment.from_file(p)
+    assert got.raw_data == plain.raw_data[priming * 2:(priming + samples) * 2]
+    if FF_MAJOR >= 9:
+        assert int(AudioSegment.from_file(p).frame_count()) == samples
+
+
+@pytest.mark.parametrize("args", [["-ac", "1"], ["-ar", "22050", "-ac", "2"]], ids=["channels", "rate"])
+def test_flac_that_changes_on_the_way(tmp_path, args):
+    # ffmpeg converts the later frames to the first format, the built in decoder stopped or played them as they were
+    def make(name, *a):
+        p = str(tmp_path / name)
+        subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "sine=d=1", *a, "-sample_fmt", "s16", p], check=True)
+        with open(p, "rb") as f:
+            return p, f.read()
+
+    def audio(data):
+        at = 4
+        while not data[at] & 128:
+            at += 4 + int.from_bytes(data[at + 1:at + 4], "big")
+        return at + 4 + int.from_bytes(data[at + 1:at + 4], "big")
+
+    p, first = make("a.flac", "-ac", "2", "-ar", "44100")
+    _, second = make("b.flac", *(["-ar", "44100"] + args))
+    data = bytearray(first + second[audio(second):])
+    data[21] &= 0xf0
+    data[22:26] = bytes(4)  # total samples unknown
+    with open(p, "wb") as f:
+        f.write(data)
+    want = AudioSegment.from_file(p)
+    got = pydub2.AudioSegment.from_file(p)
+    assert len(want) > 1500
+    assert (got.channels, got.frame_rate, got.raw_data) == (want.channels, want.frame_rate, want.raw_data)
+
+
+def test_flac_behind_an_id3_tag(tmp_path, monkeypatch):
+    p = str(tmp_path / "a.flac")
+    subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "sine=d=1", p], check=True)
+    want = pydub2.AudioSegment.from_file(p)
+    with open(p, "rb") as f:
+        data = f.read()
+    with open(p, "wb") as f:
+        f.write(b"ID3\x04\x00\x00\x00\x00\x00\x10" + bytes(16) + data)
+    monkeypatch.setattr(pydub2.AudioSegment, "converter", str(tmp_path / "no-ffmpeg"))
+    assert pydub2.AudioSegment.from_file(p).raw_data == want.raw_data
+    assert b"".join(s.raw_data for s in pydub2.AudioSegment.stream(p)) == want.raw_data
+
+
+def test_flac_behind_a_tag_of_any_length():
+    # with some lengths dr_flac found its first frame far into the file, and what was before it was gone
+    r = random.Random(1)
+    pcm = array.array("h", [r.randrange(-9000, 9000) for _ in range(120000)])
+    data = pydub2.AudioSegment(pcm, sample_width=2, frame_rate=RATE, channels=1).export(format="flac").read()
+    for n in range(100):
+        assert _pydub2.decode(b"ID3\3" + bytes(5) + bytes([n]) + bytes(n) + data)[0] == pcm.tobytes(), n
+
+
+def test_flac_with_another_kind_joined_on_goes_to_ffmpeg():
+    # another rate and another channel count at once, only the first part came out
+    first = pydub2.AudioSegment.silent(500, 48000).export(format="flac").read()
+    noise = pydub2.AudioSegment(random.Random(1).randbytes(4 * RATE * 8), sample_width=2, frame_rate=RATE, channels=2)
+    with pytest.raises(RuntimeError):
+        _pydub2.decode(first + noise.export(format="flac").read())
+
+
+def test_flac_with_a_short_other_kind_joined_on():
+    # under 64 frames of another rate and channel count were left out, and another depth came out as noise
+    pcm = random.Random(1).randbytes(RATE * 4)
+    first = _pydub2.encode(pcm, RATE, 2, 2, "flac")
+    for other in (_pydub2.encode(pcm, 22050, 1, 2, "flac"), _pydub2.encode(pcm, RATE, 2, 4, "flac")):
+        with pytest.raises(RuntimeError):
+            _pydub2.decode(first + other)
+
+
+def ogg_pages(m):
+    return [x.start() for x in re.finditer(b"OggS\0", m)] + [len(m)]
+
+
+def test_opus_seek_over_damage():
+    # the seek failed on the broken page and the part came out empty
+    m = _pydub2.encode(random.Random(1).randbytes(48000 * 2 * 8), 48000, 1, 2, "opus")
+    p = ogg_pages(m)
+    failed = 0
+    for page in range(3, len(p) - 2):
+        d = _pydub2.Decoder(m[:p[page] + 500] + bytes(9) + m[p[page] + 509:])
+        for sec in range(7):
+            try:
+                d.seek(sec * 48000 + 24000)
+                assert len(d.read(4800)) == 4800 * 4, (page, sec)
+            except RuntimeError:
+                failed += 1
+    assert failed
+
+
+def test_vorbis_seek_over_two_damaged_pages():
+    # it landed behind both, half a second or more too late
+    m = bytearray(_pydub2.encode(random.Random(1).randbytes(RATE * 2 * 8), RATE, 1, 2, "ogg"))
+    p = ogg_pages(m)
+    for k in (4, 5):
+        m[p[k] + 22] ^= 1
+    whole = _pydub2.decode(bytes(m))[0]
+    d = _pydub2.Decoder(bytes(m))
+    for at in range(0, len(whole) // 4 - 1000, RATE // 5):
+        d.seek(at)
+        assert d.read(1000) == whole[at * 4:(at + 1000) * 4], at
+
+
+def test_vorbis_page_that_runs_over_the_last_one():
+    # a piece missing near the end: the page before it took in the pages behind it, and they were left out
+    m = _pydub2.encode(random.Random(1).randbytes(RATE * 2 * 3), RATE, 1, 2, "ogg")
+    p = ogg_pages(m)
+    k = max(range(2, len(p) - 2), key=lambda i: p[i + 1] - p[i])
+    last = len(m) - (p[k + 1] - p[k]) // 2
+    end = m[p[-2]:] if p[-2] >= last else m[p[-2]:p[-2] + 200]
+    with pytest.raises(RuntimeError):
+        _pydub2.decode(m[:p[k] + 300] + end)
+
+
+def pcm_wav(data, rate=48000, channels=2, bits=16, fmt_tag=1):
+    align = channels * bits // 8
+    return (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " +
+            struct.pack("<IHHIIHH", 16, fmt_tag, channels, rate, rate * align, align, bits) +
+            b"data" + struct.pack("<I", len(data)) + data)
+
+
+def test_24_bit_wav_that_never_got_its_size(tmp_path):
+    # a recorder that crashed leaves 0 there. pydub fails on it and hands it to ffmpeg, here it was empty
+    m = bytearray(pcm_wav(random.Random(1).randbytes(6000), bits=24))
+    m[40:44] = bytes(4)
+    p = save(tmp_path, "a.wav", bytes(m))
+    want = AudioSegment.from_file(p)
+    assert len(want.raw_data) == 8000
+    assert pydub2.AudioSegment.from_file(p).raw_data == want.raw_data
+    assert pydub2.AudioSegment.from_wav(p).raw_data == want.raw_data
+
+
+def coded_wav(tmp_path, kind):
+    """compressed audio behind a wav header that says pcm"""
+    codec, extra = {"ac3": ("ac3", []), "dts": ("dca", ["-strict", "-2", "-b:a", "1536k"]), "ac3-spdif": ("ac3", [])}[kind]
+    p = str(tmp_path / ("c." + codec.replace("dca", "dts")))
+    subprocess.run([ff, "-v", "error", "-y", "-f", "lavfi", "-i", "anoisesrc=d=2:a=0.3:r=48000", "-ac", "2", "-c:a", codec,
+                    *extra, p], check=True)
+    if kind == "ac3-spdif":
+        subprocess.run([ff, "-v", "error", "-y", "-i", p, "-c", "copy", "-f", "spdif", p + ".spdif"], check=True)
+        p += ".spdif"
+    with open(p, "rb") as f:
+        data = f.read()
+    return pcm_wav(data[:len(data) // 4 * 4])
+
+
+@pytest.mark.parametrize("kind", ["ac3", "dts", "ac3-spdif"])
+def test_compressed_audio_in_a_pcm_wav(tmp_path, monkeypatch, kind):
+    data = coded_wav(tmp_path, kind)
+    p = str(tmp_path / "noext")
+    with open(p, "wb") as f:
+        f.write(data)
+    with pytest.raises(RuntimeError, match="compressed audio"):
+        _pydub2.decode(data)
+    want = AudioSegment.from_file(p)
+    got = pydub2.AudioSegment.from_file(p)
+    assert (got.channels, got.frame_rate, got.raw_data) == (want.channels, want.frame_rate, want.raw_data)
+    assert pydub2.AudioSegment.from_file(io.BytesIO(data)).raw_data == want.raw_data
+    # by the name .wav pydub reads it as pcm itself, and so does stream
+    named = str(tmp_path / "a.wav")
+    shutil.copy(p, named)
+    pcm = AudioSegment.from_file(named).raw_data
+    assert pydub2.AudioSegment.from_file(named).raw_data == pcm
+    assert b"".join(s.raw_data for s in pydub2.AudioSegment.stream(named, chunk_ms=100)) == pcm
+    assert b"".join(s.raw_data for s in pydub2.AudioSegment.stream(p, chunk_ms=100)) == want.raw_data
+    assert b"".join(s.raw_data for s in pydub2.AudioSegment.stream(io.BytesIO(data))) == want.raw_data
+    monkeypatch.setattr(pydub2.AudioSegment, "converter", str(tmp_path / "no-ffmpeg"))
+    with pytest.raises(FileNotFoundError, match="needs it"):
+        pydub2.AudioSegment.from_file(p)
+
+
+@pytest.mark.parametrize("bits", [16, 24])
+def test_loud_and_random_pcm_stays_pcm(bits):
+    n = 48000 * bits // 8 * 4
+    rng = random.Random(1)
+    for data in (bytes(n), bytes(rng.getrandbits(8) for _ in range(n)), b"\x00\x80\xff\x7f" * (n // 4), b"\x7f\xfe\x80\x01" * (n // 4)):
+        assert len(_pydub2.decode(pcm_wav(data, bits=bits))[0]) > 0
+
+
+@pytest.mark.parametrize("codec", ["pcm_s16le", "pcm_f32le"])
+@pytest.mark.parametrize("kind", ["rf64 with a riff size", "id3 in front"])
+def test_wav_read_without_ffmpeg(tmp_path, monkeypatch, codec, kind):
+    p = str(tmp_path / "a.wav")
+    subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "sine=d=1", "-c:a", codec,
+                    *(["-rf64", "always"] if kind.startswith("rf64") else []), p], check=True)
+    with open(p, "rb") as f:
+        data = f.read()
+    if kind.startswith("rf64"):
+        assert data[:8] == b"RF64\xff\xff\xff\xff"
+        data = data[:4] + struct.pack("<I", len(data) - 8) + data[8:]
+    else:
+        data = b"ID3\x04\x00\x00\x00\x00\x00\x10" + bytes(16) + data
+    p = str(tmp_path / "noext")
+    with open(p, "wb") as f:
+        f.write(data)
+    want = AudioSegment.from_file(p)
+    narrow = AudioSegment.from_file_using_temporary_files(p)
+    monkeypatch.setattr(pydub2.AudioSegment, "converter", str(tmp_path / "no-ffmpeg"))
+    for got in (pydub2.AudioSegment.from_file(p), pydub2.AudioSegment.from_file(io.BytesIO(data))):
+        assert (got.sample_width, got.raw_data) == (want.sample_width, want.raw_data)
+    assert b"".join(s.raw_data for s in pydub2.AudioSegment.stream(p)) == want.raw_data
+    assert pydub2.AudioSegment.from_file_using_temporary_files(p).raw_data == narrow.raw_data
+
+
+def test_rf64_whose_sizes_were_never_filled_in(tmp_path):
+    # what a recorder leaves when it is cut off, it loaded as empty audio
+    pcm = bytes(range(256)) * 40
+    fmt = b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16)
+    path = save(tmp_path, "a.wav", b"RF64\xff\xff\xff\xffWAVEds64" + struct.pack("<I", 28) + bytes(28) + fmt + b"data\xff\xff\xff\xff" + pcm)
+    assert pydub2.AudioSegment.from_file(path).raw_data == pcm == AudioSegment.from_file(path).raw_data
+    assert b"".join(c.raw_data for c in pydub2.AudioSegment.stream(path)) == pcm
+
+
+@pytest.mark.parametrize("bits", [16, 32])
+def test_rf64_with_a_wrong_sample_count(tmp_path, bits):
+    # the length came from the number of samples in ds64 and the sound from the size of the data. A start past the size gave
+    # other samples, and float ended at the number
+    pcm = array.array("h" if bits == 16 else "f", [x / 4 if bits == 32 else int(x * 8000) for x in SAMPLES[:4000]]).tobytes()
+    want = _pydub2.decode(pcm_wav(pcm, 8000, 1, bits, 1 if bits == 16 else 3))[0]
+    for count in (0, 1000, 9000):
+        data = (b"RF64\xff\xff\xff\xffWAVEds64" + struct.pack("<IQQQI", 28, 0, len(pcm), count, 0) +
+                pcm_wav(pcm, 8000, 1, bits, 1 if bits == 16 else 3)[12:36] + b"data\xff\xff\xff\xff" + pcm + b"LIST\4\0\0\0INFO")
+        d = _pydub2.Decoder(data)
+        assert (d.frames, d.read()) == (4000, want)
+        for at in (3999, 4000, 4500, 8000):
+            d.seek(at)
+            assert d.read(100) == want[at * bits // 8:]
+
+
+def test_vorbis_never_ends_early_without_an_error():
+    seg = pydub2.AudioSegment(b"".join(struct.pack("<h", int(x * 20000)) for x in SAMPLES * 10), sample_width=2, frame_rate=RATE, channels=1)
+    data = seg.export(format="ogg").read()
+    at = [m.start() for m in re.finditer(b"OggS\0", data)]
+    whole = _pydub2.decode(data)[0]
+    # a page with nothing in it is allowed, all after it was lost
+    empty = data[at[3]:at[3] + 5] + b"\0" + b"\xff" * 8 + data[at[3] + 14:at[3] + 26] + b"\0"
+    assert _pydub2.decode(data[:at[3]] + empty * 3 + data[at[3]:])[0] == whole
+    # the same pages again, only ffmpeg goes on there
+    with pytest.raises(RuntimeError):
+        _pydub2.decode(data + data[at[2]:] * 2)

@@ -69,6 +69,11 @@ def normalize(seg: _S, headroom: float = 0.1, target_lufs: Optional[float] = Non
     if target_lufs is not None:
         rate = check_rate(seg.frame_rate, "measure loudness")
         current = _pydub2.loudness(seg.raw_data, rate, seg.channels, seg.sample_width)
+        if current == -math.inf:
+            # under 400 ms or -70 LUFS there is no integrated loudness. The clip in a loop, lifted to the peak, has one
+            loud = seg.apply_gain(needed_boost)
+            loops = -(-2 * rate * seg.frame_width // (5 * len(seg._data)))
+            current = _pydub2.loudness(bytes(loud._data) * loops, rate, seg.channels, seg.sample_width) - needed_boost
         # like loudness tools, never lift the peak past full scale minus headroom
         needed_boost = min(target_lufs - current, needed_boost)
     return seg.apply_gain(needed_boost)
@@ -205,6 +210,41 @@ def pitch_shift(seg: _S, semitones: float) -> _S:
     # frame counts as rates bring it back to n frames. one frame more and cut, the resampler can leave the last one at 0
     data = _pydub2.resample(data, m, seg.channels, seg.sample_width, n + 1)
     return seg._spawn(data[:n * seg.frame_width])
+
+
+def _shelf(seg, gain_db, freq, high):
+    rate = check_rate(seg.frame_rate, "change the bass or treble")
+    if not -60 <= gain_db <= 60:
+        raise ValueError("gain_db must be between -60 and 60")
+    if not seg._data:
+        return seg  # AudioSegment.empty() has a rate of 1
+    if not 0 < freq < rate / 2:
+        raise ValueError("freq must be between 0 and half the frame rate")
+    if gain_db == 0 or not seg._data:
+        return seg
+    # the shelf of the audio eq cookbook by Robert Bristow-Johnson with a slope of 1, turned around for the treble
+    a, w = 10 ** (gain_db / 40), 2 * math.pi * freq / rate
+    c, alpha, s = math.cos(w) * (-1 if high else 1), math.sin(w) / math.sqrt(2), -1 if high else 1
+    r = 2 * math.sqrt(a) * alpha
+    b0, b1, b2 = a * (a + 1 - (a - 1) * c + r), s * 2 * a * (a - 1 - (a + 1) * c), a * (a + 1 - (a - 1) * c - r)
+    a0, a1, a2 = a + 1 + (a - 1) * c + r, s * -2 * (a - 1 + (a + 1) * c), a + 1 + (a - 1) * c - r
+    data = seg._data[:len(seg._data) // seg.frame_width * seg.frame_width]
+    return seg._spawn(_pydub2.biquad(data, seg.sample_width, seg.channels, [b0 / a0, b1 / a0, b2 / a0], [a1 / a0, a2 / a0]))
+
+
+@register_pydub_effect
+def bass(seg: _S, gain_db: float, freq: float = 100) -> _S:
+    """
+    Turns everything below about freq Hz up by gain_db, or down when it is negative. What gets louder than full scale
+    clips, seg.apply_gain(-gain_db) first makes room.
+    """
+    return _shelf(seg, gain_db, freq, False)
+
+
+@register_pydub_effect
+def treble(seg: _S, gain_db: float, freq: float = 3000) -> _S:
+    """Turns everything above about freq Hz up by gain_db, or down when it is negative. It can clip like bass."""
+    return _shelf(seg, gain_db, freq, True)
 
 
 @register_pydub_effect

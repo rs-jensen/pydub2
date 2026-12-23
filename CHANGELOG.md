@@ -4,6 +4,84 @@ What changed in each release.
 
 ## [Unreleased]
 
+### Added
+
+- m4a, m4b, mp4 and aac (AAC, mono and stereo) load without ffmpeg on macOS and Windows, ALAC and caf too on macOS. HE-AAC still needs ffmpeg.
+  With ffmpeg installed, `from_file` uses it as before. On macOS, ALAC gives exactly the encoded samples and AAC is within 1 for most files.
+- `AudioSegment.writer(path)` writes a file a segment at a time in constant memory, the other half of `stream`.
+  wav, flac, ogg, opus and mp3 are built in, the rest goes to ffmpeg. An error leaves the old file as it was.
+- `silence.split_to_length(seg, max_len, min_len)` cuts audio into pieces of a limited length at the quietest places, and nothing is left out.
+- `silence.split_on_speech(seg, max_len=30000)` packs the speech into pieces of at most that many ms, for speech-to-text.
+- `silence.detect_speech` also takes the pieces of `AudioSegment.stream(path)`, so a recording of any length is gone through in little memory.
+- `read_tags` and `mediainfo` read m4a, m4b and mp4 files without ffmpeg, with the tags ffprobe gives.
+- `pydub2.read_cover(path)` gives the cover picture of a file, and `export` takes those bytes as `cover`, also for m4a, m4b and mp4.
+- `pydub2.read_chapters(path)` gives the chapters of an mp3, m4a, m4b or mp4 file, and `export` and `writer` write them with `chapters`.
+- `append(seg, crossfade, equal_power=True)` keeps the loudness even through the crossfade.
+- `seg.bass(gain_db, freq)` and `seg.treble(gain_db, freq)`.
+- Wheels for 32 bit Windows and for 32 bit arm Linux (armv7) from Python 3.11. A Pyodide wheel comes with the GitHub release.
+
+### Changed
+
+- `export(format="ogg", codec="libopus")`, the form for voice messages in Telegram and Discord, works without ffmpeg.
+- `export("book.m4b")` and `export("book.mp4")` without a `format` write m4b and mp4, where they wrote mp3 data.
+- What pydub raises as `audioop.error` or `wave.Error` is now `pydub2.exceptions.AudioopError`, so `except audioop.error` and `except wave.Error` catch it.
+  `python -m pydub2 doctor --scan` no longer lists those, or a `codec` that `export` handles itself.
+- An export through ffmpeg no longer holds a second copy of the audio. 10 minutes of stereo to mp3 peaked at 232 MB and now 132 MB.
+- Faster, with the same samples: the generators are ten times as fast as in pydub, fades up to 100 ms and crossfades 15 to 20 times as fast,
+  `speedup` takes a hundredth of the time it takes in pydub, and `overlay` a tenth of what it took here.
+- Much faster on long audio, with the same samples: joining many clips with a crossfade or with `len()` in the loop, `strip_silence`, `detect_silence` and loops over each ms.
+  `time_stretch`, `pitch_shift`, aiff export and `from_numpy` with floats use less than half the memory.
+- Adding audio to an empty segment does not copy it.
+- `import pydub2` in a fresh process takes less time than `import pydub` (15 against 22 ms on an M2 Pro).
+  Where the slow standard modules are imported already, pydub2 takes 3 to 4 ms more than pydub.
+
+### Fixed
+
+- AC-3 and DTS in a wav that says it is 16 bit pcm loaded as full scale noise from a file object or a path without `.wav`. ffmpeg reads them now, when they show in the first 8 KB.
+- Audio over 4 GB that comes through ffmpeg loads, like an m4b of 7 hours in stereo. It raised `struct.error`.
+- mp3 from iTunes started 12 ms late and ran long compared with ffmpeg 9.1.
+- A flac whose sample rate or channel count changes on the way was cut short or played at the wrong speed. It goes to ffmpeg now.
+- A flac behind an id3v2 tag, a wav behind an ID3 tag and an RF64 file with its RIFF size filled in load without ffmpeg.
+- 24 bit flac or alac in mka or m4a marked as the default track was cut to 16 bit.
+- `apply_gain` with an infinite gain keeps silence silent, so `seg.apply_gain(-20 - seg.dBFS)` works on a silent segment. It raised `not a number`.
+- `fade(to_gain=-6)` without both `start` and `end` works as the docstring says. It raised `TypeError`, like pydub.
+- `set_channels(1)` of 3 or more channels at negative full scale raised `OverflowError`, like pydub.
+- `detect_speech` and `split_on_speech` give `[]` for `AudioSegment.empty()`. They raised `RuntimeError`.
+- `scipy_effects`: the three filters raised on empty audio, and `eq` with one channel raised unless the length was a whole number of ms.
+- `AudioSegment(data=...)` reads a wav with an odd sized chunk before the data. It raised `CouldntDecodeError`, like pydub.
+- `stream` reads a wav above 384 kHz.
+- `stream` with `duration` could give up to a ms more than `from_file`, when the last block was a short one.
+- An app packed with PyInstaller holds the library of `pydub2-mp3`. It was left out, and mp3 export failed.
+- An app packed with PyInstaller uses pydub2 for `import pydub` with pydub2-compat. It got the real pydub, or none.
+- `start_second` of an ogg recorded from the middle of a radio stream or with a lost page, and of a flac whose beginning is gone, gave audio from another place. Ogg only in `stream`, or without ffmpeg.
+- An RF64 wav whose sizes were never filled in, as a recorder leaves it when it is cut off, loaded as empty audio.
+- An RF64 wav with a wrong number of samples in its header gave audio from another place with `start_second`, and a float one ended early.
+- `start_second` in an mp3 of 24 kHz or less at a high bitrate, like 64 kbit/s at 8 kHz, was off in the first 25 ms.
+- An ogg with an empty page in the middle was cut short there. One where the pages repeat goes to ffmpeg.
+- `mediainfo` and `read_tags` raised `TypeError` for an aiff-c with a damaged FVER chunk, and `ValueError` for a wav with an empty LIST chunk.
+- Damaged or hostile files of a few MB with very many tiny chunks, tags or pages took from 10 s to several minutes to open.
+- `export` reads a changed `AudioSegment.DEFAULT_CODECS` like pydub. It was ignored, and ogg was always vorbis.
+- Damaged opus, flac and ogg: `start_second` gave empty audio or another place without an error. A 24 bit wav whose size was never filled in was empty.
+- Two flac files of different kinds joined could lose the second one or play it as noise.
+- An ffmpeg or ffprobe that does not start is no longer called too old, and an export through ffmpeg from snap says why it fails.
+- A `.cmd` or `.bat` file works as `converter` on Windows, like in pydub.
+- A script that ends while daemon threads use pydub2 no longer aborts on Linux with Python 3.12 and older, and nothing is printed about leaks at exit.
+- `loudness` and `normalize(target_lufs=...)` are right for audio under 3364 Hz. They gave hundreds of LUFS, and `normalize` then made it silent.
+- mp3 export with `tags={}` and a cover keeps the `id3v2_version` it was given, like pydub.
+- `normalize(target_lufs=...)` brings a clip under 400 ms or under -70 LUFS to the target. It came out at full scale.
+- `loudness` counts all surround channels of 6.1 and 7.1, and is `-inf` for an empty segment, which raised `RuntimeError`.
+- `detect_speech` and `split_on_speech` with a `threshold` of 0.15 or lower find where the speech ends.
+- An aiff over 2 GB was cut at 2 GB without an error.
+- `start_second` without `duration` near the end of a long aiff made room for the whole file, a MemoryError on 32 bit. It makes room for what is left.
+- `start_second` in a flac with a damaged frame could land a frame or more late.
+- `overlay` works on a wav that was cut off inside its last frame when that part is not mixed, like in pydub.
+- The first use of pydub2 from several threads at once could turn off every warning of the program.
+- A process forked while other threads work could hang on mp3 export, or keep ffmpeg waiting for the end of its input.
+- Pickling or copying a segment while another thread uses it could fail.
+- Clearer errors for an empty file or a file object at its end, a playlist, a cover that is not there, a file too big for memory, an export past 4 GB,
+  and a joined mp3 whose sample rate changes, which was called damaged.
+- `bitrate` as an int and numbers for `pydub2.max_duration` and the other limits pass type checkers.
+
 ## [0.2.1] - 2026-12-21
 
 ### Added

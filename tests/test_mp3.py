@@ -2,6 +2,8 @@ import importlib.metadata
 import io
 import json
 import math
+import os
+import runpy
 import shutil
 import subprocess
 import threading
@@ -89,6 +91,16 @@ def test_versions():
     import pydub2_mp3
     assert pydub2_mp3.lame_version == "3.100"
     assert pydub2_mp3.__version__ == importlib.metadata.version("pydub2-mp3")
+
+
+@has_mp3
+def test_pyinstaller_hook():
+    # a packed app has to hold the library, PyInstaller does not see what ctypes loads by path
+    import pydub2_mp3
+    found = importlib.metadata.distribution("pydub2-mp3").entry_points
+    folder = next(e for e in found if e.group == "pyinstaller40").load()()[0]
+    got = runpy.run_path(os.path.join(folder, "hook-pydub2_mp3.py"))["binaries"]
+    assert got == ([(pydub2_mp3.path(), "pydub2_mp3")] if pydub2_mp3.patched else [])
 
 
 @has_mp3
@@ -181,13 +193,15 @@ gapless = [(r, c, b) for r in (8000, 11025, 16000, 22050, 24000, 32000, 44100, 4
 
 @has_mp3
 @pytest.mark.parametrize("rate,channels,bitrate", gapless)
-def test_length_survives_low_bitrates(rate, channels, bitrate, monkeypatch):
+def test_length_survives_low_bitrates(rate, channels, bitrate, monkeypatch, tmp_path):
     monkeypatch.setattr(_ffmpeg, "find", lambda converter: None)
     seg = chirp(rate, channels, secs=0.5)
     mp3 = ours(seg, bitrate=bitrate)
     assert len(AudioSegment.from_file(io.BytesIO(mp3), format="mp3").raw_data) == len(seg.raw_data)
     if shutil.which("ffmpeg"):
-        p = subprocess.run(["ffmpeg", "-v", "error", "-i", "-", "-f", "s16le", "-"], input=mp3,
+        # from a file, ffmpeg 5 and older keep the padding at the end of any mp3 on a pipe
+        (tmp_path / "a.mp3").write_bytes(mp3)
+        p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(tmp_path / "a.mp3"), "-f", "s16le", "-"],
                            capture_output=True, check=True)
         assert len(p.stdout) == len(seg.raw_data)
 
@@ -293,20 +307,16 @@ def test_ffmpeg_lsf_delay_is_found_and_fixed(tmp_path):
 def test_a_system_lame_encodes_one_at_a_time(monkeypatch):
     import pydub2_mp3
     monkeypatch.setattr(pydub2_mp3, "patched", False, raising=False)
-    _mp3.serial.cache_clear()
-    try:
-        turn = _mp3.serial()
-        assert _mp3.serial() is turn
-        seg, done = chirp(secs=0.5), []
-        with turn:
-            t = threading.Thread(target=lambda: done.append(ours(seg)))
-            t.start()
-            t.join(0.5)
-            assert t.is_alive() and not done
-        t.join()
-        assert done[0] == ours(seg)
-    finally:
-        _mp3.serial.cache_clear()
+    turn = _mp3.serial()
+    assert _mp3.serial() is turn
+    seg, done = chirp(secs=0.5), []
+    with turn:
+        t = threading.Thread(target=lambda: done.append(ours(seg)))
+        t.start()
+        t.join(0.5)
+        assert t.is_alive() and not done
+    t.join()
+    assert done[0] == ours(seg)
 
 
 def cover_streams(mp3):
@@ -341,8 +351,11 @@ def test_cover_without_ffmpeg(tmp_path, monkeypatch, ext, codec):
 def test_cover_with_ffmpeg_goes_through_it(tmp_path):
     img = str(tmp_path / "c.png")
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=32x24", "-frames:v", "1", img], check=True)
-    streams, _ = cover_streams(chirp(secs=0.5).export(format="mp3", cover=img).read())
-    assert [s["codec_name"] for s in streams] == ["mp3", "mjpeg"]
+    for tags in (None, {}, {"title": "T"}):
+        out = chirp(secs=0.5).export(format="mp3", cover=img, tags=tags, id3v2_version="3").read()
+        assert [s["codec_name"] for s in cover_streams(out)[0]] == ["mp3", "mjpeg"]
+        # pydub gives ffmpeg the version when there is a dict of tags, also an empty one
+        assert out[3] == (4 if tags is None else 3)
 
 
 @has_mp3
@@ -352,3 +365,11 @@ def test_cover_lame_cant_take_needs_ffmpeg(tmp_path, monkeypatch, name, data):
     monkeypatch.setattr(_ffmpeg, "find", lambda converter: None)
     with pytest.raises(FileNotFoundError, match="for the cover"):
         chirp(secs=0.2).export(format="mp3", cover=str(tmp_path / name))
+
+
+@has_mp3
+def test_a_cover_that_is_not_there_is_named_without_ffmpeg(tmp_path, monkeypatch):
+    # it said that ffmpeg was needed for the cover
+    monkeypatch.setattr(AudioSegment, "converter", "no-such-ffmpeg")
+    with pytest.raises(FileNotFoundError, match="c.jpg"):
+        chirp(secs=0.2).export(format="mp3", cover=str(tmp_path / "c.jpg"))

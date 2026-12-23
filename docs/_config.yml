@@ -1,0 +1,6 @@
+# GitHub Pages builds the site from this folder
+title: pydub2
+description: Audio library for Python with the API of pydub and a C++ core. Reads wav, flac, ogg, opus and mp3 without ffmpeg.
+theme: jekyll-theme-primer
+plugins:
+  - jekyll-sitemap

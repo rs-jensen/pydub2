@@ -105,6 +105,8 @@ def test_from_mono_fill_up():
     a, b = tone(100), tone(150)
     with pytest.raises(ValueError):
         pydub2.AudioSegment.from_mono_audiosegments(a, b)
+    with pytest.raises(ValueError, match="are mono"):
+        pydub2.AudioSegment.from_mono_audiosegments(a.set_channels(2), b, fill_up=True)
     out = pydub2.AudioSegment.from_mono_audiosegments(a, b, fill_up=True)
     assert out.channels == 2 and len(out) == 150
     left, right = out.split_to_mono()
@@ -128,6 +130,18 @@ def test_wav_too_long(monkeypatch):
     monkeypatch.setattr(_pydub2, "wav_head", too_long)
     with pytest.raises(CouldntEncodeError):
         tone(100).export(format="wav")
+
+
+def test_no_memory_for_the_file_says_what_to_do(monkeypatch):
+    class Decoder:
+        channels, width, rate, exact, frames, chained = 1, 2, 8000, True, 100, False
+
+        def read(self, n):
+            raise MemoryError()
+    monkeypatch.setattr(_pydub2, "Decoder", lambda f: Decoder())
+    f = tone(100).export(format="wav")
+    with pytest.raises(MemoryError, match="AudioSegment.stream"):
+        pydub2.AudioSegment.from_file(f, "wav")
 
 
 @pytest.mark.parametrize("kw", [dict(), dict(keep_silence=0)])
@@ -161,6 +175,9 @@ def test_numpy_round_trip():
     assert pydub2.AudioSegment.from_numpy(arr[:, 0], 8000).channels == 1
     assert pydub2.AudioSegment.from_numpy(arr.astype(np.int32), 8000).sample_width == 4
     assert pydub2.AudioSegment.from_numpy(arr.astype(np.int8), 8000).sample_width == 1
+    for bad in (arr.astype(np.uint8), arr.astype(np.uint16), arr.astype(np.int64), arr[None], arr[0, 0]):
+        with pytest.raises(ValueError, match="1d or 2d"):
+            pydub2.AudioSegment.from_numpy(bad, 8000)
 
 
 @pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
@@ -314,10 +331,14 @@ def test_extensible_pcm_wav_with_a_chunk_without_pad_byte_from_a_path(tmp_path, 
 
 
 @needs_ff
-def test_float_wav_at_a_rate_the_decoder_refuses_from_ffmpeg_is_not_read_as_pcm():
-    wav, pcm = wav_bytes(rate=1332770)
-    with pytest.raises(pydub2.exceptions.CouldntDecodeError):
-        pydub2.AudioSegment.from_file(io.BytesIO(wav), parameters=["-acodec", "pcm_f32le"])
+def test_float_wav_from_ffmpeg_at_a_high_rate_is_read_like_at_a_low_one():
+    # the float wav ffmpeg gives back is decoded as float, also above the 384 kHz where dr_wav stopped by default
+    got = []
+    for rate in (8000, 1332770):
+        wav, pcm = wav_bytes(rate=rate)
+        seg = pydub2.AudioSegment.from_file(io.BytesIO(wav), parameters=["-acodec", "pcm_f32le"])
+        got.append((seg.raw_data, seg.sample_width))
+    assert got[0] == got[1]
 
 
 @needs_ff
@@ -365,3 +386,10 @@ def test_stream_start_as_a_decimal(value):
     plain = list(pydub2.AudioSegment.stream(io.BytesIO(wav), start_second=float(value)))
     got = list(pydub2.AudioSegment.stream(io.BytesIO(wav), start_second=value))
     assert [c.raw_data for c in got] == [c.raw_data for c in plain] != []
+
+
+@pytest.mark.parametrize("size", [1, 3])
+def test_wav_chunk_with_pad_byte_in_the_constructor(size):
+    wav, pcm = wav_bytes(b"junk" + struct.pack("<I", size) + b"x" * size + b"\0")
+    assert pydub2.AudioSegment(data=wav).raw_data == pcm
+    assert pydub2.AudioSegment(io.BytesIO(wav)).raw_data == pcm

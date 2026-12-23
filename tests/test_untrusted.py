@@ -50,6 +50,10 @@ UNIX_PEAK = "import sys\nif sys.platform == 'linux':\n print(int([l for l in ope
     "else:\n import resource\n print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6)"
 
 
+# what pydub2 imports once it runs ffmpeg, so the bounds measure the audio and not the modules
+LOADED = "import pydub2, subprocess, tempfile, logging, json, shutil, re"
+
+
 def peak_mb(code):
     code = "import _pydub2\n" + code + "\n" + (WIN_PEAK if sys.platform == "win32" else UNIX_PEAK)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
@@ -289,6 +293,10 @@ def test_max_duration_on_the_ffmpeg_path(secret, monkeypatch):
     for src in (str(secret / "long.m4a"), io.BytesIO((secret / "long.m4a").read_bytes())):
         with pytest.raises(CouldntDecodeError):
             AudioSegment.from_file(src)
+    # a part as long as the limit is whole, one over it is refused and not cut
+    assert len(AudioSegment.from_file(str(secret / "long.m4a"), duration=1)) == 1000
+    with pytest.raises(CouldntDecodeError, match="max_duration"):
+        AudioSegment.from_file(str(secret / "long.m4a"), duration=2.5)
     monkeypatch.setattr(pydub2, "max_duration", 10)
     assert len(AudioSegment.from_file(str(secret / "long.m4a"))) > 2900
 
@@ -349,11 +357,12 @@ def test_ffmpeg_timeout(tmp_path, monkeypatch):
     monkeypatch.setattr(pydub2, "ffmpeg_timeout", 0.5)
     monkeypatch.setattr(utils, "_has_prober", lambda: False)
     start = time.time()
-    with pytest.raises(CouldntDecodeError):
+    with pytest.raises(CouldntDecodeError) as e:
         AudioSegment.from_file(io.BytesIO(b"not audio at all" * 10), format="m4a")
-    assert time.time() - start < 10
-    with pytest.raises(CouldntEncodeError_()):
+    assert time.time() - start < 10 and e.value.reason == "timeout"
+    with pytest.raises(CouldntEncodeError_()) as e:
         AudioSegment.silent(100, 8000).export(io.BytesIO(), "m4a")
+    assert e.value.reason == "timeout"
 
 
 def CouldntEncodeError_():
@@ -461,6 +470,18 @@ def test_overlay_matches_pydub(kw, ms):
     assert base.overlay(over, **kw).raw_data == tb.overlay(to, **kw).raw_data
 
 
+@pytest.mark.parametrize("ms, kw", [(100, {}), (100, dict(loop=True, gain_during_overlay=-6)), (300, dict(position=250))])
+def test_overlay_of_a_wav_that_stops_inside_its_last_frame(ms, kw):
+    def out(cls):
+        seg = cls(bytes(range(1, 201)) * 32, sample_width=2, frame_rate=8000, channels=2)
+        buf = io.BytesIO()
+        seg.export(buf, format="wav")
+        cut = cls.from_file(io.BytesIO(buf.getvalue()[:-3]), format="wav")
+        assert len(cut.raw_data) % 4
+        return (seg * 2)[:ms].overlay(cut, **kw).raw_data, cut.overlay(seg[:ms // 2]).raw_data
+    assert out(AudioSegment) == out(pydub.AudioSegment)
+
+
 def test_overlay_with_an_empty_clip():
     base = clip(300)
     assert base.overlay(base[:0], loop=True).raw_data == base.raw_data
@@ -520,6 +541,24 @@ def test_vorbis_last_granule_near_the_int64_limits():
     assert d.read() == first
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="AudioToolbox reads caf on macOS only")
+@pytest.mark.parametrize("name", ["alac_frame_count.caf", "alac_frame_count_small.caf"])
+def test_caf_frame_count_of_a_damaged_packet_table(name):
+    # the packet table claimed 3 TB of audio and the reader made room for all of it
+    with open(os.path.join(REGRESSIONS, name), "rb") as f:
+        data = f.read()
+    code = "import _pydub2\ntry:\n _pydub2.Decoder(%r).read()\nexcept RuntimeError:\n pass" % (data,)
+    assert grows_mb(code) < 100
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="AudioToolbox reads caf on macOS only")
+def test_mp3_in_a_damaged_caf_does_not_hang():
+    # one byte of the packet table is wrong and Apple's mp3 decoder never came back
+    path = os.path.join(REGRESSIONS, "mp3_packet_table.caf")
+    code = "import _pydub2, sys\ntry:\n _pydub2.Decoder(sys.argv[1]).read()\nexcept RuntimeError:\n pass"
+    subprocess.run([sys.executable, "-c", code, path], check=True, timeout=20)
+
+
 def test_float_wav_frames_follow_the_sample_size():
     # 256 channels of 32 bit float with a block align of 1 counted a frame per byte, 1024 times the audio there is
     fmt = struct.pack("<HHIIHH", 3, 256, 8000, 8000, 1, 32)
@@ -542,8 +581,11 @@ def test_opus_at_a_huge_rate_is_refused_quickly():
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
 def test_mul_with_a_factor_that_is_not_finite(bad):
     for width in (1, 2, 3, 4):
-        with pytest.raises(ValueError):
-            _pydub2.mul(bytes(8 * width), width, bad)
+        if bad == bad:
+            assert _pydub2.mul(bytes(8 * width), width, bad) == bytes(8 * width)
+        else:
+            with pytest.raises(ValueError):
+                _pydub2.mul(bytes(8 * width), width, bad)
     assert _pydub2.mul(b"", 2, bad) == b""
 
 
@@ -713,7 +755,7 @@ def test_max_bytes_stops_a_small_file_that_decodes_to_a_lot(tmp_path, name, args
         subprocess.run([ffmpeg, "-v", "error", *args, path], check=True)
     else:
         big_wav(path)
-    base = peak_mb("import pydub2")
+    base = peak_mb(LOADED)
     # what the header asks for is 57 to 368 MB, a megabyte is allowed
     assert peak_mb(LOAD.format("pydub2.max_duration = 3600\npydub2.max_bytes = 1 << 20", path, "")) < base + 10
 
@@ -722,7 +764,7 @@ def test_max_bytes_stops_a_small_file_that_decodes_to_a_lot(tmp_path, name, args
 def test_strict_checks_the_wav_header_before_reading(tmp_path):
     path = str(tmp_path / "big.wav")
     big_wav(path)
-    base = peak_mb("import pydub2")
+    base = peak_mb(LOADED)
     for limit in ("max_duration = 10", "max_bytes = 1 << 20"):
         assert peak_mb(LOAD.format("pydub2.strict = True\npydub2." + limit, path, "")) < base + 10
 
@@ -733,7 +775,7 @@ def test_raw_respects_both_limits(tmp_path, monkeypatch):
     with open(path, "wb") as f:
         f.truncate(64 << 20)
     kw = ", format='raw', sample_width=2, frame_rate=44100, channels=2"
-    base = peak_mb("import pydub2")
+    base = peak_mb(LOADED)
     for limit in ("max_duration = 10", "max_bytes = 1 << 20"):
         assert peak_mb(LOAD.format("pydub2." + limit, str(path), kw)) < base + 10
     monkeypatch.setattr(pydub2, "max_duration", 10)
@@ -791,7 +833,7 @@ def test_no_limit_changes_nothing(secret, monkeypatch):
 def test_stream_reads_no_more_than_the_limits(tmp_path):
     path = str(tmp_path / "big.wav")
     big_wav(path)
-    base = peak_mb("import pydub2")
+    base = peak_mb(LOADED)
     code = "import pydub2\nfrom pydub2.exceptions import CouldntDecodeError\npydub2.max_bytes = 1 << 20\n" \
         "try:\n for c in pydub2.AudioSegment.stream({!r}, chunk_ms=60000): pass\nexcept CouldntDecodeError as e:\n" \
         " assert e.reason == 'too_big', e\nelse:\n raise SystemExit('loaded')".format(path)
@@ -812,7 +854,7 @@ def test_strict_reads_no_more_of_a_wav_than_the_limits(tmp_path):
     with open(empty, "wb") as f:
         f.write(b"RIFF" + struct.pack("<I", 36 + n) + fmt + b"data" + struct.pack("<I", 0))
         f.truncate(44 + n)
-    base = peak_mb("import pydub2")
+    base = peak_mb(LOADED)
     code = "import pydub2\npydub2.strict = True\npydub2.max_bytes = 1 << 20\n"
     assert peak_mb(code + "assert len(pydub2.AudioSegment.from_file({!r})) == 0".format(empty)) < base + 10
     if ffmpeg:
@@ -892,3 +934,43 @@ def test_timeout_stops_what_a_wrapper_started(tmp_path, monkeypatch):
     finally:
         if alive(pid, "sleep"):
             os.kill(pid, signal.SIGKILL)
+
+
+PCM = b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16)
+TINY = {
+    "id3 tags": lambda n: b"ID3\3" + bytes(6) + (b"ID3\3" + bytes(6)) * n + b"RIFF\0\0\0\0WAVE" + PCM + b"data\2\0\0\0ab",
+    "wav": lambda n: b"RIFF\0\0\0\0WAVE" + PCM + b"data\2\0\0\0ab" * n,
+    "aiff": lambda n: b"FORM\x7f\xff\xff\xffAIFFCOMM" + struct.pack(">IhIh", 18, 1, 2, 16) + bytes.fromhex("400bfa00000000000000") +
+    b"SSND" + struct.pack(">I", 10) + bytes(10) + b"junk\0\0\0\0" * n,
+}
+
+
+@pytest.mark.parametrize("name", TINY)
+def test_very_many_tiny_chunks_open_quickly(tmp_path, name):
+    # each step to the next chunk read 64 KB again on macOS, these took 4 to 6 s
+    path = tmp_path / "a"
+    path.write_bytes(TINY[name](500000))
+    t = time.process_time()
+    assert _pydub2.Decoder(str(path)).frames == 1
+    assert time.process_time() - t < 3
+
+
+def test_a_vorbis_packet_over_very_many_pages():
+    # the time grew with the square of the pages, 80000 of them (2 MB) took 6 s and 370000 two minutes
+    data = AudioSegment(bytes(os.urandom(200000)), sample_width=2, frame_rate=44100, channels=1).export(format="ogg").read()
+    at = data.index(b"OggS\0\0", data.index(b"OggS\0\0", 100) + 1)
+
+    def page(flags, body):
+        return b"OggS\0" + bytes([flags]) + b"\xff" * 8 + data[14:18] + bytes(8) + bytes([len(body) // 255]) + b"\xff" * (len(body) // 255) + body
+
+    t = time.process_time()
+    with pytest.raises(RuntimeError):
+        _pydub2.decode(data[:at] + page(0, bytes(255)) + page(1, b"") * 100000 + data[at:])
+    assert time.process_time() - t < 4
+
+
+def test_mediainfo_of_a_wav_with_an_empty_list_chunk(tmp_path, monkeypatch):
+    path = tmp_path / "a.wav"
+    path.write_bytes(b"RIFF\0\0\0\0WAVE" + PCM + b"data\2\0\0\0abLIST\0\0\0\0INFO")
+    monkeypatch.setenv("PATH", "")
+    assert utils.mediainfo(str(path))["sample_rate"] == "8000"

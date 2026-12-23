@@ -740,3 +740,36 @@ def test_export_takes_aiff_from_the_name(noffmpeg, tmp_path, ext):
     path = tmp_path / ("a." + ext)
     AudioSegment.silent(100).export(str(path)).close()
     assert path.read_bytes()[:4] == b"FORM"
+
+
+def test_a_wrong_size_in_fver_does_not_hide_the_format(noffmpeg, tmp_path):
+    # the audio loaded, mediainfo raised TypeError
+    body = b"FVER" + bytes(4) + struct.pack(">I", 0xA2805140) + comm(1, 100, 16, 44100, b"NONE") + ssnd(bytes(200))
+    path = write(tmp_path, form(body, b"AIFC"))
+    assert AudioSegment.from_file(path).frame_count() == 100
+    assert utils.mediainfo(path)["sample_rate"] == "44100"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a sparse file")
+def test_over_2_gb(tmp_path):
+    # the sound was cut at 2 GB, without a word
+    path, n = str(tmp_path / "big.aiff"), 3 << 28
+    try:
+        with open(path, "wb") as f:
+            f.write(b"FORM" + struct.pack(">I", 46 + n * 4) + b"AIFF" + comm(2, n, 16, 48000) +
+                    b"SSND" + struct.pack(">III", 8 + n * 4, 0, 0))
+            f.seek(f.tell() + n * 4 - 192000)
+            f.write(b"\1\2\3\4")
+            f.truncate(54 + n * 4)
+        tracemalloc.start()
+        try:
+            part = AudioSegment.from_file(path, start_second=n / 48000 - 2)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert len(part) == 2000
+        assert part.raw_data.index(b"\2\1\4\3") == 192000
+        # room for the two seconds, not for the whole file
+        assert peak < 10 << 20
+    finally:
+        os.remove(path)

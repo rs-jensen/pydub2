@@ -116,7 +116,7 @@ void resample(const Audio &a, int new_rate, const Cancel &cancel, const Alloc &a
     size_t at = 0;
     resample_each(a, new_rate, cancel, [&](std::string_view piece) {
         if (!res) {
-            size_t frames = (size_t)std::llrint((double)(a.data.size() / (a.width * a.channels)) * new_rate / a.rate);
+            uint64_t frames = (uint64_t)std::llrint((double)(a.data.size() / (a.width * a.channels)) * new_rate / a.rate);
             res = alloc(new_rate == a.rate ? a.data.size() : frames * a.channels * a.width);
         }
         memcpy(res + at, piece.data(), piece.size());

@@ -107,9 +107,36 @@ double sumsq(std::string_view data, size_t width, bool fused) {
     }
     for (; i < n; i++) {
         double val = get(&data[i * width], width);
+#if defined(__i386__)
+        // 32 bit x86 has fma only in software, 500 times slower. A square is exact in a long double, so the one rounding
+        // of the sum is fma's, but in the rare case where the long double rounds first
+        sum = fused ? (double)((long double)sum + (long double)val * val) : sum + val * val;
+#else
         sum = fused ? std::fma(val, val, sum) : sum + val * val;
+#endif
     }
     return sum;
+}
+
+void squares(std::string_view data, size_t width, uint64_t &h, uint64_t &l) {
+    h = l = 0;
+    by_width(width, [&](auto w) {
+        constexpr size_t W = decltype(w)::value;
+        // the low and high halves of the squares add up on their own, far fewer than the 2^32 that fit at a time
+        for (size_t i = 0, n = data.size() / W; i < n;) {
+            uint64_t lo = 0, hi = 0;
+            for (size_t end = i + std::min<size_t>(n - i, 1 << 20); i < end; i++) {
+                int64_t v = get(&data[i * W], W);
+                uint64_t q = (uint64_t)(v * v);
+                lo += q & 0xffffffff;
+                hi += q >> 32;
+            }
+            uint64_t sum = (hi << 32) + lo;
+            h += (hi >> 32) + (sum < lo);
+            l += sum;
+            h += l < sum;
+        }
+    });
 }
 
 long long rms(std::string_view data, size_t width, bool fused) {
@@ -168,6 +195,11 @@ static bool gain_table(double factor, std::vector<std::conditional_t<W == 1, int
 template <size_t W>
 static bool gain_run(const char *in, char *out, size_t count, double factor) {
     bool nan = false;
+    // seg.apply_gain(-20 - seg.dBFS) asks for infinite gain when seg is silent. 0 stays 0 and the rest is clipped, 0 times
+    // infinity would be not a number
+    if (std::isinf(factor)) {
+        factor = std::copysign(1e300, factor);
+    }
     if constexpr (W < 3) {
         // one and two byte samples take few values, so each is worked out once
         std::vector<std::conditional_t<W == 1, int8_t, int16_t>> table;
@@ -223,7 +255,7 @@ void lin2lin(std::string_view data, size_t width, size_t new_width, const Alloc 
         throw std::invalid_argument("not a whole number of samples");
     }
     check("", new_width);
-    char *out = alloc(data.size() / width * new_width);
+    char *out = alloc((uint64_t)(data.size() / width) * new_width);
     bool narrow = nearest && new_width < width;
     if (!narrow) {
         by_width(width, [&](auto w) {
@@ -257,28 +289,35 @@ void lin2lin(std::string_view data, size_t width, size_t new_width, const Alloc 
 
 void mix(std::string_view head, std::string_view tail, std::string_view over, size_t width, size_t n, bool gain, double factor,
          const Alloc &alloc) {
-    check(tail, width);
-    check(over, width);
+    // like in pydub only what is mixed has to be whole, a cut last frame past it does no harm
+    check(tail.substr(0, n), width);
+    check(over.substr(0, n), width);
     if (n > tail.size() || n % width || (n && over.empty())) {
         throw std::invalid_argument("bad length to mix");
     }
     char *out = alloc(head.size() + tail.size());
-    memcpy(out, head.data(), head.size());
+    std::copy(head.begin(), head.end(), out); // memcpy may not have the null of an empty one
     out += head.size();
-    memcpy(out, tail.data(), tail.size());
+    std::copy(tail.begin() + (ptrdiff_t)n, tail.end(), out + n);
     bool nan = false;
     by_width(width, [&](auto w) {
         constexpr size_t W = decltype(w)::value;
-        for (size_t i = 0, j = 0; i < n; i += W, j += W) {
-            if (j == over.size()) {
-                j = 0;
-            }
-            int x = get(&tail[i], W);
+        for (size_t i = 0; i < n; i += over.size()) {
+            // one round of over at a time, a loop with no branch in it runs many samples at once
+            const char *a = tail.data() + i, *b = over.data();
+            char *to = out + i;
+            size_t len = std::min(n - i, over.size());
             if (gain) {
-                x = gain1<W>(x, factor, nan);
+                for (size_t k = 0; k < len; k += W) {
+                    long long sum = (long long)gain1<W>(get(a + k, W), factor, nan) + get(b + k, W);
+                    put(to + k, W, (int)std::min<long long>(std::max<long long>(sum, minvals[W]), maxvals[W]));
+                }
+            } else {
+                for (size_t k = 0; k < len; k += W) {
+                    long long sum = (long long)get(a + k, W) + get(b + k, W);
+                    put(to + k, W, (int)std::min<long long>(std::max<long long>(sum, minvals[W]), maxvals[W]));
+                }
             }
-            long long sum = (long long)x + get(&over[j], W);
-            put(out + i, W, (int)std::min<long long>(std::max<long long>(sum, minvals[W]), maxvals[W]));
         }
     });
     if (nan) {
@@ -383,6 +422,35 @@ bool fade(std::string_view before, std::optional<double> before_gain, std::strin
     return true;
 }
 
+void fade_frames(std::string_view data, size_t width, size_t channels, double start, long long count, double from_power,
+                 double step, const Alloc &alloc) {
+    check(data, width, channels);
+    size_t fw = width * channels, frames = data.size() / fw;
+    if (!(start >= 0)) {
+        throw std::invalid_argument("bad start");
+    }
+    // where python's int(start + i) lands, frames past the end are left out
+    size_t n = 0, most = start < (double)frames ? frames - (size_t)start : 0;
+    while (n < most && (long long)n < count && (size_t)(start + (double)n) < frames) {
+        n++;
+    }
+    char *out = alloc(n * fw);
+    bool nan = false;
+    by_width(width, [&](auto w) {
+        constexpr size_t W = decltype(w)::value;
+        for (size_t i = 0; i < n; i++) {
+            const char *from = data.data() + (size_t)(start + (double)i) * fw;
+            double factor = from_power + step * (double)i;
+            for (size_t c = 0; c < channels; c++) {
+                put(out + (i * channels + c) * W, W, gain1<W>(get(from + c * W, W), factor, nan));
+            }
+        }
+    });
+    if (nan) {
+        throw std::invalid_argument("not a number");
+    }
+}
+
 void channel(std::string_view data, size_t width, size_t channels, size_t index, const Alloc &alloc) {
     check(data, width, 1);
     check({}, width, channels);
@@ -424,7 +492,7 @@ void interleave(const std::vector<std::string_view> &parts, size_t width, size_t
 
 void widen24(std::string_view data, size_t width, const Alloc &alloc) {
     check(data, width);
-    char *out = alloc(data.size() / width * 4);
+    char *out = alloc((uint64_t)(data.size() / width) * 4);
     by_width(width, [&](auto w) {
         constexpr size_t W = decltype(w)::value;
         for (size_t i = 0; i < data.size(); i += W, out += 4) {
@@ -503,11 +571,51 @@ void downmix(std::string_view data, size_t width, size_t channels, const Alloc &
         for (size_t c = 0; c < channels; c++) {
             long long v = get(&data[i + c * width], width);
             sum += v / n - (v % n < 0);
-            if (sum < minvals[width] || sum > maxvals[width]) {
-                throw std::overflow_error("sample out of range");
-            }
         }
+        // the rounding down can take the sum past full scale, where pydub raises OverflowError
+        sum = std::max<long long>(minvals[width], std::min<long long>(maxvals[width], sum));
         memcpy(out + j, &sum, width);
+    }
+}
+
+static int clip(double v, size_t width) {
+    double full = (double)(1LL << (8 * width - 1));
+    return (int)std::llround(std::min(full - 1, std::max(-full, v)));
+}
+
+void crossfade(std::string_view a, std::string_view b, size_t width, size_t channels, const Alloc &alloc) {
+    check(a, width, channels);
+    if (a.size() != b.size()) {
+        throw std::invalid_argument("Lengths should be the same");
+    }
+    size_t frames = a.size() / width / channels;
+    char *out = alloc(a.size());
+    for (size_t f = 0, i = 0; f < frames; f++) {
+        double t = ((double)f + 0.5) / (double)frames * 1.5707963267948966, down = std::cos(t), up = std::sin(t);
+        for (size_t c = 0; c < channels; c++, i += width) {
+            put(out + i, width, clip(get(a.data() + i, width) * down + get(b.data() + i, width) * up, width));
+        }
+    }
+}
+
+void biquad(std::string_view data, size_t width, size_t channels, const std::vector<double> &b, const std::vector<double> &a,
+            const Alloc &alloc) {
+    check(data, width, channels);
+    if (b.size() != 3 || a.size() != 2) {
+        throw std::invalid_argument("bad filter");
+    }
+    char *out = alloc(data.size());
+    for (size_t c = 0; c < channels; c++) {
+        double s1 = 0, s2 = 0;
+        for (size_t i = c * width; i < data.size(); i += channels * width) {
+            double x = get(data.data() + i, width), y = b[0] * x + s1;
+            s1 = b[1] * x - a[0] * y + s2;
+            s2 = b[2] * x - a[1] * y;
+            // the tail in silence gets too small for normal doubles, and those are slow
+            s1 = std::fabs(s1) < 1e-30 ? 0 : s1;
+            s2 = std::fabs(s2) < 1e-30 ? 0 : s2;
+            put(out + i, width, clip(y, width));
+        }
     }
 }
 

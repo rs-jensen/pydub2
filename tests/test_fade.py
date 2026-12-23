@@ -181,3 +181,71 @@ def test_fade_with_only_a_duration_raises_like_pydub(kw):
             lib.AudioSegment.silent(1000).fade(to_gain=-20, **kw)
         return e.type
     assert raised(pydub) is raised(__import__("pydub2"))
+
+
+class PerFrame(AudioSegment):
+    """Takes its frames through its own method, so a short fade runs the loop in Python."""
+
+    def get_frame(self, index):
+        return super().get_frame(index)
+
+
+@pytest.mark.parametrize("width,channels,frames,rate,extra", [(2, 2, 4410, 44100, 0), (1, 3, 900, 8000, 2), (4, 1, 3000, 22050, 0),
+                                                              (3, 6, 800, 8000, 0), (2, 1, 30, 400, 0), (2, 2, 0, 44100, 0),
+                                                              (2, 1, 5000, 11025, 1)])
+def test_short_fades_match_the_loop_and_pydub(width, channels, frames, rate, extra):
+    fast, slow = [clip(c, width, channels, frames, rate, extra) for c in (AudioSegment, PerFrame)]
+    theirs = pydub.AudioSegment(fast.raw_data, sample_width=width, frame_rate=rate, channels=channels) if width != 3 and not extra else None
+    for kw in (dict(to_gain=-120, start=0, end=float("inf")), dict(from_gain=-120, start=0, duration=20),
+               dict(to_gain=-120, end=float("inf"), duration=33.3), dict(to_gain=9, from_gain=40, start=3.7, duration=20),
+               dict(to_gain=-3, start=10 ** 6, duration=5), dict(to_gain=-3, start=-30, end=-7), dict(to_gain=-3, start=9, end=2),
+               dict(to_gain=float("nan"), start=0, duration=9), dict(to_gain=float("inf"), start=0, duration=9),
+               dict(to_gain=-6, end=5, duration=20), dict(to_gain=-6, start=1, duration=0.01)):
+        want = outcome(lambda: slow.fade(**kw))
+        assert outcome(lambda: fast.fade(**kw)) == want
+        if theirs and isinstance(want[0], bytes):
+            assert outcome(lambda: theirs.fade(**kw)) == want
+
+
+@pytest.mark.parametrize("ms", [50, 1000])
+@pytest.mark.parametrize("given", [{}, dict(start=10), dict(end=40)])
+def test_fade_without_a_position_takes_the_whole_segment(ms, given):
+    # pydub raises TypeError here
+    seg = clip(AudioSegment, 2, 1, ms * 8, 8000)
+    want = seg.fade(to_gain=-6, **dict(dict(start=0, end=len(seg)), **given))
+    assert seg.fade(to_gain=-6, **given).raw_data == want.raw_data
+
+
+@pytest.mark.parametrize("given", [dict(start=-100000), dict(end=-100000)])
+def test_fade_without_a_position_stays_inside_the_segment(given):
+    # a fade longer than the audio was made here, and start=-10**9 never came back
+    seg = clip(AudioSegment, 2, 1, 8000, 8000)
+    inside = {k: 0 for k in given}
+    assert seg.fade(to_gain=-6, **given).raw_data == seg.fade(to_gain=-6, **inside).raw_data
+
+
+@pytest.mark.parametrize("ms", [50, 1000])
+def test_fade_from_before_the_beginning_to_a_given_end_is_pydubs(ms):
+    kw = dict(to_gain=-6, start=-3 * ms, end=ms // 2)
+    seg = clip(AudioSegment, 2, 1, ms * 8, 8000)
+    assert outcome(lambda: seg.fade(**kw)) == outcome(lambda: clip(pydub.AudioSegment, 2, 1, ms * 8, 8000).fade(**kw))
+
+
+@pytest.mark.parametrize("width", [1, 2, 4])
+def test_gain_to_a_target_on_silence(width):
+    # what everybody writes to match a loudness, dBFS of silence is -inf
+    silent = AudioSegment(bytes(100 * width), sample_width=width, frame_rate=8000, channels=1)
+    assert silent.apply_gain(-20 - silent.dBFS) == silent
+
+
+def test_fade_of_audio_under_half_a_ms_keeps_it():
+    seg = AudioSegment(b"\1\2" * 20, sample_width=2, frame_rate=44100, channels=1)
+    assert seg.fade(to_gain=-3, start=0, end=101) == seg
+
+
+@pytest.mark.parametrize("kw", [dict(start=(12.7,), end=60), dict(start=0, end=(33.3,)), dict(end=90, duration=(50,))])
+def test_short_fade_at_a_float32_position_is_pydubs(kw):
+    np = pytest.importorskip("numpy")
+    kw = {k: np.float32(v[0]) if isinstance(v, tuple) else v for k, v in kw.items()}
+    a, b = (clip(cls, 4, 2, 5000, 44100).fade(to_gain=-40, **kw) for cls in (AudioSegment, pydub.AudioSegment))
+    assert a.raw_data == b.raw_data

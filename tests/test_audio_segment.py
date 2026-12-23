@@ -117,6 +117,8 @@ def test_resample_quality():
     s = pydub2.AudioSegment(make_wav(2, 2))
     assert s.set_frame_rate(16000).raw_data == pydub.AudioSegment(make_wav(2, 2)).set_frame_rate(16000).raw_data
     hq = s.set_frame_rate(16000, resample_quality="high")
+    with pytest.raises(ValueError, match="resample_quality"):
+        s.set_frame_rate(16000, resample_quality="best")
     assert hq.frame_rate == 16000 and abs(len(hq) - len(s)) <= 1
     assert hq.raw_data != s.set_frame_rate(16000).raw_data
 

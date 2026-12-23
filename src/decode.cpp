@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+// from_file reads a wav at any rate, through python's wave module, so stream has to as well
+#define DRWAV_MAX_SAMPLE_RATE 0x7FFFFFFF
 #define DR_WAV_IMPLEMENTATION
 #define DR_FLAC_IMPLEMENTATION
 #define DR_MP3_IMPLEMENTATION
@@ -20,8 +22,15 @@
 #include "third_party/stb_vorbis.c"
 extern "C" void crc32_init(void); // not static in our copy
 #include <opusfile.h>
+#ifdef __APPLE__
+#include <AudioToolbox/AudioToolbox.h>
+#include <pthread.h>
+#endif
 
 #include "core.h"
+#ifdef _WIN32
+#include "mf.h"
+#endif
 
 #ifdef _WIN32
 #define fseeko _fseeki64
@@ -54,6 +63,9 @@ struct Input {
     FILE *f = NULL;
     const uint8_t *buf = NULL;
     uint64_t len = 0, pos = 0;
+    uint64_t base = 0;  // len and pos count from here, behind an id3 tag
+    uint64_t file = 0;  // where f stands, counted from its start
+    bool rf64 = false;  // the riff size of an rf64 is read as 0xffffffff, which is all dr_wav takes
 };
 
 static size_t in_read(void *u, void *out, size_t n) {
@@ -61,8 +73,14 @@ static size_t in_read(void *u, void *out, size_t n) {
     n = (size_t)std::min<uint64_t>(n, in->len - std::min(in->len, in->pos));
     if (in->f) {
         n = fread(out, 1, n, in->f);
+        in->file += n;
     } else if (n) {
-        memcpy(out, in->buf + in->pos, n);
+        memcpy(out, in->buf + in->base + in->pos, n);
+    }
+    for (uint64_t i = in->pos; in->rf64 && i < 8 && i < in->pos + n; i++) {
+        if (i >= 4) {
+            ((uint8_t *)out)[i - in->pos] = 0xff;
+        }
     }
     in->pos += n;
     return n;
@@ -84,8 +102,27 @@ static uint32_t le32(const uint8_t *p) {
 
 static bool in_seek(Input *in, int64_t off, int origin) {
     int64_t at = off + (origin == SEEK_SET ? 0 : origin == SEEK_CUR ? (int64_t)in->pos : (int64_t)in->len);
-    if (at < 0 || at > (int64_t)in->len || (in->f && fseeko(in->f, at, SEEK_SET))) {
+    if (at < 0 || at > (int64_t)in->len) {
         return false;
+    }
+    if (in->f) {
+        // a short step ahead is read, not sought: after fseeko macOS fills the whole buffer again, which took 10 s for a
+        // million tiny chunks
+        uint64_t to = in->base + (uint64_t)at;
+        char b[4096];
+        if (to < in->file || to - in->file > 1 << 16) {
+            if (fseeko(in->f, (int64_t)to, SEEK_SET)) {
+                return false;
+            }
+            in->file = to;
+        }
+        while (in->file < to) {
+            size_t k = fread(b, 1, (size_t)std::min<uint64_t>(to - in->file, sizeof(b)), in->f);
+            if (!k) {
+                return false;
+            }
+            in->file += k;
+        }
     }
     in->pos = (uint64_t)at;
     return true;
@@ -119,6 +156,59 @@ struct Dec : Decoder {
         }
     }
 };
+
+// AC-3, DTS or S/PDIF behind a 16 bit pcm header, which ffmpeg reads. shortcut: only the first 8 KB are looked at,
+// ffmpeg looks further in
+static bool wav_coded(Input &in, uint64_t at, uint64_t size) {
+    uint8_t b[8192];
+    size_t n = seek_to(&in, at) ? in_read(&in, b, (size_t)std::min<uint64_t>(size, sizeof(b))) : 0;
+    // an AC-3 or E-AC-3 frame from the first byte, and the next one where its length says
+    auto sync = [&](size_t p) { return p + 6 <= n && b[p] == 0x0b && b[p + 1] == 0x77; };
+    if (sync(0)) {
+        static const int kbps[] = {32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640};
+        int rate = b[4] >> 6, code = b[4] & 63, id = b[5] >> 3;
+        if (id > 10 && id <= 16) {
+            return sync(2 * (((size_t)(b[2] & 7) << 8 | b[3]) + 1));
+        }
+        if (id <= 10 && rate < 3 && code < 38) {
+            int r = kbps[code >> 1];
+            return sync(2 * (size_t)(rate == 0 ? r * 2 : rate == 1 ? r * 96000 / 44100 + (code & 1) : r * 3));
+        }
+    }
+    // without a branch first, so the compiler does 8 samples at a time and nearly every wav ends here. the sync words
+    // are written as the little endian samples they make
+    uint16_t w[sizeof(b) / 2];
+    memcpy(w, b, n);
+    int hit = 0;
+    for (size_t i = 0; i + 1 < n / 2; i++) {
+        uint16_t x = w[i], y = w[i + 1];
+        hit |= ((x == 0xf872) & (y == 0x4e1f)) | ((x == 0xfe7f) & (y == 0x0180)) | ((x == 0x7ffe) & (y == 0x8001)) |
+               ((x == 0xff1f) & (y == 0x00e8)) | ((x == 0x1fff) & (y == 0xe800));
+    }
+    if (!hit) {
+        return false;
+    }
+    // the S/PDIF preamble or one of the four DTS sync words, twice at least a frame apart. closer is a signal
+    size_t seen[5] = {};
+    uint32_t state = 0;
+    for (size_t i = 0; i + 1 < n; i += 2) {
+        state = state << 16 | b[i] << 8 | b[i + 1];
+        int k;
+        switch (state) {
+        case 0x72f81f4e: k = 0; break;
+        case 0x7ffe8001: k = 1; break;
+        case 0xfe7f0180: k = 2; break;
+        case 0x1fffe800: k = 3; break;
+        case 0xff1f00e8: k = 4; break;
+        default: continue;
+        }
+        if (seen[k]) {
+            return i - seen[k] >= 96;
+        }
+        seen[k] = i;
+    }
+    return false;
+}
 
 struct Wav : Dec {
     drwav w;
@@ -156,11 +246,13 @@ struct Wav : Dec {
         }
         // like ffmpeg: a data size of 0 or 0xffffffff (a pipe) runs to the end of the file, and a later data chunk wins
         uint8_t h[8];
-        for (uint64_t at = w.dataChunkDataPos; w.container == drwav_container_riff && at >= 4;) {
-            if (!seek_to(&in, at - 4) || in_read(&in, h, 4) < 4) {
-                break;
-            }
-            uint64_t size = le32(h);
+        // an rf64 has its size in ds64. One that was written to a pipe or cut off while recording does not, and is read like a wav
+        bool rf64 = w.container == drwav_container_rf64 && w.dataChunkDataSize;
+        bool sized = !rf64 && w.dataChunkDataPos >= 4 && seek_to(&in, w.dataChunkDataPos - 4) && in_read(&in, h + 4, 4) == 4;
+        // not by the number of samples in ds64, with a wrong one a seek went to the wrong place
+        w.totalPCMFrameCount = rf64 ? w.dataChunkDataSize / frame : w.totalPCMFrameCount;
+        for (uint64_t at = sized ? w.dataChunkDataPos : 0; at;) {
+            uint64_t size = le32(h + 4);
             size = size && size != 0xffffffff ? std::min(size, in.len - at) : in.len - at;
             w.dataChunkDataPos = at;
             w.dataChunkDataSize = w.bytesRemaining = size;
@@ -176,6 +268,9 @@ struct Wav : Dec {
                 // in 64 bits, a size near 4 GB must not wrap round to a small step
                 next += 8 + (uint64_t)le32(h + 4) + (h[4] & 1u);
             }
+        }
+        if (w.translatedFormatTag == DR_WAVE_FORMAT_PCM && bits == 16 && wav_coded(in, w.dataChunkDataPos, w.dataChunkDataSize)) {
+            throw std::runtime_error("compressed audio in a wav, ffmpeg reads it");
         }
         seek_to(&in, w.dataChunkDataPos);
         // the header can claim any size, the file cant hold more
@@ -291,6 +386,7 @@ struct Aiff : Dec {
                 }
                 break;
             }
+            uint32_t whole = size;
             size = (int32_t)size < 0 ? 0x7fffffff : size;
             left = (int32_t)((uint32_t)left - (size + 8));
             if (tag == 0x434f4d4d) { // COMM
@@ -353,7 +449,7 @@ struct Aiff : Dec {
                 if (size < 8) {
                     fail();
                 }
-                data_end = pos + size;
+                data_end = pos + whole; // the sound itself is not cut at 2 GB
                 uint64_t off = get(4);
                 get(4);
                 data = pos + off;
@@ -429,8 +525,9 @@ static bool plausible(uint64_t frames, size_t fw, uint64_t len, uint64_t ratio) 
 
 struct Flac : Dec {
     drflac *f = NULL;
-    bool end = false, lost = false, held = false, got = false, moved = false;
+    bool end = false, lost = false, held = false, got = false;
     uint64_t pos = UINT64_MAX, owed = 0;
+    int odd = 0;
     char one[32];
 
     ~Flac() {
@@ -442,6 +539,8 @@ struct Flac : Dec {
         if (!f) {
             fail();
         }
+        // without a length dr_flac believes the seek table without a look at the frames
+        f->_noSeekTableSeek = !f->totalPCMFrameCount;
         rate = (int)f->sampleRate;
         channels = f->channels;
         width = f->bitsPerSample <= 16 ? 2 : 4;
@@ -454,10 +553,14 @@ struct Flac : Dec {
         return h.pcmFrameNumber ? h.pcmFrameNumber : (uint64_t)h.flacFrameNumber * f->maxBlockSizeInPCMFrames;
     }
 
+    uint64_t place() {
+        return first() + f->currentFLACFrame.header.blockSizeInPCMFrames - f->currentFLACFrame.pcmFramesRemaining;
+    }
+
     size_t pull(size_t n, char *out) {
         size_t k = width == 2 ? drflac_read_pcm_frames_s16(f, n, (int16_t *)out) : drflac_read_pcm_frames_s32(f, n, (int32_t *)out);
         if (k) {
-            pos = first() + f->currentFLACFrame.header.blockSizeInPCMFrames - f->currentFLACFrame.pcmFramesRemaining;
+            pos = place();
         }
         return k;
     }
@@ -481,17 +584,32 @@ struct Flac : Dec {
             } else if (bad < 64) {
                 uint64_t was = pos, blk = f->currentFLACFrame.header.blockSizeInPCMFrames;
                 if (!pull(1, one)) {
+                    // dr_flac refuses a frame with another channel count, ffmpeg remixes it
+                    drflac_frame_header &h = f->currentFLACFrame.header;
+                    int c = h.channelAssignment < 8 ? h.channelAssignment + 1 : 2;
+                    if (c != f->channels && h.bitsPerSample == f->bitsPerSample && ++odd > 1) {
+                        fail();
+                    }
                     bad++;
                     lost = true;
                     continue;
                 }
                 bad = 0;
+                // ffmpeg resamples a new rate to the first one, that we leave to it. A frame of another depth dr_flac gives
+                // out as noise
+                drflac_frame_header &h = f->currentFLACFrame.header;
+                if ((h.sampleRate && h.sampleRate != f->sampleRate) || h.bitsPerSample != f->bitsPerSample) {
+                    fail();
+                }
                 // frame numbers count in max block size only when the frames before had that size
                 bool counted = f->currentFLACFrame.header.pcmFrameNumber || blk == f->maxBlockSizeInPCMFrames;
                 uint64_t gap = first() - was;
                 owed = !lost && counted && was != UINT64_MAX && first() > was && gap <= 8ull * f->maxBlockSizeInPCMFrames ? gap : 0;
                 lost = false;
                 held = true;
+            } else if (in.pos < in.len) {
+                // 64 frames in a row that dr_flac refuses, like another file joined on. ffmpeg goes on behind them
+                fail();
             } else {
                 break;
             }
@@ -499,18 +617,32 @@ struct Flac : Dec {
         got = got || done;
         // not one frame decodes but there is one: ffmpeg fails on such a file (its error rate is 1), so it goes there.
         // ffmpeg skips less than 10 bytes, the smallest flac frame
-        if (n && !got && !moved && in.len - std::min<uint64_t>(in.len, f->firstFLACFramePosInBytes) >= 10) {
+        if (n && !got && in.len - std::min<uint64_t>(in.len, f->firstFLACFramePosInBytes) >= 10) {
             fail();
         }
         return done * w;
     }
 
     void seek(uint64_t to) {
-        moved = true;
-        end = !drflac_seek_to_pcm_frame(f, to);
-        pos = UINT64_MAX;
         owed = 0;
-        held = lost = false;
+        end = held = lost = false;
+        // two files joined go on behind the length in the header, dr_flac would stop there. The frames are counted from the
+        // start where damage keeps it from finding the place or makes it step over a frame without counting it, and in a file
+        // cut out of a longer one, whose first number is not 0
+        uint64_t at = f->totalPCMFrameCount ? std::min<uint64_t>(to, f->totalPCMFrameCount) : to;
+        bool any = drflac_seek_to_pcm_frame(f, 0) && pull(1, one);
+        got = got || any;
+        if ((any && first()) || !drflac_seek_to_pcm_frame(f, at) || place() != at) {
+            at = 0;
+            end = !drflac_seek_to_pcm_frame(f, 0);
+        }
+        pos = at ? at : UINT64_MAX;
+        std::vector<char> skip(4096 * channels * width);
+        while (at < to && !end) {
+            size_t k = read(skip.data(), (size_t)std::min<uint64_t>(to - at, 4096)) / channels / width;
+            end = !k;
+            at += k;
+        }
     }
 };
 
@@ -585,6 +717,39 @@ static uint64_t mp3_tag(Input &in, uint64_t at, size_t &skip, size_t &cut, uint6
     }
     // a tag that counts neither frames nor bytes is audio to ffmpeg, its delay still counts
     return frames || size ? at + mp3_size(f) : at;
+}
+
+// priming, remainder and samples from the iTunSMPB comment in the id3v2 tags in front of end
+static bool mp3_smpb(Input &in, uint64_t end, unsigned long long (&v)[3]) {
+    auto safe = [](const uint8_t *p) { return (p[0] & 127u) << 21 | (p[1] & 127u) << 14 | (p[2] & 127u) << 7 | (p[3] & 127u); };
+    uint8_t h[10], f[512];
+    for (uint64_t tag = 0; tag < end && seek_to(&in, tag) && in_read(&in, h, 10) == 10;) {
+        uint64_t p = tag + 10, next = p + safe(h + 6) + (h[5] & 16 ? 10u : 0u);
+        if (h[3] > 2 && h[5] & 64 && in_read(&in, f, 4) == 4) {
+            p += h[3] == 3 ? be32(f) + 4ull : safe(f);
+        }
+        size_t head = h[3] == 2 ? 6 : 10;
+        while (p + head <= std::min(next, end) && seek_to(&in, p) && in_read(&in, f, head) == head && f[0]) {
+            uint32_t n = h[3] == 2 ? f[3] << 16 | f[4] << 8 | f[5] : h[3] == 3 ? be32(f + 4) : safe(f + 4);
+            bool comm = !memcmp(f, "COM", 3), txxx = !memcmp(f, "TXX", 3);
+            p += head + n;
+            if ((comm || txxx) && n <= sizeof(f) && in_read(&in, f, n) == n) {
+                // the digits and the name are ascii in every encoding, the rest of utf-16 falls away
+                std::string s;
+                for (uint32_t i = comm ? 4 : 1; i < n; i++) {
+                    if (f[i] && f[i] < 128) {
+                        s += (char)f[i];
+                    }
+                }
+                unsigned long long r;
+                if (!s.rfind("iTunSMPB", 0) && sscanf(s.c_str() + 8, "%16llx %16llx %16llx %16llx", &r, v, v + 1, v + 2) == 4) {
+                    return true;
+                }
+            }
+        }
+        tag = next;
+    }
+    return false;
 }
 
 static int bits(const uint8_t *o, size_t p, int n) {
@@ -716,6 +881,7 @@ struct Mp3 : Dec {
         if (!at && !sync && (len < 8 || mp3_container(h0, len))) {
             fail();
         }
+        bool layer3 = valid && (h0[1] & 6) == 2;
         auto chain = [&](uint64_t q, int n) {
             uint32_t a = 0;
             for (int k = 0; k < n; k++) {
@@ -760,6 +926,14 @@ struct Mp3 : Dec {
         bool none = true, after = false;
         int gaps = 0, heads = 0;
         uint32_t last = 0;
+        // like ffmpeg 9, without a LAME tag the iTunSMPB of iTunes says what to cut, if it fits the frame count
+        unsigned long long v[3];
+        if (!skip && layer3 && mp3_smpb(in, at, v) && v[0] <= 16384 && v[2] &&
+            v[1] < 1ull << 40 && v[2] < 1ull << 40 && (!count || v[0] + v[1] + v[2] == e)) {
+            skip = (size_t)v[0];
+            cut = (size_t)v[1];
+            e = v[0] + v[1] + v[2];
+        }
         cut = e < cut ? 0 : cut;
         for (uint64_t p = first; p < len;) {
             uint64_t h = p;
@@ -782,7 +956,7 @@ struct Mp3 : Dec {
             }
             // ffmpeg resamples to the rate of the first frame, that we leave to it
             if (keep && !drmp3_hdr_compare(head, f)) {
-                fail();
+                throw std::runtime_error("the rate changes inside this mp3, ffmpeg reads it");
             }
             if (zero) {
                 fr.push_back({h, n, bad});
@@ -958,9 +1132,12 @@ struct Mp3 : Dec {
         size_t at = 0;
         for (; at < fr.size() && (fr[at].bad || g++ < want); at++) {
         }
-        // the overlap comes from the last kept frame, its reservoir from up to 511 bytes of main data before it
+        // the overlap comes from the last kept frame, its reservoir from up to 511 bytes of main data before it. A frame of
+        // MPEG-2 is one granule, and the filter holds what the overlap of one more made
         k = at;
-        while (k > 0 && fr[--k].bad) {
+        for (int i = spf == 1152 ? 1 : 2; i > 0 && k > 0; i--) {
+            while (k > 0 && fr[--k].bad) {
+            }
         }
         size_t front = spf == 1152 ? 38 : 23;
         for (size_t b = 0, i = 0; k > 0 && b < 511 + front * i; i++) {
@@ -1031,6 +1208,7 @@ struct Packet {
 struct Page {
     uint64_t at;
     int64_t gran;
+    uint64_t end; // samples given out up to the end of the page
 };
 
 // the length ffmpeg gives, worked out like its ogg demuxer and vorbis parser do. -1 if unsure, -2 for a chained file
@@ -1051,14 +1229,18 @@ static int64_t vorbis_len(Input &in, std::vector<Page> &pages) {
             break;
         }
         const uint8_t *buf = (const uint8_t *)pg.data();
-        // ffmpeg drops a page cut off by the end of the file and ends there
-        if (r < 0 && in.pos == in.len) {
-            break;
-        }
         // junk after the last page ends the file. a broken page with more pages after it is damage, ffmpeg looks for
         // the next page and keeps decoding, stb would stop there and drop the rest
         if (r < 0) {
-            return id_after(in, at, "OggS") ? -2 : -1;
+            // ffmpeg drops a page cut off by the end of the file and ends there, unless it runs over another page
+            bool cut = in.pos == in.len;
+            if (id_after(in, at + cut, "OggS")) {
+                return -2;
+            }
+            if (cut) {
+                break;
+            }
+            return -1;
         }
         if (page && (memcmp(buf + 14, serial, 4) || buf[5] & 2)) {
             return -2;
@@ -1066,7 +1248,7 @@ static int64_t vorbis_len(Input &in, std::vector<Page> &pages) {
         memcpy(serial, buf + 14, 4);
         int64_t gran;
         memcpy(&gran, buf + 6, 8);
-        pages.push_back({at, gran});
+        pages.push_back({at, gran, 0});
         size_t n = buf[26], j = 27 + n;
         for (size_t s = 0; s < n; s++) {
             size_t k = buf[27 + s];
@@ -1164,6 +1346,10 @@ static int64_t vorbis_len(Input &in, std::vector<Page> &pages) {
     for (size_t k = 0; k < pk.size(); k++) {
         d = dur(prev, pk[k].b);
         total += k ? d : 0;
+        pages[(size_t)pk[k].page].end = (uint64_t)total;
+    }
+    for (size_t i = 1; i < pages.size(); i++) {
+        pages[i].end = std::max(pages[i].end, pages[i - 1].end);
     }
     if (!pk.back().eos || pk.size() < 2) {
         return total;
@@ -1200,6 +1386,7 @@ struct Vorbis : Dec {
     size_t lpos = 0;
     // pos is where left[lpos] sits in the output. after a seek it is unknown until stb has read past sync
     uint64_t pos = 0, target = 0, sync = 0;
+    uint64_t shift = 0; // from granules to samples given out, a recording of a radio stream starts at any granule
 
     ~Vorbis() {
         if (v) {
@@ -1214,18 +1401,25 @@ struct Vorbis : Dec {
         win.erase(0, at);
         woff += at;
         at = 0;
-        uint64_t off = in.pos;
-        size_t old = win.size();
-        int r = ogg_page(in, win);
-        eof = r <= 0;
-        if (r > 0 && want >= 0 && off == pages.back().at) {
-            // push the last granule out so stb keeps the padding ffmpeg may keep too
-            uint64_t gran;
-            memcpy(&gran, &win[old + 6], 8);
-            gran += 1 << 24;
-            memcpy(&win[old + 6], &gran, 8);
+        size_t had = win.size();
+        // up to a page a packet ends in, stb goes through all pages of a packet again on each try
+        for (bool open = true; open && !eof;) {
+            uint64_t off = in.pos;
+            size_t old = win.size();
+            int r = ogg_page(in, win);
+            eof = r <= 0;
+            for (size_t s = 0; r > 0 && s < (uint8_t)win[old + 26]; s++) {
+                open = open && (uint8_t)win[old + 27 + s] == 255;
+            }
+            if (r > 0 && want >= 0 && off == pages.back().at) {
+                // push the last granule out so stb keeps the padding ffmpeg may keep too
+                uint64_t gran;
+                memcpy(&gran, &win[old + 6], 8);
+                gran += 1 << 24;
+                memcpy(&win[old + 6], &gran, 8);
+            }
         }
-        return win.size() > old;
+        return win.size() > had;
     }
 
     void restart() {
@@ -1293,11 +1487,17 @@ struct Vorbis : Dec {
     // decode the next packet into left, false at the end
     bool frame() {
         for (;;) {
+            // stb stops at a page with nothing in it
+            while (win.size() - at >= 27 && !memcmp(&win[at], "OggS", 4) && !win[at + 26]) {
+                at += 27;
+            }
             int k = 0;
             float **o;
             int used = stb_vorbis_decode_frame_pushdata(v, (const uint8_t *)win.data() + at, (int)(win.size() - at), NULL, &o, &k);
             at += (size_t)used;
-            if (!used && !k && !more()) {
+            // more data does not help when it does not like the pages it has
+            int err = stb_vorbis_get_error(v);
+            if (!used && !k && (err == VORBIS_invalid_stream || !more())) {
                 return false;
             }
             if (k <= 0 || (sync && woff + at < sync)) {
@@ -1305,8 +1505,13 @@ struct Vorbis : Dec {
             }
             size_t nk = (size_t)k;
             if (sync) {
-                pos = (uint64_t)stb_vorbis_get_sample_offset64(v) - nk;
                 sync = 0;
+                int64_t loc = stb_vorbis_get_sample_offset64(v);
+                pos = (uint64_t)loc + shift - nk;
+                if (loc < 0 || pos > target) {
+                    restart(); // damage, count from the start
+                    continue;
+                }
             }
             size_t c = channels;
             left.resize(nk * c);
@@ -1329,6 +1534,10 @@ struct Vorbis : Dec {
             size_t have = left.size() / c - lpos;
             if (!have) {
                 if (!frame()) {
+                    // damage where stb stops and ffmpeg goes on, a few lost packets are fine
+                    if (want > 0 && pos + (uint64_t)rate / 2 < (uint64_t)want) {
+                        fail();
+                    }
                     break;
                 }
                 continue;
@@ -1346,10 +1555,11 @@ struct Vorbis : Dec {
     }
 
     void seek(uint64_t to) {
-        // restart after page q, positions are known again once stb is past page q + 1
+        // restart after page q, positions are known again once stb is past page q + 1. A packet has to end in both, the
+        // one in q can be cut off by the restart
         size_t q = 0;
-        for (size_t i = 1; want >= 0 && i + 2 < pages.size(); i++) {
-            if (pages[i].gran > 0 && pages[i + 1].gran >= 0 && (uint64_t)pages[i + 1].gran + 8192 <= to) {
+        for (size_t i = 1; want >= 0 && i + 3 < pages.size(); i++) {
+            if (pages[i - 1].end < pages[i].end && pages[i].end < pages[i + 1].end && pages[i + 1].end + 8192 <= to) {
                 q = i;
             }
         }
@@ -1366,6 +1576,7 @@ struct Vorbis : Dec {
             lpos = 0;
             pos = 0;
             sync = pages[q + 2].at;
+            shift = pages[q + 1].end - (uint64_t)pages[q + 1].gran;
         }
         target = to;
     }
@@ -1440,6 +1651,10 @@ struct Opus : Dec {
         // libopus needs about half a second to decode the same bits as a read from the start, give it two
         uint64_t back = std::min<uint64_t>(to, 96000);
         end = op_pcm_seek(of, (ogg_int64_t)(to - back)) != 0;
+        // the end and past it is the end, anything else is damage on the way there
+        if (end && to - back < frames) {
+            fail();
+        }
         std::vector<char> tmp(4096 * channels * 4);
         while (back && !end) {
             size_t k = read(tmp.data(), (size_t)std::min<uint64_t>(back, 4096));
@@ -1742,21 +1957,754 @@ struct Webm : Dec {
         // start two seconds early so the decoder settles, like the ogg opus seek
         uint64_t from = to - std::min<uint64_t>(to, 96000);
         size_t i = 0;
-        while (i + 1 < packets.size() && packets[i + 1].start <= from) {
+        // near the start from the first packet on, those inside the pre-skip start at 0 too
+        while (from && i + 1 < packets.size() && packets[i + 1].start <= from) {
             i++;
         }
         restart(i, to - packets[i].start);
     }
 };
 
+#if defined(__APPLE__) || defined(_WIN32)
+struct Box {
+    uint64_t body, end;
+};
+
+// the next box of this type from *at on, before end. *at moves past it
+static bool next_box(Input *in, uint64_t *at, uint64_t end, const char *type, Box *b) {
+    for (int i = 0; i < 4096 && *at + 8 <= end; i++) {
+        uint8_t h[16];
+        if (!seek_to(in, *at) || in_read(in, h, 8) != 8) {
+            return false;
+        }
+        uint64_t size = be32(h), head = 8;
+        if (size == 1) {
+            if (in_read(in, h + 8, 8) != 8) {
+                return false;
+            }
+            size = (uint64_t)be32(h + 8) << 32 | be32(h + 12);
+            head = 16;
+        } else if (size == 0) {
+            size = end - *at;
+        }
+        if (size < head || size > end - *at) {
+            return false;
+        }
+        uint64_t from = *at;
+        *at += size;
+        if (!memcmp(h + 4, type, 4)) {
+            b->body = from + head;
+            b->end = from + size;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool read_at(Input *in, uint64_t at, uint8_t *out, size_t n) {
+    return seek_to(in, at) && in_read(in, out, n) == n;
+}
+
+static bool child(Input *in, const Box &of, const char *type, Box *b) {
+    uint64_t at = of.body;
+    return next_box(in, &at, of.end, type, b);
+}
+
+// False for an mp4 the decoders of the system never come back from: AudioToolbox goes round and round over a box whose 64
+// bit size is negative, and it makes a list of all packets a fragment claims, where a few bytes can ask for 2^32.
+// An hour in fragments of 0.1 s took it 19 s to open, and the time grows with the square of their number. So it does with
+// the boxes in one box, 80000 empty tracks (700 KB) took 42 s, and more than 1024 of them are in no real file
+static bool mp4_boxes(Input *in, uint64_t at, uint64_t end, uint64_t *packets, int level = 0) {
+    static const char *const holders[] = {"moov", "trak", "mdia", "minf", "stbl", "mvex", "moof", "traf"};
+    int fragments = 0, boxes = 0;
+    while (at + 8 <= end) {
+        uint8_t h[16], n[8];
+        if ((level && ++boxes > 1024) || !read_at(in, at, h, 8)) {
+            return false;
+        }
+        uint64_t size = be32(h), head = 8;
+        if (size == 1) {
+            if (!read_at(in, at + 8, h + 8, 8)) {
+                return true; // the file ends here
+            }
+            size = (uint64_t)be32(h + 8) << 32 | be32(h + 12);
+            head = 16;
+        } else if (size == 0) {
+            size = end - at;
+        }
+        if (size < head || size >> 62) {
+            return false;
+        }
+        uint64_t next = at + std::min(size, end - at);
+        if (!memcmp(h + 4, "trun", 4) && read_at(in, at + head, n, 8) && (*packets += be32(n + 4)) > in->len) {
+            return false;
+        }
+        // a recording in fragments with another behind it, AudioToolbox stops at the end of the first
+        if (!level && fragments && !memcmp(h + 4, "moov", 4)) {
+            return false;
+        }
+        if (!memcmp(h + 4, "moof", 4) && ++fragments > 32768) {
+            return false;
+        }
+        bool holds = std::any_of(holders, holders + 8, [&](const char *t) { return !memcmp(h + 4, t, 4); });
+        if (holds && (level > 8 || !mp4_boxes(in, at + head, next, packets, level + 1))) {
+            return false;
+        }
+        at = next;
+    }
+    return true;
+}
+
+// faac writes its name into its first packet and starts with 1024 frames of nothing, which ffmpeg leaves out by that name
+static bool faac(Input *in, uint64_t at) {
+    char h[48] = {};
+    std::string s(h, seek_to(in, at) ? in_read(in, h, sizeof(h)) : 0);
+    size_t p = s.find("libfaac ");
+    return p != std::string::npos && p + 8 < s.size() && s[p + 8] >= '0' && s[p + 8] <= '9';
+}
+
+// What an mp4 says about the packets of its sound track: which part of them is the sound. AudioToolbox and Media
+// Foundation read little of it or guess, so it is read here, as ffmpeg reads it
+struct Mp4 {
+    uint32_t movie = 0, scale = 0;
+    bool edit = false, empty = false; // one edit, and silence in front of it, which ffmpeg leaves out too
+    bool frag = false;                // in fragments, the packets are not all in stts
+    bool odd = false;                 // packets of different lengths before the last one, as in joined files
+    bool tag = false;                 // iTunSMPB
+    bool named = false;               // by faac
+    uint64_t from = 0, dur = 0, front = 0, back = 0, valid = 0;
+    std::vector<std::pair<uint32_t, uint32_t>> stts; // packets, length of each
+    double total = 0;
+
+    bool read(Input *in) {
+        uint8_t h[256];
+        uint64_t at = 0;
+        Box moov, mvhd, trak, x, mdia, stbl;
+        if (!next_box(in, &at, in->len, "moov", &moov) || !child(in, moov, "mvhd", &mvhd) || !read_at(in, mvhd.body, h, 24)) {
+            return false;
+        }
+        movie = be32(h + (h[0] == 1 ? 20 : 12));
+        frag = child(in, moov, "mvex", &x);
+        int tracks = 0, on = 0;
+        bool first_on = false;
+        Box sound{};
+        for (uint64_t t = moov.body; next_box(in, &t, moov.end, "trak", &trak);) {
+            if (!child(in, trak, "mdia", &mdia) || !child(in, mdia, "hdlr", &x) || !read_at(in, x.body, h, 12) || memcmp(h + 8, "soun", 4)) {
+                continue;
+            }
+            bool enabled = child(in, trak, "tkhd", &x) && read_at(in, x.body, h, 4) && (h[3] & 1);
+            on += enabled;
+            if (!tracks++) {
+                sound = trak;
+                first_on = enabled;
+            }
+        }
+        // the first track is the one read here. ffmpeg takes the default one, and among several the one with most channels
+        if (!tracks || (tracks > 1 && (on != 1 || !first_on))) {
+            return false;
+        }
+        if (!child(in, sound, "mdia", &mdia) || !child(in, mdia, "mdhd", &x) || !read_at(in, x.body, h, 24)) {
+            return false;
+        }
+        scale = be32(h + (h[0] == 1 ? 20 : 12));
+        if (!scale || !movie || !child(in, mdia, "minf", &x) || !child(in, x, "stbl", &stbl) || !child(in, stbl, "stts", &x) ||
+            !read_at(in, x.body, h, 8)) {
+            return false;
+        }
+        uint64_t count = be32(h + 4);
+        if (x.end - x.body < 8 || count > (x.end - x.body - 8) / 8) {
+            return false;
+        }
+        std::vector<uint8_t> b((size_t)count * 8 + 1);
+        if (!read_at(in, x.body + 8, b.data(), (size_t)count * 8)) {
+            return false;
+        }
+        for (size_t i = 0; i < count; i++) {
+            stts.push_back({be32(&b[i * 8]), be32(&b[i * 8 + 4])});
+            total += (double)stts[i].first * stts[i].second;
+            odd = odd || (stts[i].second != stts[0].second && (i + 1 < count || stts[i].first > 1));
+        }
+        // where the sound starts, co64 has it in 8 bytes
+        bool wide = child(in, stbl, "co64", &x);
+        size_t n = wide ? 16 : 12;
+        if ((wide || child(in, stbl, "stco", &x)) && x.end - x.body >= n && read_at(in, x.body, h, n)) {
+            named = faac(in, wide ? (uint64_t)be32(h + 8) << 32 | be32(h + 12) : be32(h + 8));
+        }
+        return edits(in, sound) && smpb(in, moov);
+    }
+
+    // false for several edits, only ffmpeg puts those together
+    bool edits(Input *in, const Box &sound) {
+        uint8_t h[20];
+        Box x, y;
+        if (!child(in, sound, "edts", &x) || !child(in, x, "elst", &y)) {
+            return true;
+        }
+        if (!read_at(in, y.body, h, 8)) {
+            return false;
+        }
+        size_t v = h[0] == 1 ? 8 : 4;
+        uint32_t count = be32(h + 4);
+        for (uint64_t p = y.body + 8; count--; p += 2 * v + 4) {
+            if (p + 2 * v + 4 > y.end || !read_at(in, p, h, 2 * v)) {
+                return false;
+            }
+            int64_t mt = v == 8 ? (int64_t)((uint64_t)be32(h + 8) << 32 | be32(h + 12)) : (int32_t)be32(h + 4);
+            if (mt < 0) {
+                empty = true;
+                continue;
+            }
+            if (edit) {
+                return false;
+            }
+            edit = true;
+            from = (uint64_t)mt;
+            dur = v == 8 ? (uint64_t)be32(h) << 32 | be32(h + 4) : be32(h);
+        }
+        return true;
+    }
+
+    // the tag iTunes and afconvert write in place of an edit: the priming frames, the padding and the frames between
+    bool smpb(Input *in, const Box &moov) {
+        Box x, y;
+        if (!child(in, moov, "udta", &x) || !child(in, x, "meta", &y)) {
+            return true;
+        }
+        y.body += 4;
+        if (!child(in, y, "ilst", &x)) {
+            return true;
+        }
+        for (uint64_t at = x.body; next_box(in, &at, x.end, "----", &y);) {
+            char h[257] = {};
+            size_t n = (size_t)std::min<uint64_t>(256, y.end - y.body);
+            unsigned pre, pad;
+            unsigned long long len;
+            if (!read_at(in, y.body, (uint8_t *)h, n)) {
+                return false;
+            }
+            std::string s(h, n);
+            size_t name = s.find("iTunSMPB"), data = s.find("data", name == std::string::npos ? n : name);
+            if (data != std::string::npos && data + 12 < n && sscanf(h + data + 12, "%*x %x %x %llx", &pre, &pad, &len) == 3 && len) {
+                tag = true;
+                front = pre;
+                back = pad;
+                valid = len;
+                return true;
+            }
+        }
+        return true;
+    }
+
+    // The frame at this time of the track, for a cut there (end) or a start. A packet decodes to fpp frames also when its
+    // length says less, which is how joined files are. fpp 0 is for ALAC, where a packet has the frames it says
+    uint64_t frame(double t, bool end, double rate, uint32_t fpp) const {
+        double at = 0, each = scale / rate;
+        uint64_t n = 0;
+        for (size_t i = 0; fpp && i < stts.size(); i++) {
+            double c = stts[i].first, d = stts[i].second;
+            if (d > 0 && (end ? t <= at + c * d : t < at + c * d)) {
+                double k = end ? std::max(0.0, std::ceil((t - at) / d) - 1) : std::floor((t - at) / d);
+                return (n + (uint64_t)k) * fpp + (uint64_t)std::min<double>(fpp, std::round((t - at - k * d) / each));
+            }
+            at += c * d;
+            n += stts[i].first;
+        }
+        return n * fpp + (uint64_t)std::min(1e15, std::round(std::max(0.0, t - at) / each));
+    }
+
+    // the frames of the sound, first to before last. last is UINT64_MAX for up to the end
+    void range(double rate, uint32_t fpp, uint64_t *first, uint64_t *last) const {
+        *first = edit ? frame((double)from, false, rate, fpp) : 0;
+        *first = named ? std::max<uint64_t>(*first, 1024) : *first;
+        // the edit is often in whole ms, rounded up past the end of the packets
+        *last = frag ? UINT64_MAX : frame(edit && dur ? std::min(total, (double)from + (double)dur * scale / movie) : total, true, rate, fpp);
+    }
+
+    // the tag counts, unless an edit cuts away more. One whose frames end more than a packet before those of the file is
+    // from before something was joined to it, or damaged like one that leaves out everything, and ffmpeg reads those
+    bool tagged(double rate) const {
+        if (!tag || (double)from * rate / scale > (double)front + 1) {
+            return false;
+        }
+        double all = total * rate / scale;
+        if (!frag && (all > (double)front + (double)valid + back + 1024 || all <= front)) {
+            fail();
+        }
+        return true;
+    }
+};
+
+static const int adts_rates[16] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
+
+// the length of the ADTS frame that starts here, 0 when none does
+static size_t adts(const uint8_t *p, size_t left) {
+    size_t n = left >= 7 && p[0] == 0xff && (p[1] & 0xf6) == 0xf0 ? (size_t)(p[3] & 3) << 11 | (size_t)p[4] << 3 | p[5] >> 5 : 0;
+    return n < 7 ? 0 : n;
+}
+
+// the blocks of 1024 frames in an aac (ADTS) file, counted from its headers with the junk between them left out, and the
+// rate the first one gives. Media Foundation guesses the length and AudioToolbox stops at junk. Files of different kinds
+// joined go to ffmpeg, the decoders here play all of it at the rate of the first
+static uint64_t adts_blocks(Input *in, int *rate) {
+    const size_t most = 8191 + 7; // the longest frame and the header after it
+    std::vector<uint8_t> b;
+    uint64_t at = 0, n = 0, i = 0;
+    int kind = -1;
+    bool sync = false;
+    *rate = 0;
+    while (i < in->len) {
+        if (i + most > at + b.size() && at + b.size() < in->len) {
+            b.resize(1 << 16);
+            at = i;
+            b.resize(seek_to(in, i) ? in_read(in, b.data(), b.size()) : 0);
+            if (b.empty()) {
+                break;
+            }
+        }
+        const uint8_t *p = b.data() + (i - at);
+        size_t left = b.size() - (size_t)(i - at), k = adts(p, left);
+        if (k && (sync || k >= left || adts(p + k, left - k))) {
+            // out of step it takes two in a row, two bytes that look like a header can be anywhere
+            int now = (p[2] & 0x3d) << 2 | p[3] >> 6;
+            if (kind >= 0 && now != kind) {
+                fail();
+            }
+            kind = now;
+            n += (p[6] & 3) + 1;
+            *rate = *rate ? *rate : adts_rates[p[2] >> 2 & 15];
+            sync = true;
+            i += k;
+        } else {
+            sync = false;
+            i++;
+        }
+    }
+    return n;
+}
+#endif
+
+#ifdef __APPLE__
+// AudioToolbox crashes or hangs in a process forked from one with threads, so it is not used in any forked one
+static bool forked = false;
+static int at_fork = pthread_atfork(NULL, NULL, [] { forked = true; });
+
+// m4a, mp4, aac and caf through AudioToolbox, which comes with macOS. Gapless like ffmpeg, AAC within 1 LSB of it and
+// ALAC the same bits. Elsewhere these go to ffmpeg
+struct Apple : Dec {
+    AudioFileID file = NULL;
+    ExtAudioFileRef ext = NULL;
+    // AAC as 32 bit, rounded to 16 here. It is within 1 of ffmpeg like the float output, and the float output changes
+    // in its last bits from run to run. ALAC comes as the integers it holds
+    bool aac = true;
+    bool joined = false; // ALAC packets of different lengths, AudioToolbox seeks as if they were all the same
+    // the cut where AudioToolbox does not take one: frames before the start and frames left to read
+    uint64_t lead = 0, left = UINT64_MAX;
+    uint64_t pos = 0; // frames before the next read
+
+    ~Apple() {
+        if (forked) {
+            return;
+        }
+        if (ext) {
+            ExtAudioFileDispose(ext);
+        }
+        if (file) {
+            AudioFileClose(file);
+        }
+    }
+
+    static OSStatus at(void *u, SInt64 pos, UInt32 n, void *out, UInt32 *got) {
+        Input *in = (Input *)u;
+        *got = pos >= 0 && seek_to(in, (uint64_t)pos) ? (UInt32)in_read(in, out, n) : 0;
+        return noErr;
+    }
+
+    static SInt64 size(void *u) {
+        return (SInt64)((Input *)u)->len;
+    }
+
+    // AudioToolbox stops at the first junk between two ADTS frames as if the file ended there. True when frames follow
+    bool stopped() {
+        AudioFileTypeID type = 0;
+        UInt32 n = sizeof(type);
+        if (AudioFileGetProperty(file, kAudioFilePropertyFileFormat, &n, &type) || type != kAudioFileAAC_ADTSType) {
+            return false;
+        }
+        UInt64 count = 0;
+        n = sizeof(count);
+        int r;
+        // a last frame that is cut is one more
+        return !AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &n, &count) && adts_blocks(&in, &r) > count + 1;
+    }
+
+    bool packet(SInt64 i, std::vector<uint8_t> &p) {
+        UInt32 most = 0, n = sizeof(most), one = 1;
+        if (AudioFileGetProperty(file, kAudioFilePropertyPacketSizeUpperBound, &n, &most) || !most || most > 1 << 24) {
+            return false;
+        }
+        p.resize(n = most);
+        AudioStreamPacketDescription d{};
+        if (AudioFileReadPacketData(file, false, &n, &d, i, &one, p.data()) || one != 1 || n < d.mDataByteSize) {
+            return false;
+        }
+        p.resize(n);
+        return true;
+    }
+
+    // HE-AAC can say so in its packets only. AudioToolbox looks there in ADTS files and only in the first packet, so a few
+    // are opened as files of their own
+    bool hidden(const AudioStreamBasicDescription &f, UInt64 packets) {
+        size_t i = (size_t)(std::find(adts_rates, adts_rates + 13, (int)f.mSampleRate) - adts_rates), ch = f.mChannelsPerFrame;
+        bool he = i == 13;
+        for (UInt64 k = 0; packets && !he && k < 4; k++) {
+            std::vector<uint8_t> p;
+            if (!packet((SInt64)(packets * k / 4), p)) {
+                return true;
+            }
+            size_t n = p.size() + 7;
+            const uint8_t h[7] = {0xff, 0xf1, (uint8_t)(0x40 | i << 2), (uint8_t)(ch << 6 | n >> 11), (uint8_t)(n >> 3), (uint8_t)(n << 5 | 0x1f), 0xfc};
+            p.insert(p.begin(), h, h + 7);
+            Input one;
+            one.buf = p.data();
+            one.len = n;
+            AudioFileID g = NULL;
+            // the richest format comes first
+            AudioFormatListItem all[8] = {};
+            UInt32 size_of = sizeof(all);
+            he = AudioFileOpenWithCallbacks(&one, at, NULL, size, NULL, kAudioFileAAC_ADTSType, &g) ||
+                 AudioFileGetProperty(g, kAudioFilePropertyFormatList, &size_of, all) || all[0].mASBD.mFormatID != kAudioFormatMPEG4AAC;
+            if (g) {
+                AudioFileClose(g);
+            }
+        }
+        return he;
+    }
+
+    // which part of the packets of an mp4 is sound. AudioToolbox makes up 2112 frames to leave out when it finds none or
+    // does not like the edit, cuts joined files short and does not read the edit of ALAC
+    void cut(const AudioStreamBasicDescription &f, SInt64 *count) {
+        AudioFileTypeID type = 0;
+        AudioFilePacketTableInfo t{};
+        UInt64 packets = 0;
+        UInt32 a = sizeof(type), b = sizeof(t), c = sizeof(packets);
+        if (AudioFileGetProperty(file, kAudioFilePropertyFileFormat, &a, &type) ||
+            AudioFileGetProperty(file, kAudioFilePropertyAudioDataPacketCount, &c, &packets) || packets > (UInt64)1 << 40 ||
+            (aac && f.mSampleRate <= 24000 && hidden(f, packets))) {
+            fail();
+        }
+        if (type == kAudioFileAAC_ADTSType) {
+            if (faac(&in, 0) && *count > 1024) {
+                lead = 1024;
+                *count = (SInt64)(left = (uint64_t)*count - lead);
+            }
+            return;
+        }
+        // of a file cut off in its last packets AudioToolbox leaves out up to four whole ones, further in it refuses it
+        std::vector<uint8_t> p;
+        if (packets && !packet((SInt64)packets - 1, p)) {
+            fail();
+        }
+        if (type == kAudioFileCAFType) {
+            return;
+        }
+        Mp4 m;
+        if (!m.read(&in) || !f.mFramesPerPacket) {
+            fail();
+        }
+        // ALAC whose last packet is full has no table
+        bool table = !AudioFileGetProperty(file, kAudioFilePropertyPacketTableInfo, &b, &t);
+        if (aac && m.tagged(f.mSampleRate) && t.mPrimingFrames == (SInt64)m.front) {
+            return;
+        }
+        // the table of ALAC comes from the tag too, and in a joined file that can be the one of the first part
+        bool stale = m.tag && !m.frag && m.total * f.mSampleRate / m.scale > (double)m.front + (double)m.valid + m.back + f.mFramesPerPacket;
+        uint64_t first, last, all = aac || !table || stale ? packets * f.mFramesPerPacket : (uint64_t)(t.mPrimingFrames + t.mNumberValidFrames);
+        m.range(f.mSampleRate, aac ? f.mFramesPerPacket : 0, &first, &last);
+        last = std::min(all, last);
+        if ((all && first >= last) || first > INT32_MAX) {
+            fail();
+        }
+        joined = m.odd && !aac;
+        if (!table) {
+            // it takes a new one without an error then and does not use it
+            lead = first;
+            left = last - first;
+            *count = (SInt64)left;
+            return;
+        }
+        t.mPrimingFrames = (SInt32)first;
+        t.mNumberValidFrames = (SInt64)(last - first);
+        t.mRemainderFrames = (SInt32)std::min<uint64_t>(INT32_MAX, packets * f.mFramesPerPacket - last);
+        if (ExtAudioFileSetProperty(ext, kExtAudioFileProperty_PacketTable, sizeof(t), &t)) {
+            fail();
+        }
+        *count = t.mNumberValidFrames;
+    }
+
+    void init() {
+        if (forked) {
+            fail();
+        }
+        AudioStreamBasicDescription f{};
+        UInt32 n = sizeof(f);
+        SInt64 count = 0;
+        UInt32 m = sizeof(count);
+        uint8_t h[8];
+        bool is_mp4 = read_at(&in, 0, h, 8) && !memcmp(h + 4, "ftyp", 4);
+        uint64_t packets = 0;
+        if ((is_mp4 && !mp4_boxes(&in, 0, in.len, &packets)) ||
+            AudioFileOpenWithCallbacks(&in, at, NULL, size, NULL, 0, &file) || ExtAudioFileWrapAudioFileID(file, false, &ext) ||
+            ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileDataFormat, &n, &f) ||
+            ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileLengthFrames, &m, &count) || count < 0 || stopped()) {
+            fail();
+        }
+        // shortcut: more than two channels go to ffmpeg, which puts them in wav order. Reorder here to keep them
+        if (f.mChannelsPerFrame < 1 || f.mChannelsPerFrame > 2 || !(f.mSampleRate >= 1 && f.mSampleRate < 2147483648.0)) {
+            fail();
+        }
+        if (f.mFormatID == kAudioFormatAppleLossless) {
+            static const size_t depth[] = {0, 16, 20, 24, 32};
+            size_t bits = f.mFormatFlags >= 1 && f.mFormatFlags <= 4 ? depth[f.mFormatFlags] : 0;
+            width = bits == 16 ? 2 : 4;
+            aac = false;
+            if (!bits) {
+                fail();
+            }
+        } else if (f.mFormatID != kAudioFormatMPEG4AAC) {
+            // HE-AAC is left to ffmpeg, AudioToolbox drops the treble and the stereo of some files without an error. mp3 in
+            // these too, Apple's mp3 decoder never returns on some damaged files
+            fail();
+        }
+        channels = f.mChannelsPerFrame;
+        rate = (int)f.mSampleRate;
+        width = aac ? 2 : width;
+        cut(f, &count);
+        AudioStreamBasicDescription c{};
+        c.mSampleRate = f.mSampleRate;
+        c.mFormatID = kAudioFormatLinearPCM;
+        c.mChannelsPerFrame = f.mChannelsPerFrame;
+        c.mFramesPerPacket = 1;
+        // 24 bit comes as 32 with a zero low byte, like ffmpeg gives it
+        c.mBitsPerChannel = aac ? 32 : (UInt32)width * 8;
+        c.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+        c.mBytesPerFrame = c.mBytesPerPacket = c.mBitsPerChannel / 8 * c.mChannelsPerFrame;
+        if (ExtAudioFileSetProperty(ext, kExtAudioFileProperty_ClientDataFormat, sizeof(c), &c) ||
+            (lead && ExtAudioFileSeek(ext, (SInt64)lead))) {
+            fail();
+        }
+        frames = (uint64_t)count;
+        // the frame count comes from the packet table, which a damaged file can make up
+        exact = plausible(frames, channels * width, in.len, aac ? 64 : 20);
+    }
+
+    size_t read(char *out, size_t n) {
+        if (forked) {
+            fail();
+        }
+        size_t done = 0, in_frame = (aac ? 4 : width) * channels;
+        std::vector<char> tmp(4096 * in_frame);
+        n = (size_t)std::min<uint64_t>(n, left);
+        while (done < n) {
+            AudioBufferList list;
+            list.mNumberBuffers = 1;
+            list.mBuffers[0].mNumberChannels = (UInt32)channels;
+            list.mBuffers[0].mDataByteSize = (UInt32)tmp.size();
+            list.mBuffers[0].mData = tmp.data();
+            UInt32 k = (UInt32)std::min<size_t>(n - done, 4096);
+            if (ExtAudioFileRead(ext, &k, &list)) {
+                fail();
+            }
+            if (!k) {
+                // it leaves out an ALAC packet it cannot decode without an error, ffmpeg writes some when loud noise
+                // stops inside one
+                if (!aac && pos + done < frames) {
+                    fail();
+                }
+                break;
+            }
+            char *o = out + done * channels * width;
+            if (aac) {
+                for (size_t i = 0; i < k * channels; i++) {
+                    int32_t v;
+                    memcpy(&v, &tmp[i * 4], 4);
+                    int16_t r = (int16_t)std::min(32767L, lrint(v / 65536.0));
+                    memcpy(o + i * 2, &r, 2);
+                }
+            } else {
+                memcpy(o, tmp.data(), k * in_frame);
+            }
+            done += k;
+        }
+        left -= left == UINT64_MAX ? 0 : done;
+        pos += done;
+        return done * channels * width;
+    }
+
+    void seek(uint64_t to) {
+        // from a few packets early, so the decoder has settled where the read starts, as in a read from the start
+        to = std::min(to, frames);
+        uint64_t from = joined ? 0 : to - std::min<uint64_t>(to, 4096);
+        if (ExtAudioFileSeek(ext, (SInt64)(lead + from))) {
+            fail();
+        }
+        left = left == UINT64_MAX ? left : frames - from;
+        pos = from;
+        std::vector<char> skip(4096 * channels * width);
+        while (from < to) {
+            size_t n = (size_t)std::min<uint64_t>(to - from, 4096);
+            if (read(skip.data(), n) != n * channels * width) {
+                fail();
+            }
+            from += n;
+        }
+    }
+};
+#endif
+
+#ifdef _WIN32
+struct Windows : Dec {
+    MfReader *r = NULL;
+    bool adts = false;
+
+    ~Windows() {
+        if (r) {
+            mf_close(r);
+        }
+    }
+
+    static bool seek_cb(void *u, uint64_t at) {
+        return seek_to((Input *)u, at);
+    }
+
+    void init() {
+        // the boxes are read before Media Foundation reads the file on threads of its own
+        Mp4 m;
+        uint64_t packets = 0;
+        if (!adts && (!mp4_boxes(&in, 0, in.len, &packets) || !m.read(&in))) {
+            fail();
+        }
+        int base = 0;
+        uint64_t blocks = adts ? adts_blocks(&in, &base) : 0;
+        bool named = adts && faac(&in, 0);
+        // shortcut: an aac file does not say that it is HE-AAC, whose headers give half the rate, so up to 24000 it goes to
+        // ffmpeg. Look in the packets if people miss plain AAC at those rates
+        if (adts && base <= 24000) {
+            fail();
+        }
+        // one wrong byte in the index behind the fragments (mfra) and Media Foundation never comes back. Nothing here needs
+        // it, so the file ends before it. In a file too broken to find it, only its last box (mfro) says it is there
+        uint64_t len = in.len, at = 0, was = 1;
+        Box b;
+        uint8_t tail[16];
+        while (!adts && at != was) {
+            was = at;
+            if (next_box(&in, &at, in.len, "mfra", &b)) {
+                len = b.body - 8;
+                break;
+            }
+        }
+        if (!adts && len == in.len && read_at(&in, len - 16, tail, 16) && !memcmp(tail + 4, "mfro", 4)) {
+            fail();
+        }
+        seek_to(&in, 0);
+        MfIo io{&in, in_read, seek_cb, len};
+        r = mf_open(io, adts);
+        mf_info(r, &rate, &channels, &width, &frames);
+        if (!adts) {
+            auto most = std::max_element(m.stts.begin(), m.stts.end());
+            uint64_t first, last;
+            m.range(rate, 1024, &first, &last);
+            uint64_t shift = m.edit ? m.frame((double)m.from, false, rate, 1024) : 0;
+            if (m.tagged(rate)) {
+                first = m.front;
+                last = first + m.valid;
+            }
+            if (first >= last) {
+                fail();
+            }
+            // the times are only frame numbers when every packet is as long as the frames in it
+            bool counted = m.frag || m.odd || m.empty || most == m.stts.end() || (uint64_t)most->second * rate != (uint64_t)1024 * m.scale;
+            mf_trim(r, first, last == UINT64_MAX ? 0 : last - first, shift, counted);
+            mf_info(r, &rate, &channels, &width, &frames);
+        }
+        if (adts) {
+            uint64_t first = named && blocks > 1 ? 1024 : 0;
+            mf_trim(r, first, blocks * 1024 - first, 0, true);
+            mf_info(r, &rate, &channels, &width, &frames);
+        }
+        // the duration comes from the header, which a damaged file can make up
+        exact = plausible(frames, channels * width, in.len, 64);
+    }
+
+    size_t read(char *out, size_t n) {
+        return mf_read(r, out, n);
+    }
+
+    void seek(uint64_t to) {
+        mf_seek(r, to);
+    }
+};
+#endif
+
 // the first packet sits after the page header and its segment table
 static bool ogg_has(const uint8_t *buf, size_t len, const char *magic, size_t n) {
     return len >= 27 && len >= 27 + buf[26] + n && !memcmp(buf, "OggS", 4) && !memcmp(buf + 27 + buf[26], magic, n);
 }
 
+// some taggers put an id3v2 tag in front of a flac. dr_flac skips it but then looks for the first frame in the wrong place
+static bool flac_at(Input &in, uint64_t at) {
+    uint8_t m[4];
+    bool is = seek_to(&in, at) && in_read(&in, m, 4) == 4 && !memcmp(m, "fLaC", 4);
+    seek_to(&in, 0);
+    return is;
+}
+
+#if defined(__APPLE__) || defined(_WIN32)
+// radio rips and podcasts put an id3v2 tag in front of aac (ADTS), which the decoders of the system do not skip
+static void behind_tag(Input &in) {
+    uint64_t at = mp3_id3(in);
+    uint8_t h[2];
+    if (at && read_at(&in, at, h, 2) && h[0] == 0xff && (h[1] & 0xf6) == 0xf0) {
+        in.base = at;
+        in.len -= at;
+    }
+    seek_to(&in, 0);
+}
+#endif
+
+// a wav behind an id3 tag. mpeg audio in a wav is left to the mp3 decoder, which found it before
+static bool wav_at(Input &in, uint64_t at) {
+    uint8_t h[12];
+    bool is = false;
+    if (seek_to(&in, at) && in_read(&in, h, 12) == 12 && (!memcmp(h, "RIFF", 4) || !memcmp(h, "RF64", 4)) && !memcmp(h + 8, "WAVE", 4)) {
+        uint64_t p = at + 12;
+        for (int i = 0; i < 100 && seek_to(&in, p) && in_read(&in, h, 10) == 10; i++) {
+            if (!memcmp(h, "fmt ", 4)) {
+                is = !((h[8] == 0x50 || h[8] == 0x55) && !h[9]);
+                break;
+            }
+            p += 8 + (uint64_t)le32(h + 4) + (h[4] & 1u);
+        }
+    }
+    seek_to(&in, 0);
+    return is;
+}
+
 static std::unique_ptr<Decoder> detect(Input in) {
+#if defined(__APPLE__) || defined(_WIN32)
+    behind_tag(in);
+#endif
     uint8_t h[512];
     size_t len = in_read(&in, h, sizeof(h));
+    seek_to(&in, 0);
+    uint64_t tags = len >= 10 && !memcmp(h, "ID3", 3) ? mp3_id3(in) : 0;
+    if (tags && (wav_at(in, tags) || flac_at(in, tags))) {
+        in.base = tags;
+        in.len -= tags;
+        seek_to(&in, 0);
+        len = in_read(&in, h, sizeof(h));
+    }
+    in.rf64 = len >= 8 && !memcmp(h, "RF64", 4) && le32(h + 4) != 0xffffffff;
     seek_to(&in, 0);
     std::unique_ptr<Dec> d;
     if (len >= 12 && (!memcmp(h, "RIFF", 4) || !memcmp(h, "RF64", 4)) && !memcmp(h + 8, "WAVE", 4)) {
@@ -1771,6 +2719,18 @@ static std::unique_ptr<Decoder> detect(Input in) {
         d.reset(new Opus);
     } else if (ogg_has(h, len, "\x01vorbis", 7)) {
         d.reset(new Vorbis);
+#ifdef __APPLE__
+    } else if ((len >= 8 && (!memcmp(h + 4, "ftyp", 4) || !memcmp(h, "caff", 4))) ||
+               (len >= 2 && h[0] == 0xff && (h[1] & 0xf6) == 0xf0)) {
+        d.reset(new Apple);
+#elif defined(_WIN32)
+    } else if (len >= 8 && !memcmp(h + 4, "ftyp", 4)) {
+        d.reset(new Windows);
+    } else if (len >= 2 && h[0] == 0xff && (h[1] & 0xf6) == 0xf0) {
+        Windows *w = new Windows;
+        w->adts = true;
+        d.reset(w);
+#endif
     } else {
         d.reset(new Mp3);
     }

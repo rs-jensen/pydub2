@@ -6,6 +6,7 @@ import random
 import shutil
 import struct
 import subprocess
+import sys
 from array import array
 
 import pytest
@@ -171,11 +172,11 @@ def test_mediainfo_without_ffprobe(tmp_path, monkeypatch):
 def test_mediainfo_of_m4a_without_ffprobe(tmp_path, monkeypatch):
     path = tmp_path / "a.m4a"
     make(path, "-c:a", "aac")
-    want = pydub.utils.mediainfo_json(str(path))["streams"][0]
+    want = pydub.utils.mediainfo_json(str(path))["streams"][0], pydub.utils.mediainfo(str(path))
     no_ffprobe(monkeypatch)
-    for got in (utils2.mediainfo_json(str(path))["streams"][0], utils2.mediainfo(str(path))):
+    for got, theirs in zip((utils2.mediainfo_json(str(path))["streams"][0], utils2.mediainfo(str(path))), want):
         assert got["codec_name"] == "aac"
-        assert str(got["bits_per_sample"]) == str(want["bits_per_sample"])
+        assert got["bits_per_sample"] == theirs["bits_per_sample"]
 
 
 def test_mediainfo_chunks_and_tags_without_ffprobe(tmp_path, monkeypatch):
@@ -281,3 +282,21 @@ def test_unwritable_output_raises_what_pydub_raises(tmp_path, fmt, target):
         path.chmod(0o600) if path.exists() else None
     # nothing was written
     assert [(p.name, p.read_bytes()) for p in folder.iterdir()] == ([("x", b"keep")] if path.exists() else [])
+
+
+def test_import_leaves_the_slow_modules_for_later():
+    # import pydub2 takes less time than import pydub because of this
+    # typing imports re itself before Python 3.13
+    slow = ["subprocess", "tempfile", "logging", "json", "wave", "shutil", "base64", "zlib", "decimal", "glob", "hashlib"]
+    code = "import sys; import pydub2; print(sorted(m for m in %r if m in sys.modules))" % (slow + ["re"] * (sys.version_info >= (3, 13)),)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=dict(os.environ, PYTHONWARNINGS="ignore"))
+    assert out.stdout.strip() == "[]", out.stderr
+
+@pytest.mark.parametrize("module, names", [("utils", "Popen PIPE TemporaryFile mediainfo"),
+                                           ("audio_segment", "TemporaryFile NamedTemporaryFile AudioSegment"),
+                                           ("logging_utils", "converter_logger log_conversion")])
+def test_import_star_gives_the_names_pydub_has(module, names):
+    got = {}
+    exec("from pydub2.%s import *" % module, got)
+    assert set(names.split()) <= set(got)
+

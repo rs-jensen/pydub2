@@ -1,8 +1,12 @@
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <memory>
 #include <vector>
+
+#include <samplerate.h>
 
 #include "core.h"
 #include "silero_weights.h"
@@ -95,12 +99,10 @@ static const Net &shared() {
 // x is fed in 16 khz mono, one probability per 512 samples like silero's get_speech_timestamps
 struct Probs {
     const Net &net = shared();
-    const Cancel &cancel;
+    const Cancel *cancel = nullptr;
     std::vector<float> out;
     float buf[640] = {0}, h[128] = {0}, c[128] = {0}, win[512] = {0};
     size_t have = 0;
-
-    Probs(const Cancel &cancel) : cancel(cancel) {}
 
     void feed(const float *x, size_t n) {
         for (size_t i = 0; i < n; i++) {
@@ -119,7 +121,7 @@ struct Probs {
 
     void run() {
         float acc[4 * 258], mag[4 * 129], e0[4 * 128], e1[2 * 64], e2[64], e3[128], g[512];
-        cancel();
+        (*cancel)();
         // 64 samples of context from the last window, then reflect pad 64 on the right
         std::memmove(buf, buf + 512, 64 * sizeof(float));
         for (size_t i = 0; i < 512; i++) {
@@ -165,64 +167,156 @@ struct Probs {
     }
 };
 
-Ranges detect_speech(const Audio &in, double threshold, int min_speech_ms, int min_silence_ms, const Cancel &cancel) {
-    if (in.width < 1 || in.width > 4) {
+struct SpeechState {
+    Probs probs;
+    int rate;
+    size_t channels, width;
+    long long full; // 128, 32768, 2^23 or 2^31
+    float scale;
+    std::unique_ptr<SRC_STATE, decltype(&src_delete)> src{nullptr, src_delete};
+    SRC_DATA d = {};
+    long long in = 0, made = 0; // frames in, 16 khz frames out
+    std::vector<float> buf, out, x;
+
+    // integer frames to the net, mixed down like the samples of the file. n frames of v[frame * channels + channel]
+    void mix(const long long *v, size_t n) {
+        x.resize(n);
+        for (size_t i = 0; i < n; i++) {
+            float sum = 0;
+            for (size_t ch = 0; ch < channels; ch++) {
+                sum += (float)v[i * channels + ch];
+            }
+            x[i] = sum * scale;
+        }
+        probs.feed(x.data(), n);
+    }
+
+    // what resample gives: each channel at 16 khz, rounded back to integers, up to the rounded length at the end
+    void push(const float *data, long long n, bool end) {
+        d.data_in = data;
+        d.input_frames = n;
+        d.end_of_input = end;
+        long long want = end ? std::llrint((double)in * d.src_ratio) : LLONG_MAX; // half to even, like python round
+        std::vector<long long> v;
+        do {
+            d.data_out = out.data();
+            d.output_frames = (long)std::min<long long>((long long)(out.size() / channels), want - made);
+            if (!d.output_frames) {
+                break;
+            }
+            if (int err = src_process(src.get(), &d)) {
+                throw std::runtime_error(src_strerror(err));
+            }
+            size_t k = (size_t)d.output_frames_gen;
+            v.resize(k * channels);
+            for (size_t i = 0; i < k * channels; i++) {
+                long long q = std::llround(out[i] * (float)full);
+                v[i] = std::min(full - 1, std::max(-full, q));
+            }
+            mix(v.data(), k);
+            made += (long long)k;
+            d.data_in += d.input_frames_used * (long)channels;
+            d.input_frames -= d.input_frames_used;
+        } while (d.input_frames > 0 || (end && d.output_frames_gen > 0));
+        // zeros where libsamplerate makes fewer frames than the rounded length
+        if (end && made < want) {
+            v.assign((size_t)(want - made) * channels, 0);
+            mix(v.data(), (size_t)(want - made));
+            made = want;
+        }
+    }
+};
+
+Speech::Speech(int rate, size_t channels, size_t width) : s(new SpeechState) {
+    if (width < 1 || width > 4) {
         throw std::invalid_argument("bad sample width");
     }
-    Probs probs(cancel);
-    size_t n = 0;
-    float scale = (float)(1.0 / ((double)(1u << (8 * in.width - 1)) * (double)in.channels));
-    // the mixdown of a piece of 16 khz audio, a few thousand frames at a time
-    auto feed = [&](std::string_view pcm) {
-        float x[4096];
-        const uint8_t *p = (const uint8_t *)pcm.data();
-        size_t left = pcm.size() / in.width / in.channels;
-        n += left;
-        while (left) {
-            size_t k = std::min<size_t>(left, 4096);
-            for (size_t i = 0; i < k; i++) {
-                float sum = 0;
-                for (size_t ch = 0; ch < in.channels; ch++, p += in.width) {
-                    if (in.width == 1) {
-                        sum += (int8_t)p[0];
-                    } else if (in.width == 2) {
-                        sum += (int16_t)(p[0] | p[1] << 8);
-                    } else if (in.width == 3) {
-                        sum += (float)((int32_t)((uint32_t)p[0] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 24) / 256);
-                    } else {
-                        sum += (float)(int32_t)((uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24);
-                    }
-                }
-                x[i] = sum * scale;
-            }
-            probs.feed(x, k);
-            left -= k;
-        }
-    };
-    if (in.rate != 16000) {
-        resample_each(in, 16000, cancel, feed);
-    } else {
-        feed(in.data);
+    if (channels < 1 || channels > 65535 || rate < 1) {
+        throw std::invalid_argument("bad rate or channels");
     }
-    probs.finish();
+    if (rate != 16000 && (16000LL > 256LL * rate || rate > 256LL * 16000)) {
+        throw std::runtime_error("rates too far apart");
+    }
+    s->rate = rate;
+    s->channels = channels;
+    s->width = width;
+    s->full = 1LL << (8 * width - 1);
+    s->scale = (float)(1.0 / ((double)s->full * (double)channels));
+    if (rate != 16000) {
+        int err = 0;
+        s->src.reset(src_new(SRC_SINC_MEDIUM_QUALITY, (int)channels, &err));
+        if (!s->src) {
+            throw std::runtime_error(src_strerror(err));
+        }
+        s->d.src_ratio = 16000.0 / rate;
+        s->out.resize(32768 * channels);
+    }
+}
+
+Speech::~Speech() {}
+
+void Speech::feed(std::string_view pcm, const Cancel &cancel) {
+    SpeechState &t = *s;
+    t.probs.cancel = &cancel;
+    size_t fw = t.width * t.channels;
+    if (pcm.size() % fw) {
+        throw std::invalid_argument("not whole frames");
+    }
+    const uint8_t *p = (const uint8_t *)pcm.data();
+    size_t left = pcm.size() / fw;
+    std::vector<long long> v;
+    while (left) {
+        size_t k = std::min<size_t>(left, 65536);
+        v.resize(k * t.channels);
+        for (size_t i = 0; i < k * t.channels; i++, p += t.width) {
+            long long q = 0;
+            for (size_t j = t.width; j--;) {
+                q = q * 256 + p[j];
+            }
+            v[i] = q >= t.full ? q - 2 * t.full : q;
+        }
+        t.in += (long long)k;
+        if (t.src) {
+            t.buf.resize(k * t.channels);
+            for (size_t i = 0; i < k * t.channels; i++) {
+                t.buf[i] = (float)v[i] / (float)t.full;
+            }
+            t.push(t.buf.data(), (long long)k, false);
+        } else {
+            t.mix(v.data(), k);
+            t.made += (long long)k;
+        }
+        left -= k;
+    }
+}
+
+Ranges Speech::finish(double threshold, int min_speech_ms, int min_silence_ms, const Cancel &cancel) {
+    SpeechState &t = *s;
+    t.probs.cancel = &cancel;
+    if (t.src) {
+        t.push(nullptr, 0, true);
+    }
+    t.probs.finish();
+    const std::vector<float> &probs = t.probs.out;
+    long long n = t.made;
 
     // get_speech_timestamps from silero with no padding and no max speech length, in samples
     long long min_speech = 16LL * min_speech_ms, min_silence = 16LL * min_silence_ms;
-    double neg = threshold - 0.15;
+    double neg = std::max(threshold - 0.15, 0.01); // at 0 or below no speech would end
     Ranges out;
     bool on = false;
     long long start = 0, temp_end = 0;
-    for (size_t i = 0; i < probs.out.size(); i++) {
+    for (size_t i = 0; i < probs.size(); i++) {
         long long pos = 512LL * (long long)i;
-        if (probs.out[i] >= threshold) {
+        if (probs[i] >= threshold) {
             temp_end = 0;
         }
-        if (probs.out[i] >= threshold && !on) {
+        if (probs[i] >= threshold && !on) {
             on = true;
             start = pos;
             continue;
         }
-        if (probs.out[i] < neg && on) {
+        if (probs[i] < neg && on) {
             if (!temp_end) {
                 temp_end = pos;
             }
@@ -236,10 +330,16 @@ Ranges detect_speech(const Audio &in, double threshold, int min_speech_ms, int m
             temp_end = 0;
         }
     }
-    if (on && (long long)n - start > min_speech) {
+    if (on && n - start > min_speech) {
         out.push_back({(int)(start / 16), (int)(n / 16)});
     }
     return out;
+}
+
+Ranges detect_speech(const Audio &in, double threshold, int min_speech_ms, int min_silence_ms, const Cancel &cancel) {
+    Speech sp(in.rate, in.channels, in.width);
+    sp.feed(in.data, cancel);
+    return sp.finish(threshold, min_speech_ms, min_silence_ms, cancel);
 }
 
 }

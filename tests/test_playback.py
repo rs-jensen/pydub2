@@ -65,7 +65,7 @@ FAKE = """import os, signal, sys, time
 if os.environ.get("FAKE_STUBBORN"):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 with open({rec!r} + ".tmp", "w") as f:
-    f.write(repr((os.getpid(), [{tag!r}] + sys.argv[1:])))
+    f.write(repr((os.getpid(), [{tag!r}] + sys.argv[1:], os.path.getsize(sys.argv[-1]))))
 os.replace({rec!r} + ".tmp", {rec!r})
 release = os.environ.get("FAKE_RELEASE")
 end = time.time() + float(os.environ.get("FAKE_SECONDS", "30"))
@@ -117,9 +117,10 @@ def fake_ffplay(tmp_path, monkeypatch):
 
     def rec():
         assert wait_for(text)
-        pid, args = ast.literal_eval(text())
+        pid, args, _ = ast.literal_eval(text())
         return pid, args[1:]
     rec.tag = lambda: ast.literal_eval(text())[1][0]
+    rec.size = lambda: ast.literal_eval(text())[2]
     rec.started = started
     rec.recorded = rec_file.exists
     rec.temp_files = lambda: os.listdir(tmp_path / "tmp")
@@ -192,6 +193,7 @@ def test_blocking_play_uses_ffplay_and_cleans_up(fake_ffplay, monkeypatch):
     playback.play(seg)
     pid, args = fake_ffplay()
     assert args[:2] == ["-nodisp", "-autoexit"] and not os.path.exists(args[-1]) and not alive(pid)
+    assert fake_ffplay.size() == 44 + len(seg.raw_data)
 
 
 @posix
@@ -413,6 +415,7 @@ def stub_pyaudio(monkeypatch, delay, broken=(), gate=None):
 
         def open(self, **kw):
             fail("open")
+            assert kw["output"]
             log["format"] = kw["format"]
             return Stream()
 
@@ -464,7 +467,7 @@ def test_devices_get_signed_ints_they_can_read(monkeypatch, width):
     assert made[0][0]["bytes_per_sample"] == 2 and made[0][2][0] == want
     log = stub_pyaudio(monkeypatch, 0)
     playback.play(s)
-    assert log["format"] == 2 and log["data"] == want
+    assert log["format"] == 2 and log["data"] == want and log["closed"] and log["terminated"]
     log = stub_pyaudio(monkeypatch, 0)
     assert playback.play_async(s).wait(5) and log["format"] == 2 and log["data"] == want
 

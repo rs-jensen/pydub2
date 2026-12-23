@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <vector>
 
 #include "core.h"
 
@@ -57,17 +58,18 @@ Ranges detect_silence(const Audio &a, int min_silence_len, double silence_thresh
         int j = i + min_silence_len;
         size_t s = (size_t)((double)i * per_ms), e = (size_t)((double)j * per_ms);
         size_t n = (e - s) * a.channels;
-        for (size_t end = std::min(e * a.channels, total); front < end; front++) {
-            int64_t v = get(p + front * w, w);
-            uint64_t q = (uint64_t)(v * v);
-            l += q;
-            h += l < q;
+        uint64_t qh, ql;
+        if (size_t end = std::min(e * a.channels, total); front < end) {
+            squares(std::string_view(p + front * w, (end - front) * w), w, qh, ql);
+            l += ql;
+            h += qh + (l < ql);
+            front = end;
         }
-        for (size_t start = std::min(s * a.channels, total); back < start; back++) {
-            int64_t v = get(p + back * w, w);
-            uint64_t q = (uint64_t)(v * v);
-            h -= l < q;
-            l -= q;
+        if (size_t start = std::min(s * a.channels, total); back < start) {
+            squares(std::string_view(p + back * w, (start - back) * w), w, qh, ql);
+            h -= qh + (l < ql);
+            l -= ql;
+            back = start;
         }
         bool quiet = n == 0 ? thresh >= 0 : all;
         if (n > 0 && !all) {
@@ -115,6 +117,60 @@ Ranges detect_silence(const Audio &a, int min_silence_len, double silence_thresh
         out.push_back({cur, prev + min_silence_len});
     }
     return out;
+}
+
+long long quietest(const Audio &a, long long first, long long last, long long window, const Cancel &cancel) {
+    if (a.width < 1 || a.width > 4 || a.channels < 1 || first < 0 || last < first || window < 1) {
+        throw std::invalid_argument("bad range");
+    }
+    size_t total = a.data.size() / a.width;
+    double per_ms = a.rate / 1000.0;
+    auto at = [&](long long ms) {
+        return std::min((size_t)((double)std::max(ms, 0LL) * per_ms) * a.channels, total);
+    };
+    // the power of each ms, from window / 2 before first to the end of the last window
+    long long from = first - window / 2;
+    std::vector<double> power((size_t)(last - first + window)), count(power.size());
+    for (size_t i = 0; i < power.size(); i++) {
+        if (i % 4096 == 0) {
+            cancel();
+        }
+        for (size_t k = at(from + (long long)i), end = at(from + (long long)i + 1); k < end; k++) {
+            double v = get(a.data.data() + k * a.width, a.width);
+            power[i] += v * v;
+            count[i]++;
+        }
+    }
+    double best = INFINITY;
+    long long start = first, run = 0, best_start = first, best_run = 0;
+    for (long long ms = first; ms <= last; ms++) {
+        if (ms % 4096 == 0) {
+            cancel();
+        }
+        double sum = 0, n = 0;
+        for (long long i = 0; i < window; i++) {
+            sum += power[(size_t)(ms - first + i)];
+            n += count[(size_t)(ms - first + i)];
+        }
+        // per sample, a window that hangs over the end is not quieter for it
+        sum /= std::max(n, 1.0);
+        if (sum > best) {
+            run = 0;
+            continue;
+        }
+        if (sum < best) {
+            best = sum;
+            run = best_run = 0;
+        }
+        if (!run++) {
+            start = ms;
+        }
+        if (run > best_run) {
+            best_run = run;
+            best_start = start;
+        }
+    }
+    return best_start + best_run / 2;
 }
 
 }

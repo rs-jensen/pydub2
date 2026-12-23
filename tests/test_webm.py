@@ -282,9 +282,10 @@ def test_export_without_ffmpeg(tmp_path, monkeypatch, rate, channels, ms):
     assert back.channels == channels and abs(len(back.raw_data) // (4 * channels) - ms * 48) <= 1
     # what ffmpeg and pydub read from it
     same_as_libopus(tmp_path, data, back.raw_data)
-    info = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=format_name:stream=codec_name,channels",
+    info = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=format_name,duration:stream=codec_name,channels",
                            str(path)], capture_output=True, text=True, check=True).stdout.split()
     assert {"codec_name=opus", "channels=%d" % channels, "format_name=matroska,webm"} <= set(info)
+    assert abs(1000 * float(next(x for x in info if x.startswith("duration="))[9:]) - ms) < 30
 
 
 def test_export_bitrate_and_what_goes_to_ffmpeg(tmp_path, monkeypatch):
@@ -339,3 +340,13 @@ def test_opus_packet_lengths():
     # the frame sizes of RFC 6716 table 2, in samples at 48 kHz
     silk, hybrid, celt = [480, 960, 1920, 2880], [480, 960], [120, 240, 480, 960]
     assert [_opus_samples(bytes([c << 3])) for c in range(32)] == silk * 3 + hybrid * 2 + celt * 4
+
+
+def test_a_start_inside_a_long_pre_skip(tmp_path):
+    # the packets of the pre-skip were left out, so the first ms were decoded without what comes before them
+    head, packets, _ = opus(tmp_path, 1)
+    data = webm(head[:10] + struct.pack("<H", 3840) + head[12:], packets)
+    whole = _pydub2.decode(data)[0]
+    d = _pydub2.Decoder(data)
+    d.seek(100)
+    assert d.read(4000) == whole[400:400 + 16000]

@@ -16,7 +16,7 @@ pydub2 is before 1.0, so some things can still change. This page says which.
 - The things pydub2 adds on top of pydub, like `stream`, `read_tags`, `time_stretch` or the speech detection: their arguments and results can still change.
 - Which files load without ffmpeg. More formats move into pydub2 over time, and a damaged file the built in decoder can't handle the way ffmpeg does goes to ffmpeg.
 
-Every change like this is in [CHANGELOG.md](../CHANGELOG.md), and a change to the decoded samples says so.
+Every change like this is in [CHANGELOG.md](https://github.com/rs-jensen/pydub2/blob/main/CHANGELOG.md), and a change to the decoded samples says so.
 
 ## How a change is announced
 

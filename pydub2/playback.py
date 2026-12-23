@@ -1,6 +1,6 @@
 """
-Support for playing AudioSegments. Pyaudio will be used if it's installed,
-otherwise will fallback to ffplay. Pyaudio is a *much* nicer solution, but
+Support for playing AudioSegments. simpleaudio is used if it is installed, then
+pyaudio, then ffplay. Pyaudio is a *much* nicer solution, but
 is tricky to install. See my notes on installing pyaudio in a virtualenv (on
 OSX 10.10): https://gist.github.com/jiaaro/9767512210a1d80a8a0d
 """
@@ -24,7 +24,7 @@ def _player(seg):
     if not os.path.dirname(PLAYER):
         PLAYER = which(PLAYER)
         if not PLAYER:
-            raise FileNotFoundError("ffplay not found, pydub2 needs it to play")
+            raise FileNotFoundError("ffplay not found, pydub2 needs it to play when simpleaudio and pyaudio are not installed")
     return PLAYER
 
 

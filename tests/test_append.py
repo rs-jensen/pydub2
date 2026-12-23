@@ -59,3 +59,10 @@ def test_append_with_a_crossfade_holds_the_result_to_max_file_size(monkeypatch):
     monkeypatch.setattr(pydub2, "max_file_size", 22000)
     with pytest.raises(CouldntDecodeError, match="larger than max_file_size"):
         a.append(a, 50)
+
+
+def test_a_sum_with_an_empty_segment_is_not_a_copy():
+    a = clip(AudioSegment, 2, 2, 3000, 8000, 1)
+    assert (AudioSegment.empty() + a).raw_data is a.raw_data
+    assert (a + a[:0]).raw_data is a.raw_data
+    assert (a[:0] + a[:0]).raw_data == b""

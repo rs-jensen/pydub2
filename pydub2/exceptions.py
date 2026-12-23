@@ -1,3 +1,5 @@
+import functools
+
 class PydubException(Exception):
     """
     Base class for any Pydub exception
@@ -43,3 +45,21 @@ def tagged(e, format=None, reason=None, hint=None):
     # for tools: what was sniffed, a short stable code and the command that fixes it
     e.format, e.reason, e.hint = format, reason, hint
     return e
+
+
+@functools.lru_cache(None)
+def _value_error():
+    # a ValueError that `except audioop.error` and `except wave.Error` catch too, as pydub raises those
+    from ._audioop import audioop
+    bases = [ValueError] + ([audioop.error] if audioop else [])
+    import wave
+    bases.append(wave.Error)
+    cls = type("AudioopError", tuple(bases), {"__module__": __name__})
+    return cls
+
+
+def __getattr__(name):
+    # pickle finds the class by its name
+    if name == "AudioopError":
+        return _value_error()
+    raise AttributeError("module %r has no attribute %r" % (__name__, name))

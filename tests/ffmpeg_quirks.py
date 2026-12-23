@@ -28,8 +28,9 @@ def fix_ffmpeg_lsf_delay(path):
 
 
 def lame_snr_floor(mp3, least):
-    """LAME 4.1 encodes differently from the 3.100 in pydub2-mp3 (4.0 does not), measured 15.8 to 26 dB apart"""
+    """LAME 4.1 and the 3.101 beta of Ubuntu 26.04 encode differently from the 3.100 in pydub2-mp3 (4.0 does not),
+    measured 15.8 to 30 dB apart"""
     version = re.search(rb"LAME(\d+)\.(\d+)", mp3)
-    if version and (4, 1) <= tuple(map(int, version.groups())):
+    if version and (3, 101) <= tuple(map(int, version.groups())) != (4, 0):
         return min(least, 12)
     return least

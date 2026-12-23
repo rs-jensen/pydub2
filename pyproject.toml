@@ -62,10 +62,23 @@ sdist.exclude = [".github", "build", "compat", "mp3", "tests/pydub_suite", "tool
 
 [tool.cibuildwheel]
 build = "cp39-* cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
-skip = "*-win32 *_i686 cp39-win_arm64 cp310-win_arm64"
-archs = ["auto64"]
+skip = "cp39-win_arm64 cp310-win_arm64"
+archs = ["auto"]
 test-requires = ["pytest", "numpy", "pydub==0.25.1", "audioop-lts; python_version >= '3.13'"]
 test-command = "pytest -rs {project}/tests"
+
+[[tool.cibuildwheel.overrides]]
+# numpy has no wheels for 32 bit Linux and takes long to build there, the tests that need it are skipped
+select = "*_i686 *_armv7l"
+test-requires = ["pytest", "pydub==0.25.1", "audioop-lts; python_version >= '3.13'"]
+# a test that hangs prints where it is
+test-command = "pytest -rs -o faulthandler_timeout=900 {project}/tests"
+
+[[tool.cibuildwheel.overrides]]
+# no processes in the browser, so no ffmpeg: the tests of what pydub2 does on its own
+select = "*pyodide*"
+test-requires = ["pytest", "numpy", "pydub==0.25.1"]
+test-command = "pytest -rs -p no:cacheprovider {project}/tests/test_sound.py {project}/tests/test_vad.py {project}/tests/test_resample.py {project}/tests/test_webm.py"
 
 [tool.cibuildwheel.macos]
 environment = { MACOSX_DEPLOYMENT_TARGET = "10.15" }

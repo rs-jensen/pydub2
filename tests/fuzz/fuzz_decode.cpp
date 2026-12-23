@@ -115,9 +115,33 @@ static void write(const std::string &pcm, const Decoder &d, const uint8_t *data,
         encode(a, formats[(h >> 20) % 5], bitrates[(h >> 23) % 10], tags, [] {}, alloc);
         std::unique_ptr<Decoder> back = open((const uint8_t *)out.data(), out.size());
         drain(*back, 4093, 1 << 14);
+        const char *format = formats[(h >> 20) % 5];
+        std::unique_ptr<Encoder> e = encoder(a, format, bitrates[(h >> 23) % 10], tags);
+        // AudioSegment.writer gets the audio in pieces and has to give the same file
+        std::string file;
+        size_t step = (1 + (h >> 17) % 5000) * fw;
+        for (size_t at = 0; at < a.data.size(); at += step) {
+            e->write(a.data.substr(at, step), [] {});
+            file += e->take();
+        }
+        e->finish();
+        file += e->take();
+        std::string head = e->head();
+        file.replace(0, head.size(), head);
+        // the serial number in an opus file is random
+        if (file.size() != out.size() || (strcmp(format, "opus") && file != out)) {
+            abort();
+        }
     } catch (std::runtime_error &) {
     } catch (std::invalid_argument &) {
     }
+    double x = (double)(h >> 5 & 1023) / 1023;
+    biquad(a.data, a.width, a.channels, {x * 4 - 2, 2 * x, 1 - x}, {x - 0.5, -x * 0.9}, alloc);
+    size_t half = a.data.size() / fw / 2 * fw;
+    crossfade(a.data.substr(0, half), a.data.substr(half, half), a.width, a.channels, alloc);
+    mix({}, a.data, a.data.substr(0, half), a.width, half ? a.data.size() : 0, h & 1, x * 3, alloc);
+    fade_frames(a.data, a.width, a.channels, x * 2000, (long long)(h >> 6) % 5000, x, 0.001, alloc);
+    quietest(a, (h >> 7) % 50, 50 + (h >> 9) % 5000, 1 + (h >> 11) % 300, [] {});
     int64_t r = a.rate;
     int64_t rates[] = {1, 7, 8000, 44100, 48000, 192000, r - 1, r + 1, r * 256, r * 256 + 1, r / 256, r / 256 - 1, INT_MAX};
     int64_t to = rates[(h >> 27) % 13];

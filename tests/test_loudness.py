@@ -1,3 +1,4 @@
+import array
 import io
 import math
 import re
@@ -9,6 +10,7 @@ import wave
 import pytest
 
 import _pydub2
+import pydub2
 
 ff = shutil.which("ffmpeg") or "ffmpeg"
 
@@ -37,7 +39,8 @@ def ffmpeg_lufs(tmp_path, raw, rate, channels, width):
     path.write_bytes(wav(raw, rate, channels, width))
     res = subprocess.run([ff, "-nostats", "-i", str(path), "-filter_complex", "ebur128",
                           "-f", "null", "-"], capture_output=True, text=True)
-    return float(re.search(r"Integrated loudness:\s+I:\s+(-?\d+\.\d+) LUFS", res.stderr).group(1))
+    # ffmpeg 5 and older print an empty summary of -70 before the real one
+    return float(re.findall(r"Integrated loudness:\s+I:\s+(-?\d+\.\d+) LUFS", res.stderr)[-1])
 
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which(ff) is None, reason="no ffmpeg")
@@ -80,6 +83,10 @@ def test_silence_is_minus_inf():
     assert _pydub2.loudness(raw, 44100, 2, 2) == -math.inf
 
 
+def test_empty_is_minus_inf():
+    assert pydub2.AudioSegment.empty().loudness() == -math.inf
+
+
 def test_short_is_minus_inf():
     raw = sine(0.5, 44100, 1, 2, secs=0.3)
     assert _pydub2.loudness(raw, 44100, 1, 2) == -math.inf
@@ -114,6 +121,24 @@ def test_24_bit_matches_ffmpeg(tmp_path):
     assert abs(_pydub2.loudness(raw, 48000, 2, 3) - ffmpeg_lufs(tmp_path, raw, 48000, 2, 3)) < 0.1
 
 
+@needs_ffmpeg
+@pytest.mark.parametrize("channels", [7, 8])
+def test_every_channel_of_7_1_counts(tmp_path, channels):
+    one = array.array("h", sine(0.3, 48000, 1, 2))
+    for c in (4, 5, 6, 7)[:channels - 4]:
+        pcm = array.array("h", bytes(len(one) * 2 * channels))
+        pcm[c::channels] = one
+        assert abs(_pydub2.loudness(pcm.tobytes(), 48000, channels, 2)
+                   - ffmpeg_lufs(tmp_path, pcm.tobytes(), 48000, channels, 2)) < 0.1
+
+
 def test_24_bit_negative_samples():
     raw = to24(struct.pack("<i", -2 ** 31) * 48000)
     assert _pydub2.loudness(raw, 48000, 1, 3) == _pydub2.loudness(struct.pack("<i", -2 ** 31) * 48000, 48000, 1, 4)
+
+
+@pytest.mark.parametrize("rate", [100, 1000, 2000, 3000])
+def test_a_low_rate_measures_like_a_high_one(rate):
+    # 100 Hz gave 368 LUFS, and normalize(target_lufs=-20) then made it silent
+    low, high = (_pydub2.loudness(sine(0.25, r, 1, 2, 5, 40), r, 1, 2) for r in (rate, 48000))
+    assert abs(low - high) < 0.5

@@ -81,7 +81,15 @@ def test_threshold_changes_the_ranges():
     low = _pydub2.detect_speech(data, rate, 1, 2, 0.1, 250, 100)
     high = _pydub2.detect_speech(data, rate, 1, 2, 0.99, 250, 100)
     assert len(low) == len(high) == 1
-    assert low[0][0] <= high[0][0] and low[0][1] > high[0][1] + 1000
+    assert low[0][0] <= high[0][0] and low[0][1] > high[0][1]
+
+
+def test_speech_ends_at_a_low_threshold():
+    # at 0.15 and below nothing ended it, so one range ran to the end of the audio
+    x = np.concatenate([np.zeros(rate * 2), talk(2), np.zeros(rate * 8)])
+    data = (x * 32767).astype("<i2").tobytes()
+    for threshold in (0.05, 0.1, 0.15):
+        assert _pydub2.detect_speech(data, rate, 1, 2, threshold, 250, 100)[-1][1] < 6000
 
 
 def test_min_speech_len():
@@ -96,3 +104,35 @@ def test_min_silence_len_joins_bursts():
     data = (x * 32767).astype("<i2").tobytes()
     assert len(_pydub2.detect_speech(data, rate, 1, 2, 0.5, 250, 100)) == 2
     assert _pydub2.detect_speech(data, rate, 1, 2, 0.5, 250, 400) == [[992, 4352]]
+
+
+def test_stream_gives_the_ranges_of_the_whole():
+    import pytest
+    from pydub2 import AudioSegment, silence
+    x = np.concatenate([np.zeros(rate), talk(3), np.zeros(rate // 2), talk(2), np.zeros(rate)])
+    seg = AudioSegment((x * 32767).astype("<i2").tobytes(), sample_width=2, frame_rate=rate, channels=1)
+    for s in (seg, seg.set_frame_rate(44100).set_channels(2), seg.set_frame_rate(8000).set_sample_width(4)):
+        whole = silence.detect_speech(s)
+        assert len(whole) == 2
+        for ms in (7, 333, 1000, 60000):
+            assert silence.detect_speech(s[i:i + ms] for i in range(0, len(s), ms)) == whole
+    assert silence.detect_speech(iter([])) == []
+    with pytest.raises(ValueError, match="differ"):
+        silence.detect_speech([seg, seg.set_frame_rate(8000)])
+
+
+def test_no_audio():
+    from pydub2 import AudioSegment, silence
+    seg = AudioSegment((talk(2) * 32767).astype("<i2").tobytes(), sample_width=2, frame_rate=rate, channels=1)
+    empty = AudioSegment.empty()
+    assert silence.detect_speech(empty) == silence.split_on_speech(empty) == silence.split_on_speech(empty, max_len=1000) == []
+    assert silence.detect_speech([empty, seg, empty]) == silence.detect_speech(seg) != []
+
+
+def test_split_on_speech_refuses_the_pieces_of_a_stream():
+    import pytest
+    from pydub2 import AudioSegment, silence
+    seg = AudioSegment.silent(1000)
+    for pieces in ([seg, seg], iter([seg]), "a.wav"):
+        with pytest.raises(TypeError, match="takes an AudioSegment"):
+            silence.split_on_speech(pieces)

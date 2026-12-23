@@ -14,7 +14,7 @@ import pytest
 
 import pydub2
 from pydub2 import AudioSegment, _ffmpeg, _mp3, utils
-from pydub2.__main__ import FFMPEG_FIX, check_file, main, scan
+from pydub2.__main__ import FFMPEG_FIX, check_file, look, main, scan
 from pydub2.exceptions import CouldntDecodeError
 from pydub2.generators import Sine
 
@@ -42,7 +42,8 @@ def test_report(capsys):
     assert out.startswith("pydub2 " + pydub2.__version__)
     code, out = run(capsys, "--json")
     r = json.loads(out)
-    assert r["ok"] and r["read_natively"] == ["wav", "flac", "ogg", "opus", "mp3", "aiff", "webm"] and r["strict"] is False
+    assert r["ok"] and r["read_natively"][:7] == ["wav", "flac", "ogg", "opus", "mp3", "aiff", "webm"] and r["strict"] is False
+    assert ("m4a" in r["read_natively"]) == (sys.platform in ("darwin", "win32"))
     assert {"aiff", "webm"} <= set(r["write_natively"])
     assert r["pydub"]["resolves_to"] in (None, "pydub", "pydub2")
 
@@ -53,7 +54,7 @@ def test_report_without_ffmpeg(capsys, noffmpeg, monkeypatch):
     assert code == 0 and r["ffmpeg"] is None
     assert 'pip install "pydub2[ffmpeg]"' in [f["run"] for f in r["fixes"]]
     code, out = run(capsys)
-    assert "ffmpeg: none found" in out and 'missing, m4a, aac, wma and video files: pip install "pydub2[ffmpeg]"' in out
+    assert "ffmpeg: none found" in out and ('missing, %s and video files: pip install "pydub2[ffmpeg]"' % ("HE-AAC, wma" if sys.platform in ("darwin", "win32") else "m4a, aac, wma")) in out
     monkeypatch.setattr(pydub2, "strict", True)
     code, out = run(capsys, "--json")
     assert code == 1 and json.loads(out)["strict"] is True
@@ -70,6 +71,19 @@ def test_report_old_ffmpeg(capsys, tmp_path, monkeypatch):
     r = json.loads(out)
     assert code == 1 and r["ffmpeg"]["version"] == "2.8.1" and not r["ffmpeg"]["ok"]
     assert r["ffmpeg"]["from"] == "AudioSegment.converter"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="shell scripts")
+@pytest.mark.parametrize("name", ["ffmpeg", "ffprobe"])
+def test_report_ffmpeg_that_does_not_start(capsys, noffmpeg, tmp_path, name):
+    # a missing library was called too old, and for ffprobe the report said ok
+    for exe, text in (("ffmpeg", "echo 'ffmpeg version 9.1 Copyright'"), ("ffprobe", "echo 'ffprobe version 9.1 Copyright'"),
+                      (name, "echo 'error while loading shared libraries: libavdevice.so.58' >&2; exit 127")):
+        (tmp_path / exe).write_text("#!/bin/sh\n" + text + "\n")
+        (tmp_path / exe).chmod(0o755)
+    code, out = run(capsys)
+    assert code == 1 and "too old" not in out and "is older than" not in out
+    assert name + " does not run (error while loading shared libraries: libavdevice.so.58): install ffmpeg again" in out
 
 
 def test_files(capsys, tmp_path):
@@ -120,7 +134,7 @@ def test_error_attributes(tmp_path, monkeypatch):
     playlist.write_text("#EXTM3U\nhttp://example.com/a.mp3\n")
     with pytest.raises(CouldntDecodeError) as e:
         AudioSegment.from_file(str(playlist))
-    assert str(e.value) == "cant decode this file"
+    assert str(e.value) == "cant decode this file: a playlist (hls, dash or concat) is refused"
     assert (e.value.format, e.value.reason, e.value.hint) == ("playlist", "playlist_refused", None)
     good = tone(tmp_path / "a.flac")
     monkeypatch.setattr(pydub2, "max_duration", 0.5)
@@ -189,9 +203,11 @@ def test_scan(capsys, tmp_path):
     got = {(f["line"], f["kind"]) for f in r["findings"]}
     assert {(1, "import"), (2, "import"), (3, "import"), (3, "note"), (4, "note"), (6, "note"), (7, "change"),
             (8, "note"), (10, "ffmpeg"), (11, "strict"), (12, "strict"), (13, "ffmpeg"), (13, "strict"),
-            (14, "change"), (15, "note"), (18, "change"), (20, "change")} <= got
+            (14, "change"), (15, "note"), (20, "change")} <= got
+    # pydub2's ValueError is an audioop.error too, so the except is fine
+    assert (18, "change") not in got
     assert all(f["file"].endswith("app.py") for f in r["findings"])
-    assert r["need_change"] == r["imports"] + 4 and r["imports"] == 3
+    assert r["need_change"] == r["imports"] + 3 and r["imports"] == 3
     code, out = run(capsys, "--scan", str(tmp_path))
     assert code == 0 and "app.py:7: AudioSegment.ffprobe does nothing" in out
     assert out.splitlines()[-3] == "1 of 4 python files use pydub, 2 could not be read and are not counted"
@@ -376,16 +392,17 @@ def test_format_of_files_only_ffmpeg_reads(tmp_path):
     names = ["ac3", "au", "caf", "w64", "wv", "mp2"]
     for n in names:
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=0.5", str(tmp_path / ("a." + n))], check=True)
-    # a wav behind an id3 tag, and an mp2 named mp3
-    id3 = tmp_path / "id3.mp3"
-    id3.write_bytes(b"ID3\4\0\0\0\0\0\x0a" + b"\0" * 10 + tone(tmp_path / "t.wav", "wav").read_bytes())
+    # an mp2 named mp3
     mp2 = tmp_path / "mp2.mp3"
     mp2.write_bytes((tmp_path / "a.mp2").read_bytes())
-    # newer ffmpeg builds (macOS) cannot read a wav behind an id3 tag, then there is nothing for doctor to report
-    id3_ok = subprocess.run(["ffmpeg", "-v", "error", "-i", str(id3), "-f", "null", "-"]).returncode == 0
-    files = [str(tmp_path / ("a." + n)) for n in names] + ([str(id3)] if id3_ok else []) + [str(mp2)]
+    files = [str(tmp_path / ("a." + n)) for n in names] + [str(mp2)]
     rs = json.loads(cli("--json", *files).stdout)
-    assert [(r["format"], r["how"]) for r in rs] == [(n, "through ffmpeg") for n in names + ["wav"] * id3_ok + ["mp2"]]
+    assert [(r["format"], r["how"]) for r in rs] == [(n, "through ffmpeg") for n in names + ["mp2"]]
+    # a wav behind an id3 tag is read here
+    id3 = tmp_path / "id3.mp3"
+    id3.write_bytes(b"ID3\4\0\0\0\0\0\x0a" + b"\0" * 10 + tone(tmp_path / "t.wav", "wav").read_bytes())
+    r = check_file(str(id3))
+    assert (r["format"], r["how"]) == ("wav", "natively")
     unknown = tmp_path / "x.bin"
     unknown.write_bytes(b"\x01\x02" * 100)
     r = check_file(str(unknown))
@@ -580,7 +597,9 @@ def needs_ffmpeg_files(tmp_path):
     ogg_flac = b"OggS\0\2" + bytes(20) + b"\1\x33\x7fFLAC\1\0\0\1fLaC" + bytes(38)
     return {"mulaw.wav": wav_head(7, 8000) + b"\x55" * 8000, "alaw.wav": wav_head(6, 8000) + b"\x55" * 8000,
             "adpcm.wav": adpcm, "m4a.mp3": b"\0\0\0\x18ftypM4A \0\0\0\0M4A isom" + b"\0" * 100,
-            "chained.ogg": one * 2, "chained.opus": stereo + mono, "flac.ogg": ogg_flac}
+            "chained.ogg": one * 2, "chained.opus": stereo + mono, "flac.ogg": ogg_flac,
+            # 44.1 and then 48 kHz
+            "rate.mp3": (b"\xff\xfb\x90\0" + bytes(413)) * 10 + (b"\xff\xfb\x94\0" + bytes(380)) * 10}
 
 
 def broken_files(tmp_path):
@@ -610,6 +629,9 @@ def test_load_without_ffmpeg_says_the_file_needs_it(noffmpeg, tmp_path, kind):
             loads(kind, path)
         assert isinstance(e.value, FileNotFoundError), name
         assert (e.value.reason, e.value.hint) == ("needs_ffmpeg", FFMPEG_FIX), name
+        if name not in ("m4a.mp3", "chained.opus"):  # the opus only fails when the stream gets to the second part
+            with pytest.raises(CouldntDecodeError, match="^cant read this file, from_file can with ffmpeg$"):
+                AudioSegment.stream(str(path) if kind == "path" else io.BytesIO(data))
 
 
 @pytest.mark.parametrize("kind", ["path", "file", "bytes"])
@@ -620,10 +642,17 @@ def test_load_without_ffmpeg_of_a_broken_file(noffmpeg, tmp_path, kind):
     for name, data in files.items():
         path = tmp_path / name
         path.write_bytes(data)
-        with pytest.raises(CouldntDecodeError, match="^cant read this file$") as e:
+        with pytest.raises(CouldntDecodeError, match="^cant read this file%s$" % ("" if data else ". there is nothing in it")) as e:
             loads(kind, path)
         assert not isinstance(e.value, FileNotFoundError), name
         assert (e.value.reason, e.value.hint) == ("cant_decode", None), name
     # with no name only the format says what it is
     with pytest.raises(CouldntDecodeError, match="^cant read this file$"):
         AudioSegment.from_file(io.BytesIO(b"\x01" * 500), "wav")
+
+
+def test_scan_knows_the_codecs_that_need_no_ffmpeg():
+    codec = lambda code: [f["text"] for f in look(ast.parse(code))[1] if f["text"].startswith("codec")]
+    assert codec('s.export("a.ogg", format="ogg", codec="libvorbis")') == []
+    assert codec('s.export("a.wav", codec="pcm_s24le")') == []
+    assert codec('s.export("a.ogg", format="ogg", codec="libopus")') == ["codec goes to ffmpeg, so ffmpeg must be installed"]

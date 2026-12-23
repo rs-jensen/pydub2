@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import os
+import platform
 import random
 import re
 import shutil
@@ -9,7 +10,6 @@ import struct
 import subprocess
 import sys
 import time
-import tracemalloc
 import zlib
 
 import pytest
@@ -74,6 +74,10 @@ def where(info):
 
 def masked(tags):
     return [[(k, "x" if k == "encoder" else v) for k, v in part] for part in tags]
+
+
+# the armv7 wheels are tested in qemu, many times slower than the machine under it
+SLOW = 20 if platform.machine().startswith("armv7") else 1
 
 
 def no_ffprobe(monkeypatch):
@@ -419,8 +423,8 @@ def test_id3_of_ffmpeg(tmp_path, monkeypatch, name, version, v1):
         pytest.skip(CANT)
     args = [x for k, v in sets[name].items() for x in ("-metadata", "%s=%s" % (k, v))]
     p = str(tmp_path / "a.mp3")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", *args, "-id3v2_version", version,
-                    "-write_id3v1", v1, p], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", "-ac", "2", *args, "-id3v2_version",
+                    version, "-write_id3v1", v1, p], check=True)  # of a stereo file ffprobe gives the encoder too
     same_as_ffprobe(p, monkeypatch)
 
 
@@ -581,7 +585,8 @@ def test_inflating_that_fails_is_paid_for():
     base = time.perf_counter() - t
     t = time.perf_counter()
     id3_of(id3_tag([frame] * 4000)[:12 << 20])
-    assert time.perf_counter() - t < 20 * base + 0.5
+    # under qemu a failing inflate costs far more than one that works
+    assert time.perf_counter() - t < (100 if SLOW > 1 else 20) * base + 0.5
     assert id3_of(short) == {}
 
 
@@ -680,12 +685,7 @@ def test_id3_chunks_share_one_budget_for_inflating(tmp_path, monkeypatch, fmt):
     p = tmp_path / ("a." + fmt)
     p.write_bytes(with_chunks(fmt, b"".join(chunk_of(fmt, squeezed(n, b"k%d" % i)) for i in range(30))))
     assert p.stat().st_size < 1 << 20
-    tracemalloc.start()
-    try:
-        tags = utils2.mediainfo(str(p))["TAG"]
-        peak = tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
+    tags, peak = peak_of(p)
     # the first tag fits the text budget of the file, the next ones find too little left
     assert list(tags) == ["k0"] and len(tags["k0"]) == n
     assert peak < 80 << 20
@@ -701,7 +701,7 @@ def test_id3_chunks_stop_at_the_tag_cap(tmp_path, monkeypatch, fmt):
     tags = utils2.mediainfo(str(p))["TAG"]
     assert len(tags) == utils2.MAX_FRAMES <= utils2.MAX_TAGS
     assert list(tags) == ["k%d" % i for i in range(len(tags))]
-    assert time.perf_counter() - t < 5
+    assert time.perf_counter() - t < 5 * SLOW
 
 
 @pytest.mark.parametrize("fmt", ["wav", "aiff"])
@@ -713,7 +713,7 @@ def test_id3_chunk_that_claims_too_much(tmp_path, monkeypatch, fmt):
     p.write_bytes(with_chunks(fmt, chunk_of(fmt, claim)))
     t = time.perf_counter()
     info = utils2.mediainfo(str(p))
-    assert time.perf_counter() - t < 5
+    assert time.perf_counter() - t < 5 * SLOW
     # ffmpeg refuses an aiff like this, the audio loads here and the chunk gives no tags. wav reads on to the end of the file
     assert info.get("TAG", {}) == ({"title": "t"} if fmt == "wav" else {})
     assert len(AudioSegment.from_file(str(p)).raw_data) == len(raw())
@@ -752,7 +752,7 @@ def test_id3_chunks_that_chain_are_read_once(tmp_path, monkeypatch, fmt):
     p = tmp_path / ("a." + fmt)
     p.write_bytes(with_chunks(fmt, chunk * 4000))
     info, took = timed(p)
-    assert took < 4 and len(AudioSegment.from_file(str(p)).raw_data) == len(raw())
+    assert took < 4 * SLOW and len(AudioSegment.from_file(str(p)).raw_data) == len(raw())
 
 
 @pytest.mark.parametrize("fmt", ["wav", "aiff"])
@@ -767,7 +767,7 @@ def test_many_id3_chunks_cost_the_same_with_many_tags_before(tmp_path, monkeypat
     p = tmp_path / ("a." + fmt)
     p.write_bytes(with_chunks(fmt, info + chunk * 400 + last))
     tags, took = timed(p)
-    assert took < 4 and tags["TAG"]["k"] == "v" and len(tags["TAG"]) == (60001 if fmt == "wav" else 1)
+    assert took < 4 * SLOW and tags["TAG"]["k"] == "v" and len(tags["TAG"]) == (60001 if fmt == "wav" else 1)
 
 
 def priv_frame(n):
@@ -777,12 +777,15 @@ def priv_frame(n):
 
 
 def peak_of(path):
-    tracemalloc.start()
-    try:
-        tags = utils2.mediainfo(str(path)).get("TAG", {})
-        return tags, tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
+    # in a process of its own without ffprobe: tracemalloc counts every thread, and under qemu a thread left from
+    # another test can still be allocating
+    code = ("import json, os, tracemalloc\nimport pydub2.utils as u\nw = u.which\n"
+            "u.which = lambda p: None if os.path.basename(p) in ('ffprobe', 'avprobe') else w(p)\n"
+            "tracemalloc.start()\ntags = u.mediainfo(%r).get('TAG', {})\n"
+            "print(json.dumps([tags, tracemalloc.get_traced_memory()[1]]))" % str(path))
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
 
 
 def test_a_big_priv_frame_is_not_made_four_times_as_big_in_a_wav(tmp_path, monkeypatch):

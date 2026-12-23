@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "third_party/ebur128.h"
@@ -14,6 +15,15 @@ double loudness(const Audio &a, const Cancel &cancel) {
     if (a.width < 1 || a.width > 4) {
         throw std::invalid_argument("bad sample width");
     }
+    // a filter of the measure sits at 1682 Hz and grows without end at a rate under twice that
+    if (a.rate < 3364) {
+        std::string pcm;
+        resample_each(a, 8000, cancel, [&](std::string_view piece) { pcm.append(piece); });
+        Audio up = a;
+        up.data = pcm;
+        up.rate = 8000;
+        return loudness(up, cancel);
+    }
     // the library writes its constants at every init, so the first one runs alone
     static std::once_flag once;
     std::call_once(once, [] {
@@ -23,6 +33,12 @@ double loudness(const Audio &a, const Cancel &cancel) {
     ebur128_state *st = ebur128_init((unsigned)a.channels, (unsigned long)a.rate, EBUR128_MODE_I);
     if (!st) {
         throw std::runtime_error("cant measure loudness");
+    }
+    // the library leaves out what is past 5.1, in 7.1 that is a pair of surround channels
+    if (a.channels == 7 || a.channels == 8) {
+        for (unsigned c = 6; c < a.channels; c++) {
+            ebur128_set_channel(st, c, EBUR128_LEFT_SURROUND);
+        }
     }
     size_t frames = a.data.size() / (a.width * a.channels);
     int err = 0;

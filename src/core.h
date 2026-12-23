@@ -55,8 +55,8 @@ typedef std::vector<std::pair<std::string, std::string>> Tags; // vorbis comment
 // the long loops call this every so often, it throws to stop the work
 typedef std::function<void()> Cancel;
 
-// the result goes into memory the caller hands out, n bytes, so nothing is copied again
-typedef std::function<char *(size_t)> Alloc;
+// the result goes into memory the caller hands out, n bytes, so nothing is copied again. More than 32 bit memory has throws
+typedef std::function<char *(uint64_t)> Alloc;
 
 // decode.cpp
 // wav, aiff, flac, mp3, ogg vorbis, opus and opus in webm, a piece at a time. open throws std::runtime_error on anything else
@@ -86,10 +86,36 @@ std::string wav_head(const Audio &a);
 void encode(const Audio &a, const std::string &format, int bitrate, const Tags &tags, const Cancel &cancel,
             const Alloc &alloc, const Alloc &piece = Alloc());
 
+// flac, ogg or opus written a piece at a time. The file is the same however the audio is cut up
+struct Encoder {
+    virtual ~Encoder() {}
+    void write(std::string_view data, const Cancel &cancel); // whole frames
+    void finish();
+    virtual std::string take(); // the bytes that are ready since the last call
+    virtual std::string head() { return ""; } // after finish, what the start of the file has to be replaced with
+    virtual void whole(const Alloc &alloc, const Alloc &piece); // the file at once, when take was never called
+
+protected:
+    explicit Encoder(const Audio &in) : a(in) { a.data = {}; }
+    virtual void frames(std::string_view data) = 0; // starts with step frames, or is the shorter last piece
+    virtual void end() = 0;
+    Audio a;
+    size_t step = 1;
+    std::string out;
+
+private:
+    std::string rest;
+    bool done = false;
+};
+// a.data is only looked at for its length, which may be 0
+std::unique_ptr<Encoder> encoder(const Audio &a, const std::string &format, int bitrate, const Tags &tags);
+
 // pcm.cpp
 // these do the same math as the old audioop module so the numbers match pydub
 // fused is audioops fused multiply add in the sum of squares, only the arm64 builds have it
 double sumsq(std::string_view data, size_t width, bool fused);
+// the exact sum of squares in 128 bits, h and l
+void squares(std::string_view data, size_t width, uint64_t &h, uint64_t &l);
 long long rms(std::string_view data, size_t width, bool fused);
 long long max(std::string_view data, size_t width);
 void mul(std::string_view data, size_t width, double factor, const Alloc &alloc);
@@ -102,6 +128,9 @@ void mix(std::string_view head, std::string_view tail, std::string_view over, si
 bool fade(std::string_view before, std::optional<double> before_gain, std::string_view data, size_t width, size_t channels,
           double per_ms, long long start, long long count, double from_power, double step, std::string_view after,
           std::optional<double> after_gain, const Alloc &alloc);
+// one gain step per frame, for count frames from frame start on
+void fade_frames(std::string_view data, size_t width, size_t channels, double start, long long count, double from_power,
+                 double step, const Alloc &alloc);
 // 24 bit samples in 4 bytes, the way AudioSegment keeps them: the top three bytes of the 32 bit sample, then a padding byte in front
 void widen24(std::string_view data, size_t width, const Alloc &alloc);
 // samples index, index + channels, index + 2 * channels and so on, the way a python array slices them
@@ -113,6 +142,11 @@ void tostereo(std::string_view data, size_t width, double lfac, double rfac, con
 // pydubs set_channels(1) from 3 or more channels: each channel floor divided by the count, added up in the sample type
 // throws std::overflow_error where the python array would
 void downmix(std::string_view data, size_t width, size_t channels, const Alloc &alloc);
+// a and b of the same length as one, a goes out along a cosine and b in along a sine, so the power stays even
+void crossfade(std::string_view a, std::string_view b, size_t width, size_t channels, const Alloc &alloc);
+// a second order filter on each channel, a0 is 1
+void biquad(std::string_view data, size_t width, size_t channels, const std::vector<double> &b, const std::vector<double> &a,
+            const Alloc &alloc);
 void reverse(std::string_view data, size_t width, const Alloc &alloc);
 // the mean of every step-th sample from first, floored. step 1 is all of them
 int avg(std::string_view data, size_t width, size_t step = 1, size_t first = 0);
@@ -131,6 +165,9 @@ void ratecv(std::string_view data, size_t width, size_t channels, int inrate, in
 // same walk as pydub.silence.detect_silence, thresh is in dBFS
 Ranges detect_silence(const Audio &a, int min_silence_len, double silence_thresh, int seek_step, bool fused, const Cancel &cancel);
 
+// the ms from first to last with the least power in the window ms around it, the middle of the longest stretch when many tie
+long long quietest(const Audio &a, long long first, long long last, long long window, const Cancel &cancel);
+
 // resample.cpp
 void resample(const Audio &a, int new_rate, const Cancel &cancel, const Alloc &alloc);
 // the same result, handed over in pieces that are only good until the call returns
@@ -148,5 +185,14 @@ double loudness(const Audio &a, const Cancel &cancel);
 // vad.cpp
 // silero vad. ranges where somebody is talking
 Ranges detect_speech(const Audio &a, double threshold, int min_speech_ms, int min_silence_ms, const Cancel &cancel);
+// the same a piece at a time: the mixdown is resampled to 16 khz as it comes, only the probabilities are kept
+struct SpeechState;
+struct Speech {
+    std::unique_ptr<SpeechState> s;
+    Speech(int rate, size_t channels, size_t width);
+    ~Speech();
+    void feed(std::string_view pcm, const Cancel &cancel); // whole frames
+    Ranges finish(double threshold, int min_speech_ms, int min_silence_ms, const Cancel &cancel);
+};
 
 } // namespace pydub2

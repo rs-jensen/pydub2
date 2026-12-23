@@ -2,9 +2,11 @@ import array
 import fractions
 import gc
 import io
+import math
 import os
 import pathlib
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -14,9 +16,7 @@ import pytest
 from pydub2 import AudioSegment
 from pydub2.exceptions import CouldntDecodeError
 
-ff = "/opt/homebrew/bin/ffmpeg"
-if not os.path.exists(ff):
-    ff = "ffmpeg"
+ff = shutil.which("ffmpeg") or "ffmpeg"
 try:
     subprocess.run([ff, "-version"], capture_output=True, check=True)
 except (OSError, subprocess.CalledProcessError):
@@ -215,3 +215,66 @@ def test_tiny_chunks_end_where_from_file_does(chunk_ms):
     got = list(AudioSegment.stream(io.BytesIO(data), chunk_ms=chunk_ms, start_second=0))
     assert b"".join(c.raw_data for c in got) == want.raw_data
     assert {c.frame_count() for c in got[:-1]} == {int(chunk_ms * 44.1)}
+
+
+@pytest.mark.parametrize("rate", [768000, 1000001])
+def test_a_wav_at_a_high_rate(tmp_path, rate):
+    seg = AudioSegment(bytes(range(200)) * 40, sample_width=2, channels=1, frame_rate=rate)
+    seg.export(tmp_path / "a.wav", format="wav").close()
+    assert b"".join(c.raw_data for c in AudioSegment.stream(tmp_path / "a.wav", chunk_ms=1)) == seg.raw_data
+    assert AudioSegment.from_file(tmp_path / "a.wav") == seg
+
+
+def test_a_duration_that_ends_in_a_short_block(files):
+    # up to a ms too much came out when the last block was shorter than what is cut from the end
+    for d in (0.29046464, 0.27001, 0.4007):
+        want = AudioSegment.from_file(files["flac"], duration=d).raw_data
+        for ms in (1, 3, 7, 50):
+            assert b"".join(c.raw_data for c in AudioSegment.stream(files["flac"], ms, duration=d)) == want, (d, ms)
+
+
+def seg_with_a_sweep(seconds):
+    # no two places in it sound the same
+    t = [int(12000 * math.sin(i * i / 9e6)) for i in range(22050 * seconds)]
+    return AudioSegment(array.array("h", t), sample_width=2, frame_rate=22050, channels=1)
+
+
+def ogg_pages(data):
+    at = [m.start() for m in re.finditer(b"OggS\0", data)]
+    return [data[a:b] for a, b in zip(at, at[1:] + [len(data)])]
+
+
+def odd_file(kind):
+    seg = seg_with_a_sweep(20)
+    if kind == "radio ogg":
+        # recorded from the middle of a radio stream, the times in it do not start at 0
+        pages = ogg_pages(seg.export(format="ogg").read())
+        return b"".join(pages[:2] + pages[7:])
+    data = seg.export(format="flac").read()
+    if kind == "joined flac":
+        return data + (seg[:3000] - 6).export(format="flac").read()
+    # the first frames are gone and the header still has the length of the whole
+    return data[:42] + data[data.index(b"\xff\xf8", len(data) // 8):]
+
+
+@pytest.mark.parametrize("kind", ["radio ogg", "joined flac", "late flac"])
+def test_start_second_counts_from_the_start_of_the_file(kind):
+    # all three gave another place, the joined flac for a start in its second half
+    data = odd_file(kind)
+    whole = b"".join(c.raw_data for c in AudioSegment.stream(io.BytesIO(data)))
+    width = 4 if kind == "radio ogg" else 2
+    for at in (3, 8, 12) if kind != "joined flac" else (3, 21):
+        got = b"".join(c.raw_data for c in AudioSegment.stream(io.BytesIO(data), start_second=at, duration=1))
+        want = whole[at * 22050 * width:(at + 1) * 22050 * width]
+        assert len(got) == len(want) == 22050 * width
+        code = "i" if width == 4 else "h"
+        assert max(abs(a - b) for a, b in zip(array.array(code, got), array.array(code, want))) < 9
+
+
+def test_opus_from_the_end_on_is_empty(tmp_path):
+    # a seek to exactly the end, two seconds in front of start_second, was taken for damage
+    path = str(tmp_path / "a.opus")
+    AudioSegment.silent(3000, frame_rate=48000).export(path, format="opus").close()
+    length = AudioSegment.from_file(path).frame_count() / 48000
+    for second in (length, length + 1, length + 2, length + 3):
+        assert sum(len(x) for x in AudioSegment.stream(path, start_second=second)) == 0

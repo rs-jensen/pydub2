@@ -4,7 +4,7 @@ pydub2 is MIT. The Python layer is a port of pydub (MIT, licenses/pydub.txt). Th
 
 ## What is bundled
 
-The C++ extension has the libraries listed in [THIRD_PARTY.md](../THIRD_PARTY.md) built in. All of them are MIT, BSD, public domain or MIT-0. The text of each license is in `licenses/` in the source tree and in `*.dist-info/licenses/licenses` of an installed wheel.
+The C++ extension has the libraries listed in [THIRD_PARTY.md](https://github.com/rs-jensen/pydub2/blob/main/THIRD_PARTY.md) built in. All of them are MIT, BSD, public domain or MIT-0. The text of each license is in `licenses/` in the source tree and in `*.dist-info/licenses/licenses` of an installed wheel.
 
 Only the libFLAC library is built from the FLAC source. The flac and metaflac programs and the replaygain code, which are GPL or LGPL, are not built and not in the wheel.
 
@@ -20,7 +20,7 @@ No audio from pydub's repository is kept. `tests/pydub_suite/conftest.py` makes 
 
 mp3 reading is built in (minimp3 through dr_mp3). mp3 writing uses LAME 3.100 (LGPL-2.0-or-later), which is not in this package. It is in the separate package `pydub2-mp3`, installed with `pip install "pydub2[mp3]"`. LAME is built from the release tarball (sha256 `ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e`) with one patch, `mp3/lame_patch.cmake`, and `mp3/CMakeLists.txt` as its own shared library, which pydub2 loads with ctypes. Anyone can replace it with their own build. The `LICENSE` of that package has the full LGPL text, the source and how to replace the library.
 
-aac, m4a, wma and video files are not bundled. They go to ffmpeg, which you install yourself or get with `pip install "pydub2[ffmpeg]"`. That extra only declares a dependency on `imageio-ffmpeg` (BSD-2-Clause). pydub2 finds the ffmpeg executable it ships and runs it as a separate program. The binary has its own license, the GPL for the builds `imageio-ffmpeg` carries today, and that is between you and its authors.
+No decoder or encoder for aac, m4a, wma or video is bundled. macOS and Windows read AAC (and macOS ALAC) with their own decoders. The rest goes to ffmpeg, which you install yourself or get with `pip install "pydub2[ffmpeg]"`. That extra only declares a dependency on `imageio-ffmpeg` (BSD-2-Clause). pydub2 finds the ffmpeg executable it ships and runs it as a separate program. The binary has its own license, the GPL for the builds `imageio-ffmpeg` carries today, and that is between you and its authors.
 
 ## The name
 

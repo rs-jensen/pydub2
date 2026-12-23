@@ -66,8 +66,7 @@ def test_mul_of_a_long_buffer_like_audioop(width):
 
 @pytest.mark.parametrize("width", [1, 2])
 @pytest.mark.parametrize("factor", [float("nan"), float("inf"), float("-inf")])
-def test_mul_of_a_long_buffer_fails_where_a_product_is_not_a_number(width, factor):
-    # zero times infinity is not a number, so the buffer fails if and only if it has a zero in it
+def test_mul_of_a_long_buffer_with_a_factor_that_is_not_finite(width, factor):
     lo, hi = LIMITS[width]
     rnd = random.Random(0)
     nonzero = [v for v in range(lo, hi + 1, 3) if v]
@@ -78,8 +77,14 @@ def test_mul_of_a_long_buffer_fails_where_a_product_is_not_a_number(width, facto
     else:
         with pytest.raises(ValueError):
             core.mul(buf, width, factor)
-    with pytest.raises(ValueError):
-        core.mul(pack(width, vals[:70000] + [0] + vals[70000:]), width, factor)
+    # zero times infinity is undefined in audioop, silence stays silence here
+    zero = pack(width, vals[:70000] + [0] + vals[70000:])
+    if factor == factor:
+        out = core.mul(buf, width, factor)
+        assert core.mul(zero, width, factor) == out[:70000 * width] + bytes(width) + out[70000 * width:]
+    else:
+        with pytest.raises(ValueError):
+            core.mul(zero, width, factor)
 
 
 @pytest.mark.parametrize("width", WIDTHS)
@@ -138,6 +143,7 @@ def fastest(*calls, rounds=9):
 # audioop for mul, 10.8 for reverse, 5.4 for lin2lin, 3.2 for tomono, 2.9 for tostereo, 3.9 for rms and 7.0 for max on x86 Linux,
 # now 0.25, 0.46, 0.27, 0.68, 0.78, 0.41 and 0.51
 @pytest.mark.skipif(any(k in os.environ for k in ("ASAN_OPTIONS", "UBSAN_OPTIONS", "TSAN_OPTIONS")), reason="runs under a sanitizer")
+@pytest.mark.skipif(sys.maxsize < 2 ** 32, reason="the 32 bit compilers vectorize less, lin2lin takes up to three times audioop's time there")
 def test_sample_loops_take_no_more_than_audioop():
     buf = random.Random(1).randbytes(5_000_000)
     for name, args in (("mul", (0.7,)), ("reverse", ()), ("lin2lin", (4,)), ("tomono", (0.5, 0.5)), ("tostereo", (1, 1)), ("rms", ()),
@@ -289,3 +295,11 @@ def test_no_channels(channels, data):
                  lambda: core.compress(data, 2, channels, 1000.0, 2.0, 10.0, 10.0, 100)):
         with pytest.raises(ValueError):
             call()
+
+
+@pytest.mark.skipif(sys.maxsize > 2 ** 32, reason="64 bit memory has room for it")
+@pytest.mark.parametrize("call", [lambda d: core.widen24(d, 1), lambda d: core.lin2lin(d, 1, 4), lambda d: core.lin2lin(d, 1, 2)])
+def test_a_result_over_32_bits_is_a_memory_error(call):
+    # the size wrapped to 4 KB and the samples were written past it
+    with pytest.raises(MemoryError):
+        call(bytes(2 ** 30 + 1024))

@@ -2,39 +2,47 @@
 
 I wrote pydub2 to replace pydub. This page puts it next to the libraries people use for the same jobs, and says where each of them is the better pick.
 
-I checked everything on 2026-11-16. Versions and dates come from PyPI that day. For the format and Python rows I installed the wheels from PyPI on macOS arm64 with Python 3.14, took ffmpeg off `PATH`, and tried to read and write a three second file in each format. I did not install torchcodec, librosa or audioread, so their cells come from their READMEs, changelogs and PyPI metadata. Links are at the end.
+I checked versions, dates and what each library does on 2026-12-21. Versions and dates come from PyPI that day. The timings and memory numbers further down are older, each with its date and version.
+
+For the format rows I installed the wheels from PyPI on macOS arm64 with Python 3.14, took ffmpeg off `PATH`, and tried to read and write a three second file in each format. I did not install torchcodec, librosa or audioread, so their cells come from their READMEs, changelogs and PyPI metadata. The pydub2 column is pydub2 0.3, which is not on PyPI yet. Links are at the end.
 
 ## The facts
 
-| | pydub2 | pydub 0.25.1 | pydub-lts | pydub-ng | soundfile | PyAV | pyminiaudio | pedalboard | torchcodec | librosa | audioread |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| License | MIT | MIT | MIT | MIT | BSD-3 (libsndfile inside is LGPL) | BSD-3 (FFmpeg inside has its own license) | MIT | GPLv3 | BSD-3 | ISC | MIT |
-| Latest release | 0.1.0 | 0.25.1, 2021-03-10 | 0.26.0.post5, 2026-11-15 | 0.2.0, 2025-03-13 | 0.14.0, 2026-06-06 | 19.0.2, 2026-10-21 | 1.73, 2026-11-10 | 0.9.26, 2026-10-07 | 0.17.0, 2026-09-30 | 1.0.1, 2026-11-12 | 3.1.0, 2025-10-26 |
-| Wheel size | 2 MB | 32 KB | 43 KB | 37 KB | 1.1 to 1.3 MB | 19 to 46 MB | 0.3 to 0.7 MB | 2.5 to 6.1 MB | 4 to 10 MB, without FFmpeg and without torch | 0.3 MB, but it pulls in numba, scipy, scikit-learn and more | 23 KB |
-| Needs ffmpeg installed | for m4a/aac, wma and video, and for mp3 writing unless you add `pydub2-mp3`; `pip install "pydub2[ffmpeg]"` gives you an ffmpeg binary | for everything except wav, plus ffprobe | same as pydub | same as pydub | no | no, FFmpeg is in the wheel | no | no | yes, the shared FFmpeg libraries, for all decoding and encoding | no | one of several backends, ffmpeg is one of them |
-| AudioSegment API | yes, pydub's own test suite runs against it | it is the original | yes, a fork | yes, a fork | no | no | no | no | no | no | no |
-| Read with nothing else installed | wav, flac, ogg, opus, mp3, aiff, opus in webm | wav | wav | wav | wav, flac, ogg, opus, mp3, aiff and more | wav, flac, ogg, opus, mp3, m4a, aiff, mp4 | wav, flac, vorbis, mp3 | wav, flac, ogg, opus, mp3, aiff, m4a (m4a through the system codecs on macOS) | none, needs FFmpeg | what soundfile reads | wave, aifc and sunau from the standard library, Core Audio on macOS |
-| Write with nothing else installed | wav, flac, ogg, opus; mp3 after `pip install "pydub2[mp3]"` | wav | wav | wav | wav, flac, ogg, opus (8, 12, 16, 24 and 48 kHz only), mp3 | wav, flac, mp3, aac, opus; vorbis only with the experimental encoder | wav | wav, flac, ogg, mp3 | none, needs FFmpeg | nothing, it only reads | nothing, it only reads |
-| Long files in pieces | `AudioSegment.stream` for wav, flac, mp3, ogg, opus | no, the whole file is decoded | no | no | `blocks()` | frame by frame | `stream_file` | read in chunks | decode a sample range | `librosa.stream` | yes, it yields buffers |
-| Python 3.13 and 3.14 | yes, run on 3.14 and 3.15 | import fails on 3.13 and newer unless `audioop-lts` is installed | pulls in `audioop-lts`, run on 3.14 | pulls in `audioop-lts`, run on 3.14 | yes, run on 3.14 | yes, run on 3.14, needs 3.12 or newer | yes, 3.11 or newer | yes, run on 3.14 | 3.10 to 3.14 in the README | 3.12 or newer, 3.13 and 3.14 listed | 3.9 or newer, adds `standard-aifc` on 3.13 |
-| Free threaded builds | yes, 8 threads decoding on 3.15t in my run | pure Python, never tried | not tried | not tried | pure Python plus cffi, the README has a section on threads | wheels for 3.14t | wheels for 3.14t | wheels for 3.14t on some platforms | wheels for 3.14t | not declared | not declared |
-| numpy in and out | `to_numpy()`, `from_numpy()`, numpy is not required to install | `array.array`, numpy by hand | same | same | numpy arrays, numpy is required | frame `to_ndarray()` | `array.array` | float32 arrays | PyTorch tensors | float32 arrays | raw bytes |
-| Loudness (LUFS) | `loudness()` and `normalize(target_lufs=)` | dBFS and rms only | same | same | no | only by building an ffmpeg `ebur128` filter graph | no | no | no | no | no |
-| Speech detection | `detect_speech`, `split_on_speech` | silence only | silence only | silence only | no | no | no | no | no | `effects.split`, which is silence based | no |
+| | pydub2 | pydub 0.25.1 | pydub-lts | pydub-ng | rapidub | soundfile | PyAV | pyminiaudio | pedalboard | torchcodec | librosa | audioread |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| License | MIT | MIT | MIT | MIT | MIT | BSD-3 (libsndfile inside is LGPL) | BSD-3 (FFmpeg inside has its own license) | MIT | GPLv3 | BSD-3 | ISC | MIT |
+| Latest release | 0.2.1, 2026-12-21 | 0.25.1, 2021-03-10 | 0.26.0.post5, 2026-11-15 | 0.2.0, 2025-03-13 | 0.1.0, 2026-12-21 | 0.14.0, 2026-06-06 | 19.1.0, 2026-12-12 | 1.73, 2026-11-10 | 0.9.26, 2026-10-07 | 1.0.0, 2026-12-02 | 1.1.0, 2026-12-14 | 3.1.0, 2025-10-26 |
+| Wheel size | 1.9 to 2.1 MB | 32 KB | 43 KB | 37 KB | 0.9 to 1.0 MB | 1.1 to 1.3 MB | 20 to 31 MB | 0.25 to 0.71 MB | 2.5 to 6.1 MB | 4 to 10 MB, without FFmpeg and without torch | 0.3 MB, but it pulls in numba, scipy, scikit-learn and more | 23 KB |
+| Needs ffmpeg installed | for wma and video, for m4a/aac on Linux (macOS and Windows read them without it, new in 0.3), and for mp3 writing unless you add `pydub2-mp3`; `pip install "pydub2[ffmpeg]"` gives you an ffmpeg binary | for everything except wav, plus ffprobe | same as pydub | same as pydub | for every export except wav, and for reading opus, m4a, aiff and webm, ffprobe too | no | no, FFmpeg is in the wheel | no | no | yes, the shared FFmpeg libraries, for all decoding and encoding | no | one of several backends, ffmpeg is one of them |
+| AudioSegment API | yes, pydub's own test suite runs against it | it is the original | yes, a fork | yes, a fork | yes, its README says 110 of pydub's 113 tests pass | no | no | no | no | no | no | no |
+| Read with nothing else installed | wav, flac, ogg, opus, mp3, aiff, opus in webm; m4a/aac on macOS and Windows (new in 0.3) | wav | wav | wav | wav, flac, ogg vorbis, mp3 | wav, flac, ogg, opus, mp3, aiff and more | wav, flac, ogg, opus, mp3, m4a, aiff, mp4, webm | wav, flac, vorbis, mp3, aiff | wav, flac, ogg, opus, mp3, aiff, m4a (m4a through the system codecs on macOS) | none, needs FFmpeg | what soundfile reads | wave, aifc and sunau from the standard library, Core Audio on macOS |
+| Write with nothing else installed | wav, flac, ogg, opus, aiff, opus in webm; mp3 after `pip install "pydub2[mp3]"` | wav | wav | wav | wav | wav, flac, ogg, opus (8, 12, 16, 24 and 48 kHz only), mp3, aiff | wav, flac, mp3, aac, opus, aiff; vorbis only with the experimental encoder | wav | wav, flac, ogg, mp3, aiff | none, needs FFmpeg | nothing, it only reads | nothing, it only reads |
+| Long files in pieces | `AudioSegment.stream` to read; `AudioSegment.writer` to write, new in 0.3 | no, the whole file is decoded | no | no | no, the whole file is decoded | `blocks()` | frame by frame | `stream_file` | read in chunks | decode a sample range | `librosa.stream` | yes, it yields buffers |
+| Python 3.13 and 3.14 | yes, run on 3.14 and 3.15 | import fails on 3.13 and newer unless `audioop-lts` is installed | pulls in `audioop-lts`, run on 3.14 | pulls in `audioop-lts`, run on 3.14 | yes, run on 3.14 and 3.15, 3.9 or newer | yes, run on 3.14 | yes, run on 3.14, 3.12 or newer | yes, 3.11 or newer | yes, run on 3.14 | 3.11 or newer on PyPI | 3.13 or newer | 3.9 or newer, adds `standard-aifc` on 3.13 |
+| Free threaded builds | wheels for 3.14t and 3.15t | pure Python, never tried | not tried | not tried | no free threaded wheel | pure Python plus cffi, the README has a section on threads | wheels for 3.14t | wheels for 3.14t and 3.15t | wheels for 3.14t and 3.15t | one wheel for all Python versions, the README says nothing about free threading | not declared | not declared |
+| numpy in and out | `to_numpy()`, `from_numpy()`, numpy is not required to install | `array.array`, numpy by hand | same | same | `to_numpy()` (a read only view), `from_numpy()`, numpy is not required to install | numpy arrays, numpy is required | frame `to_ndarray()` | `array.array` | float32 arrays | PyTorch tensors | float32 arrays | raw bytes |
+| Loudness (LUFS) | `loudness()` and `normalize(target_lufs=)` | dBFS and rms only | same | same | dBFS and rms only | no | only by building an ffmpeg `ebur128` filter graph | no | no | no | no | no |
+| Speech detection | `detect_speech`, `split_on_speech` | silence only | silence only | silence only | silence only | no | no | no | no | no | `effects.split`, which is silence based | no |
 
 A few notes on cells that need one.
 
-The pydub2 wheel was 3.0 MB on macOS arm64 and 3.2 MB on Windows. Since it leaves out the libsamplerate resamplers it doesn't use, it is 1.2 MB smaller on every platform, 1.9 MB on Linux x86_64 with Python 3.13. The mp3 writer is a separate wheel of 130 to 230 KB because LAME is LGPL.
+The pydub2 sizes are for 0.2.1. The mp3 writer is a separate wheel of 130 to 230 KB because LAME is LGPL.
 
 pydub2 reads uncompressed aiff itself. Of the aiff-c types `NONE`, `twos`, `sowt`, `fl32` and `fl64` load built in, every other type (ulaw, alaw, `raw `, `in24` and so on) goes through ffmpeg.
 
-For free threaded builds I could only run pydub2 itself. I built it for a free threaded 3.15 and ran eight threads that each decoded an mp3 and faded a flac. The GIL stayed off and every thread got the same answer. The cells for other libraries only say what their wheels and READMEs offer.
+For free threaded builds I could only run pydub2 itself. On 2026-11-16 I built it for a free threaded 3.15 and ran eight threads that each decoded an mp3 and faded a flac. The GIL stayed off and every thread got the same answer. The free threaded cells for other libraries only say what their wheels and READMEs offer.
 
 Speech detection in pydub2 uses the Silero VAD model, which is built into the extension. You do not need onnxruntime or torch.
 
+rapidub came out on the day I checked. It keeps pydub's Python code and replaces the sample work with Rust, and aims to give the same bytes as pydub. In my checks its wav, flac, aiff, opus and m4a loads matched pydub's, and so did a handful of edits and `detect_silence`. Its mp3 and ogg decoding differs from ffmpeg's, as pydub2's does, until you call `rapidub.set_decoder("ffmpeg")`. `rapidub.install()` makes `import pydub` load it. It also has a command line tool that splits files. Its wheels are for Linux x86-64 and arm64, Alpine on x86-64, macOS and 64 bit Windows on x86.
+
+pydub merged Python 3.13 support on GitHub on 2026-12-09. The latest release on PyPI is still 0.25.1. See [is pydub maintained](maintained.md).
+
 ## Speed and size
 
-I timed the libraries on an Apple M2 Pro (macOS 15.7.9, Python 3.13.1, ffmpeg 7.1.1) with pydub 0.25.1, pydub2 0.0.1 (some rows were measured again on later code, see bench/README.md), soundfile 0.14.0, PyAV 19.0.2 and miniaudio 1.73. pydub-lts is left out. It is within a few percent of pydub in every row except reading 10 seconds out of a 10 minute flac, mp3 or ogg file, where it needs 0.14 to 0.15 seconds against 0.20 to 0.40 for pydub. The inputs are generated 44.1 kHz stereo files, speech-like and music-like. Each number is the median of at least 5 runs (3 for the pydub cells that take over a minute), each in a fresh process. The machine was not idle, so read differences under 15 percent as a tie. The method, the full table with CPU time for every case and the exact versions are in [bench/README.md](../bench/README.md).
+These numbers were measured on 2026-11-16 and 17 with pydub2 0.0.1 and have not been run again for later releases. rapidub did not exist then.
+
+I timed the libraries on an Apple M2 Pro (macOS 15.7.9, Python 3.13.1, ffmpeg 7.1.1) with pydub 0.25.1, pydub2 0.0.1 (some rows were measured again on later code, see bench/README.md), soundfile 0.14.0, PyAV 19.0.2 and miniaudio 1.73. pydub-lts is left out. It is within a few percent of pydub in every row except reading 10 seconds out of a 10 minute flac, mp3 or ogg file, where it needs 0.14 to 0.15 seconds against 0.20 to 0.40 for pydub. The inputs are generated 44.1 kHz stereo files, speech-like and music-like. Each number is the median of at least 5 runs (3 for the pydub cells that take over a minute), each in a fresh process. The machine was not idle, so read differences under 15 percent as a tie. The method, the full table with CPU time for every case and the exact versions are in [bench/README.md](https://github.com/rs-jensen/pydub2/blob/main/bench/README.md).
 
 Seconds of wall time on a 10 minute speech file, lower is better. The music file gives the same picture for loading.
 
@@ -87,12 +95,12 @@ Where pydub2 is slower or heavier than something else in these runs:
 
 `to_numpy()` is as fast as `np.array(seg.get_array_of_samples())` or faster (0.037 against 0.037 seconds for a 60 second mp3 in a later run, 0.003 against 0.004 for wav). An earlier run looked slower because it timed the import of numpy.
 
-Size on macOS arm64 with Python 3.13, without numpy:
+Size on macOS arm64 with Python 3.13, without numpy, measured in November 2026:
 
 | | wheel | installed | needs ffmpeg installed |
 |---|---|---|---|
 | pydub | 0.06 MB, with `audioop-lts` | 0.4 MB, with `audioop-lts` | for everything except wav |
-| pydub2 | about 1.8 MB | about 3.1 MB | for m4a, aac, wma and video, and for mp3 writing unless `pydub2-mp3` (0.13 MB more) is installed |
+| pydub2 | about 1.8 MB | about 3.1 MB | for wma and video, m4a and aac on Linux, and for mp3 writing unless `pydub2-mp3` (0.13 MB more) is installed |
 | soundfile | 1.1 MB | 5.2 MB, 38 MB with the numpy it requires | no |
 | PyAV | 18.6 MB | 47 MB | no |
 | miniaudio | 0.39 MB | 2.8 MB | no |
@@ -100,6 +108,8 @@ Size on macOS arm64 with Python 3.13, without numpy:
 pydub2 is 2 MB because the codecs are in the wheel. PyAV is 18.6 MB because FFmpeg is.
 
 ## Memory
+
+These numbers are for pydub2 0.1.0 and have not been run again for later releases.
 
 I measured the peak memory of each call on 2026-11-18 on a 4 core Intel Xeon at 2.1 GHz with 16 GB, Linux 6.18, Python 3.13.18 and ffmpeg 6.1.1, with pydub 0.25.1 and audioop-lts 0.2.2 next to pydub2 0.1.0. The source is 10 minutes of 44.1 kHz stereo 16 bit audio, which is 101 MiB (105,840,000 bytes) of samples. Every case ran in a fresh process. It loaded the source, then made the one call. The number is the highest resident size of the Python process during the call, minus its resident size before the source was loaded, so the audio the call starts from is in it. A call that needs one input and one output shows 2.0x. A column of its own shows the highest resident size of the ffmpeg processes pydub starts, which is a separate process and not in the pydub column. I ran the table once and the same cases several times while changing the code. The peaks moved by about 1 percent.
 
@@ -149,33 +159,33 @@ Use soundfile when you want arrays in and out of wav, flac, ogg or mp3 files. It
 
 Use PyAV when you need video, or every codec and container ffmpeg has, or ffmpeg filters, or control over packets and frames. Its wheel carries FFmpeg, so you install nothing else. It is a low level API. Cutting a file in half is more code than in pydub2.
 
-Use pedalboard for effects, reverb, compressors, plugins (VST3 and Audio Units) and pitch shifting, if GPLv3 is fine for your project. The README lists a Rubber Band based `PitchShift` and `time_stretch`. pydub2 has none of that.
+Use pedalboard for effects, reverb, compressors and plugins (VST3 and Audio Units), if GPLv3 is fine for your project. Its `PitchShift` and `time_stretch` use the Rubber Band library. pydub2 has `time_stretch` and `pitch_shift` too, with a simpler method that has [limits](features.md#new-compared-with-pydub) on clicks and drum hits.
 
-Use torchcodec when the audio ends up in a PyTorch pipeline. It returns tensors, can decode on a GPU, and can decode a range of samples without reading the rest. You have to install FFmpeg yourself, with its shared libraries, and torch.
+Use torchcodec when the audio ends up in a PyTorch pipeline. It returns tensors, decodes video on a GPU, and can decode a range of samples without reading the rest. You have to install FFmpeg yourself, with its shared libraries, and torch.
 
 Use librosa when you want analysis, such as spectrograms, beats and pitch. Version 1.0 loads files only through soundfile. You can read with pydub2 and pass `to_numpy()` to librosa if you like.
 
 Use pyminiaudio when you want to play or record sound. It is a small wheel with MIT code.
 
-Use pydub 0.25.1, or one of its forks, if your code works today, you only touch wav, and you stay on Python 3.12 or older. Nothing forces you to move. On 3.13 and newer you need `audioop-lts`, and pydub has had no release since 2021.
+Use rapidub when you want pydub's own results with faster silence detection, and you have ffmpeg for exports. It holds the whole file in memory. In 0.1.0 `scipy_effects` raised an error in my tests, and only the first of two mp3 or flac files joined into one was read, unless it decodes with ffmpeg. I have not timed it.
+
+Use pydub 0.25.1, or one of its forks, if your code works today, you only touch wav, and you stay on Python 3.12 or older. Nothing forces you to move. On 3.13 and newer you need `audioop-lts`, and pydub has had no release on PyPI since 2021.
 
 ## What pydub2 does not do yet
 
 I develop it on macOS arm64. The tests run on Linux, Windows and macOS for every push. I have not tried it on a real Windows machine.
 
-m4a and aac, wma and video files still go through ffmpeg, and so does an aiff-c file of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`. `pip install "pydub2[ffmpeg]"` pulls an ffmpeg binary from PyPI if you have none. pydub2 can export m4a and aac when ffmpeg is there. That fails in pydub 0.25.1.
+wma and video files still go through ffmpeg, m4a and aac too on Linux (macOS and Windows read them without it, new in 0.3), and so does an aiff-c file of any type but `NONE`, `twos`, `sowt`, `fl32` and `fl64`. `pip install "pydub2[ffmpeg]"` pulls an ffmpeg binary from PyPI if you have none. pydub2 can export m4a and aac when ffmpeg is there. That fails in pydub 0.25.1.
 
 Writing mp3 needs the `pydub2-mp3` package, or ffmpeg.
 
-There is no pitch shift and no tempo change that keeps the pitch. `speedup` is pydub's algorithm. `set_frame_rate` changes both speed and pitch.
-
 `play()` is pydub's. It waits until the audio is done and needs simpleaudio, PyAudio or ffplay. You cannot stop it from another thread. `playback.play_async` plays in the background and returns a handle with `stop()`.
 
-For formats pydub2 does not read itself, `mediainfo` needs ffprobe to give the full stream info. With only ffmpeg you get the codec and sample size. Tags of wav, flac, ogg, opus and mp3 files work without ffprobe.
+For formats pydub2 does not read itself, `mediainfo` needs ffprobe to give the full stream info. With only ffmpeg you get the codec and sample size. Tags of wav, flac, ogg, opus, mp3, m4a, m4b and mp4 files work without ffprobe.
 
 ## Links
 
-- PyPI: [pydub](https://pypi.org/project/pydub/), [pydub-lts](https://pypi.org/project/pydub-lts/), [pydub-ng](https://pypi.org/project/pydub-ng/), [soundfile](https://pypi.org/project/soundfile/), [av](https://pypi.org/project/av/), [miniaudio](https://pypi.org/project/miniaudio/), [pedalboard](https://pypi.org/project/pedalboard/), [torchcodec](https://pypi.org/project/torchcodec/), [librosa](https://pypi.org/project/librosa/), [audioread](https://pypi.org/project/audioread/)
-- READMEs: [soundfile](https://github.com/bastibe/python-soundfile), [PyAV](https://github.com/PyAV-Org/PyAV), [pyminiaudio](https://github.com/irmen/pyminiaudio), [pedalboard](https://github.com/spotify/pedalboard), [torchcodec](https://github.com/meta-pytorch/torchcodec), [audioread](https://github.com/beetbox/audioread)
+- PyPI: [pydub](https://pypi.org/project/pydub/), [pydub-lts](https://pypi.org/project/pydub-lts/), [pydub-ng](https://pypi.org/project/pydub-ng/), [rapidub](https://pypi.org/project/rapidub/), [soundfile](https://pypi.org/project/soundfile/), [av](https://pypi.org/project/av/), [miniaudio](https://pypi.org/project/miniaudio/), [pedalboard](https://pypi.org/project/pedalboard/), [torchcodec](https://pypi.org/project/torchcodec/), [librosa](https://pypi.org/project/librosa/), [audioread](https://pypi.org/project/audioread/)
+- READMEs: [soundfile](https://github.com/bastibe/python-soundfile), [PyAV](https://github.com/PyAV-Org/PyAV), [pyminiaudio](https://github.com/irmen/pyminiaudio), [pedalboard](https://github.com/spotify/pedalboard), [torchcodec](https://github.com/meta-pytorch/torchcodec), [audioread](https://github.com/beetbox/audioread), [rapidub](https://gitlab.com/duncanmarcbentley/rapidub)
 - librosa dropped its audioread backend in 1.0: [changelog](https://github.com/librosa/librosa/blob/main/docs/changelog.rst)
 - What differs between pydub2 and pydub: [docs/differences.md](differences.md)

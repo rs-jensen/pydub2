@@ -74,6 +74,12 @@ else()
     if(MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64")
         set(OPUS_DISABLE_INTRINSICS ON CACHE BOOL "")
     endif()
+    # gcc for 32 bit arm builds the neon files of opus without -mfpu=neon and stops there
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^armv[67]")
+        set(OPUS_DISABLE_INTRINSICS ON CACHE BOOL "")
+    endif()
+    # opus picks its own runtime and takes the dll one unless told, 32 bit Windows then fails to link
+    set(OPUS_STATIC_RUNTIME ON CACHE BOOL "")
     # resample.cpp only uses SRC_SINC_MEDIUM_QUALITY, the best converter alone is 1.4 MB of tables
     set(LIBSAMPLERATE_ENABLE_SINC_BEST_CONVERTER OFF CACHE BOOL "")
     set(LIBSAMPLERATE_ENABLE_SINC_FAST_CONVERTER OFF CACHE BOOL "")
@@ -124,28 +130,49 @@ find_package(nanobind CONFIG REQUIRED)
 
 nanobind_add_module(_pydub2 NB_STATIC FREE_THREADED
     src/bind.cpp src/pcm.cpp src/silence.cpp src/decode.cpp src/encode.cpp
-    src/resample.cpp src/stretch.cpp src/loudness.cpp src/vad.cpp src/third_party/stb_vorbis.c)
+    src/resample.cpp src/stretch.cpp src/loudness.cpp src/vad.cpp src/mf.cpp src/third_party/stb_vorbis.c)
 if(MSVC)
     target_compile_options(_pydub2 PRIVATE /W4)
 else()
     target_compile_options(_pydub2 PRIVATE -Wall -Wextra)
 endif()
 target_link_libraries(_pydub2 PRIVATE ${codec_libs} ebur128)
-# the vad loops only vectorise well at -O3
-if(NOT MSVC)
-    set_source_files_properties(src/vad.cpp PROPERTIES COMPILE_OPTIONS -O3)
+# 32 bit Linux opens no file over 2 GB without it
+target_compile_definitions(_pydub2 PRIVATE _FILE_OFFSET_BITS=64)
+# m4a, aac and caf are read with the decoders macOS has, m4a and aac with the ones Windows has
+if(APPLE)
+    target_link_libraries(_pydub2 PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
+elseif(WIN32)
+    target_link_libraries(_pydub2 PRIVATE mfplat mfreadwrite mfuuid ole32)
+    # loaded on first use, so pydub2 imports on Windows without Media Foundation
+    target_link_libraries(_pydub2 PRIVATE delayimp)
+    target_link_options(_pydub2 PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
 endif()
-# audioop does not fuse the two products in tomono, so neither do we
 # nanobind builds for size, the sample loops need the vectoriser
+# audioop does not fuse the two products in tomono, so neither do we
 if(MSVC)
     set_source_files_properties(src/pcm.cpp PROPERTIES COMPILE_OPTIONS "/O2;/fp:strict")
+    set_source_files_properties(src/decode.cpp src/vad.cpp PROPERTIES COMPILE_OPTIONS /O2)
+    # /Ot takes back the /Os of nanobind, with that 32 bit x86 sums some floats with more digits and a few samples are 1 off
+    set_source_files_properties(src/stretch.cpp PROPERTIES COMPILE_OPTIONS "/O2;/Ot")
 else()
+    set_source_files_properties(src/vad.cpp PROPERTIES COMPILE_OPTIONS -O3)
     set_source_files_properties(src/pcm.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off")
     # arm64 compilers fuse multiply and add, without that stretch, loudness and ogg vorbis give the same numbers as on x86_64
     set_source_files_properties(src/stretch.cpp src/loudness.cpp src/third_party/stb_vorbis.c PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
     target_compile_options(ebur128 PRIVATE -ffp-contract=off)
+    # not on 32 bit x86, where floats come out a little different at each level. clang makes the search in stretch slower at -O3
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL GNU)
+            set_source_files_properties(src/stretch.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off")
+        endif()
+        # gcc on arm64 fuses other sums in the mp3 decoder at -O3
+        if(APPLE OR CMAKE_SYSTEM_PROCESSOR STREQUAL x86_64)
+            set_source_files_properties(src/decode.cpp PROPERTIES COMPILE_OPTIONS -O3)
+        endif()
+    endif()
 endif()
-if(UNIX AND NOT APPLE)
+if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
     target_link_options(_pydub2 PRIVATE -Wl,--exclude-libs,ALL)
 endif()
 

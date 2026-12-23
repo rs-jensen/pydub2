@@ -2,6 +2,7 @@ import ctypes
 import hashlib
 import io
 import os
+import pickle
 import shutil
 import subprocess
 import sys
@@ -281,6 +282,14 @@ def test_summed_segment_read_by_16_threads_gives_equal_bytes():
         assert "_parts" not in vars(seg)
 
 
+def test_pickle_while_another_thread_joins():
+    seg = (SEG[:500] + SEG[:500]).append(SEG[:500], crossfade=100)
+    parts = vars(seg)["_parts"]
+    seg._data
+    vars(seg)["_parts"] = parts  # the other thread has joined them and not dropped them yet
+    assert pickle.loads(pickle.dumps(seg)) == seg
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="no setitimer")
 def test_signal_handler_reading_summed_segment_does_not_deadlock():
     code = """
@@ -333,3 +342,212 @@ def test_lame_fills_its_tables_once():
         assert pow43[1] == 7.0
     finally:
         pow43[1] = 1.0
+
+
+@pytest.mark.parametrize("work", [
+    "seg + 3", "seg.set_frame_rate(48000, resample_quality='high')", "seg.export(io.BytesIO(), format='flac')",
+    "(next(AudioSegment.stream(io.BytesIO(wav))), time.sleep(9))", "(AudioSegment.writer(io.BytesIO(), 'flac').write(seg), time.sleep(9))"])
+def test_python_ends_while_daemon_threads_work(work):
+    # up to Python 3.12 nearly every exit was an abort with "terminate called without an active exception", and one with a
+    # stream or writer open printed that nanobind leaked
+    code = """
+import io, threading, time
+from pydub2 import AudioSegment
+seg = AudioSegment(bytes(range(256)) * 4000, sample_width=2, frame_rate=44100, channels=2)
+wav = seg.export(io.BytesIO(), format="wav").read()
+class Late:
+    # runs when python is ending, in the thread that ends it
+    def __del__(self, io=io, seg=seg):
+        assert len(seg + 3) == len(seg)
+late = Late()
+late.itself = late
+def loop():
+    while True:
+        %s
+for _ in range(4):
+    threading.Thread(target=loop, daemon=True).start()
+time.sleep(0.2)
+""" % work
+    for _ in range(5):
+        p = subprocess.run([sys.executable, "-W", "ignore", "-c", code], capture_output=True, text=True, timeout=120)
+        assert (p.returncode, p.stderr) == (0, "")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="AudioToolbox after a fork on macOS")
+def test_a_forked_process_leaves_m4a_to_ffmpeg(tmp_path):
+    # AudioToolbox crashed or hung there, now and then
+    code = """if True:
+        import os, sys, threading, time, warnings
+        from pydub2 import AudioSegment
+        warnings.simplefilter("ignore")
+        AudioSegment.converter = "/nonexistent/ffmpeg"
+        assert len(AudioSegment.from_file("a.m4a")) == 5000
+        begun = AudioSegment.stream("a.m4a", 100)
+        next(begun)
+        def keep_reading():
+            while True:
+                AudioSegment.from_file("a.m4a")
+        for _ in range(3):
+            threading.Thread(target=keep_reading, daemon=True).start()
+        for _ in range(40):
+            pid = os.fork()
+            if not pid:
+                try:
+                    AudioSegment.from_file("a.m4a")
+                except FileNotFoundError:
+                    try:
+                        list(begun)
+                    except Exception:
+                        os._exit(0)
+                os._exit(1)
+            code = os.waitpid(pid, 0)[1]
+            if code:
+                os.write(2, b"a child ended with status %d" % code)
+                os._exit(1)
+        os._exit(0)
+    """
+    wav, m4a = str(tmp_path / "a.wav"), str(tmp_path / "a.m4a")
+    (SEG[:1000] * 5).export(wav, format="wav")
+    subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", wav, m4a], check=True)
+    p = subprocess.run([sys.executable, "-c", code], cwd=str(tmp_path), capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr
+
+
+def test_first_use_in_threads_leaves_the_warnings_on():
+    # two threads that both hid the deprecation of audioop left every warning of the program off, in about half the runs
+    code = """
+import sys, threading, warnings
+import _pydub2, pydub2
+sys.setswitchinterval(1e-6)
+before = list(warnings.filters)
+go = threading.Barrier(8)
+def use(i):
+    go.wait()
+    try:
+        _pydub2.rms(b"abc", 9 if i % 2 else 1)
+    except ValueError:
+        pass
+ts = [threading.Thread(target=use, args=(i,)) for i in range(8)]
+[t.start() for t in ts]
+[t.join() for t in ts]
+assert warnings.filters == before
+"""
+    for _ in range(10):
+        subprocess.run([sys.executable, "-c", code], check=True, timeout=120)
+
+
+needs_fork = pytest.mark.skipif(not hasattr(os, "register_at_fork"), reason="no fork here")
+
+
+def ends(pid, seconds=20):
+    # the exit status of a forked child, or None for one that hangs and is stopped here
+    end = time.time() + seconds
+    while time.time() < end:
+        done, status = os.waitpid(pid, os.WNOHANG)
+        if done:
+            return status
+        time.sleep(0.01)
+    os.kill(pid, 9)
+    os.waitpid(pid, 0)
+
+
+@needs_fork
+@pytest.mark.filterwarnings("ignore:.*multi-threaded:DeprecationWarning")
+def test_mp3_in_a_process_forked_during_an_mp3_export():
+    from pydub2 import _mp3
+    if _mp3.lib() is None:
+        pytest.skip("no lame")
+    with _mp3.setup, _mp3.turns:
+        pid = os.fork()
+        if not pid:
+            try:
+                SEG[:100].export(io.BytesIO(), format="mp3")
+                os._exit(0)
+            finally:
+                os._exit(1)
+        assert ends(pid) == 0
+
+
+@needs_fork
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+@pytest.mark.filterwarnings("ignore:.*multi-threaded:DeprecationWarning")
+def test_ffmpeg_ends_while_a_process_forked_since_it_began_lives(tmp_path):
+    # the child holds the input of ffmpeg too, and ffmpeg waited for it to end
+    out = AudioSegment.writer(tmp_path / "a.ac3")
+    out.write(SEG)
+    pid = os.fork()
+    if not pid:
+        time.sleep(60)
+        os._exit(0)
+    t = threading.Thread(target=out.close, daemon=True)
+    t.start()
+    t.join(20)
+    hangs = t.is_alive()
+    os.kill(pid, 9)
+    os.waitpid(pid, 0)
+    t.join()
+    assert not hangs
+
+
+@needs_fork
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+@pytest.mark.filterwarnings("ignore:.*multi-threaded:DeprecationWarning")
+def test_ffmpeg_ends_while_processes_forked_as_it_starts_live():
+    # one of them could get the pipes before they were known, about one in fifty did
+    blob, stop, kids = SEG.export(io.BytesIO(), format="ac3").read(), [], []
+
+    def load():
+        while not stop:
+            AudioSegment.from_file(io.BytesIO(blob), format="ac3")
+
+    ts = [threading.Thread(target=load, daemon=True) for _ in range(2)]
+    for x in ts:
+        x.start()
+    for _ in range(100):
+        pid = os.fork()
+        if not pid:
+            time.sleep(60)
+            os._exit(0)
+        kids.append(pid)
+        time.sleep(0.02)
+    stop.append(1)
+    for x in ts:
+        x.join(20)
+    hangs = any(x.is_alive() for x in ts)
+    for pid in kids:
+        os.kill(pid, 9)
+        os.waitpid(pid, 0)
+    for x in ts:
+        x.join()
+    assert not hangs
+
+
+@needs_fork
+@pytest.mark.parametrize("ext", ["wav", "flac", "m4a"])
+def test_a_forked_process_that_ends_leaves_the_writer_alone(tmp_path, ext):
+    # it left the with block too and removed the file, so the audio of the first process was lost
+    if ext == "m4a" and not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    code = """if True:
+        import os, sys
+        from pydub2 import AudioSegment
+        seg = AudioSegment(bytes(range(256)) * 40, sample_width=2, frame_rate=44100, channels=2)
+        for leave in (sys.exit, lambda: None):
+            with AudioSegment.writer(sys.argv[1]) as out:
+                out.write(seg)
+                pid = os.fork()
+                if not pid:
+                    try:
+                        out.write(seg)
+                    except ValueError:
+                        leave()
+                else:
+                    assert os.waitpid(pid, 0)[1] == 0
+                    out.write(seg)
+            if not pid:
+                sys.exit()
+            assert os.listdir(".") == [sys.argv[1]]
+            if not sys.argv[1].endswith("m4a"):
+                assert AudioSegment.from_file(sys.argv[1]) == seg + seg
+    """
+    subprocess.run([sys.executable, "-c", code, "a." + ext], cwd=str(tmp_path), check=True, timeout=60)
