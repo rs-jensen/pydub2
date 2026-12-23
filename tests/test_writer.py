@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 import pydub2
-from pydub2 import AudioSegment, _mp3
+from pydub2 import AudioSegment, _mp3, _writer
 from pydub2.exceptions import CouldntEncodeError, InvalidTag
 
 needs_mp3 = pytest.mark.skipif(not _mp3.available(), reason="needs pydub2-mp3")
@@ -211,6 +211,29 @@ def test_wrong_use(tmp_path):
         with AudioSegment.writer(tmp_path / "b.flac") as out:
             out.write(AudioSegment(bytes(18), channels=9, sample_width=2, frame_rate=8000))
     assert os.listdir(tmp_path) == ["a.ogg"]
+
+
+def test_a_dropped_writer_is_cleaned_up_when_warnings_are_errors(tmp_path, monkeypatch):
+    raised = []
+    monkeypatch.setattr(sys, "unraisablehook", lambda u: raised.append(u.exc_type))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = AudioSegment.writer(tmp_path / "a.wav")
+        out.write(sound(50))
+        del out
+    assert raised == [ResourceWarning]
+    assert os.listdir(tmp_path) == []
+
+
+@needs_ffmpeg
+def test_a_command_that_cannot_start_leaves_no_open_file(tmp_path, monkeypatch):
+    opened = []
+    monkeypatch.setattr(_writer, "open", lambda *a: opened.append(open(*a)) or opened[-1], raising=False)
+    with pytest.raises(ValueError):
+        with AudioSegment.writer(tmp_path / "a.mka", tags={"title": "x\0y"}) as out:
+            out.write(sound(50))
+    assert opened and all(f.closed for f in opened)
+    assert os.listdir(tmp_path) == []
 
 
 def test_a_wav_over_4_gb_is_refused(tmp_path):

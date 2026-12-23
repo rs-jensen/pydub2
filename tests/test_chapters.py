@@ -165,6 +165,17 @@ def test_writer_finds_a_bad_chapter_at_the_next_write(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
+@needs_lame
+def test_writer_finds_a_bad_chapter_that_is_not_the_last(tmp_path):
+    chapters = []
+    with pytest.raises(ValueError):
+        with AudioSegment.writer(tmp_path / "a.mp3", chapters=chapters) as out:
+            out.write(seg)
+            chapters += [(5, 4, "a"), (5, 6, "b")]
+            out.write(seg)
+            pytest.fail("not found")
+
+
 def size4(n, ver):
     return bytes(n >> k & 127 for k in (21, 14, 7, 0)) if ver == 4 else n.to_bytes(4, "big")
 

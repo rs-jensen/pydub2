@@ -269,3 +269,12 @@ def test_start_second_counts_from_the_start_of_the_file(kind):
         assert len(got) == len(want) == 22050 * width
         code = "i" if width == 4 else "h"
         assert max(abs(a - b) for a, b in zip(array.array(code, got), array.array(code, want))) < 9
+
+
+def test_opus_from_the_end_on_is_empty(tmp_path):
+    # a seek to exactly the end, two seconds in front of start_second, was taken for damage
+    path = str(tmp_path / "a.opus")
+    AudioSegment.silent(3000, frame_rate=48000).export(path, format="opus").close()
+    length = AudioSegment.from_file(path).frame_count() / 48000
+    for second in (length, length + 1, length + 2, length + 3):
+        assert sum(len(x) for x in AudioSegment.stream(path, start_second=second)) == 0

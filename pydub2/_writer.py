@@ -143,7 +143,7 @@ class _Pipe:
         self.width, self.size = width, 0
         self.dir = tempfile.mkdtemp()
         # a writer still open at exit is dropped when nothing can be imported anymore
-        self.rmtree, self.proc = shutil.rmtree, None
+        self.rmtree, self.proc, self.err = shutil.rmtree, None, None
         try:
             self.name = os.path.join(self.dir, "out")
             if isinstance(cover, bytes):
@@ -165,7 +165,6 @@ class _Pipe:
                 self.proc = _start(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self.err,
                                    creationflags=NOWINDOW, start_new_session=os.name == "posix")
             except OSError as e:
-                self.err.close()
                 raise tagged(CouldntEncodeError(_ffmpeg.cant_start(e)), format, "cant_start")
         except BaseException:
             self.abort()
@@ -256,6 +255,7 @@ class _Pipe:
                 self.proc.stdin.close()
             except OSError:
                 pass
+        if self.err is not None:
             self.err.close()
         self.rmtree(self.dir, ignore_errors=True)
         for _ in range(20):
@@ -415,7 +415,7 @@ class Writer:
             raise TypeError("write takes an AudioSegment, not %s" % type(seg).__name__)
         if self._chapters:
             # a bad one is better found now than when all is written
-            _ffmpeg.chapter_list(self._chapters[-1:])
+            _ffmpeg.chapter_list(self._chapters)
         fw = seg.channels * seg.sample_width
         data = seg._data[:len(seg._data) // fw * fw]
         if not data:
@@ -515,5 +515,8 @@ class Writer:
 
     def __del__(self) -> None:
         if getattr(self, "_f", None) is not None:
-            warnings.warn("a writer was dropped before close(), its file is thrown away", ResourceWarning, source=self)
-            self._drop()
+            # the warning last, it raises when warnings are errors
+            try:
+                self._drop()
+            finally:
+                warnings.warn("a writer was dropped before close(), its file is thrown away", ResourceWarning, source=self)
