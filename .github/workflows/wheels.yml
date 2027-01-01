@@ -49,7 +49,7 @@ jobs:
         run: echo "CIBW_BUILD=$ONLY" >> "$GITHUB_ENV"
         env:
           ONLY: ${{ inputs.only }}
-      - uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+      - uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
       - if: runner.os == 'Windows'
         shell: bash
         run: python tools/pe_deps.py wheelhouse/*.whl
@@ -108,7 +108,7 @@ jobs:
         os: ${{ fromJSON(inputs.os || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-15", "macos-15-intel", "windows-latest", "windows-11-arm"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+      - uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         with:
           package-dir: mp3
       - if: runner.os == 'Windows'
